@@ -1,0 +1,12 @@
+allowBuilds:
+  esbuild: true
+  lightningcss: true
+minimumReleaseAgeExclude:
+  - '@tanstack/query-core@5.108.2'
+  - '@tanstack/query-devtools@5.108.2'
+  - '@tanstack/solid-query-devtools@5.108.2'
+  - '@tanstack/solid-query@5.108.2'
+overrides:
+  '@tanstack/router-core': 1.171.22
+packages:
+  - .
