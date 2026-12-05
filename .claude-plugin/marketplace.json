@@ -1,0 +1,11 @@
+{
+  "name": "graphvim",
+  "owner": { "name": "Oudwins" },
+  "plugins": [
+    {
+      "name": "graphvim",
+      "source": "./skill",
+      "description": "The pr-review-doc skill: build a PR review page with the graphvim CLI."
+    }
+  ]
+}

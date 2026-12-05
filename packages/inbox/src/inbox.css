@@ -1,0 +1,418 @@
+/* The inbox. Colours come from @graphvim/ui/theme.css. */
+
+.gv-inbox {
+	min-height: 100vh;
+	background: var(--gv-bg);
+	color: var(--gv-fg);
+	font: 14px / 1.55 var(--gv-sans);
+}
+
+.gv-inbox * {
+	box-sizing: border-box;
+}
+
+/* One block of text lines, centred, monospace: a vim buffer. The reviews
+   column's width in characters is read by the page to fit its marks. */
+.gv-inbox-buf {
+	--gv-inbox-reviews: 20;
+	max-width: 168ch;
+	margin: 0 auto;
+	padding: 10px 0 48px;
+	font: 13px / 22px var(--gv-mono);
+}
+
+/* A line: number, sign, draft, pr, title, author, reviews, ci, mg, doc,
+   +/-, updated. The number is the line's ::before, so every line has it. */
+.gv-inbox .ln {
+	display: grid;
+	grid-template-columns: 4ch 2ch 2ch 17ch minmax(0, 1fr) 8ch calc(
+			var(--gv-inbox-reviews) *
+			1ch
+		) 2ch 2ch 2ch 11ch 9ch;
+	gap: 0 1ch;
+	height: 22px;
+	padding-right: 2ch;
+	white-space: pre;
+}
+
+.gv-inbox .ln::before {
+	content: attr(data-rel);
+	color: var(--gv-muted);
+	text-align: right;
+	opacity: 0.6;
+}
+
+.gv-inbox .ln > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.gv-inbox [data-vim-stop] {
+	cursor: default;
+	scroll-margin: 32px 0 48px;
+}
+
+/* The cursor, as in the review surface: an accent bar on a tinted row. */
+.gv-inbox .ln[data-cursor] {
+	box-shadow:
+		inset 2px 0 var(--gv-accent),
+		inset 0 0 0 999px var(--gv-cursor);
+}
+
+/* The visual selection's PR rows, as in the review surface. */
+.gv-inbox .ln[data-visual] {
+	box-shadow: inset 0 0 0 999px var(--gv-selected);
+}
+
+.gv-inbox .ln[data-visual][data-cursor] {
+	box-shadow:
+		inset 2px 0 var(--gv-accent),
+		inset 0 0 0 999px var(--gv-selected);
+}
+
+.gv-inbox .ln[data-cursor]::before {
+	color: var(--gv-accent);
+	opacity: 1;
+}
+
+/* A long repository name gives way; the number stays. */
+.gv-inbox .ln .rf {
+	display: flex;
+}
+
+.gv-inbox .rf .rp {
+	overflow: hidden;
+	min-width: 0;
+	text-overflow: ellipsis;
+}
+
+/* Column names, held at the top. */
+.gv-inbox .ln.cols {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background: var(--gv-bg);
+	color: var(--gv-muted);
+}
+
+.gv-inbox .ln.cols > span {
+	overflow: visible;
+	text-overflow: clip;
+}
+
+.gv-inbox .ln.head,
+.gv-inbox .ln.note,
+.gv-inbox .ln.blank,
+.gv-inbox .ln.legend {
+	grid-template-columns: 4ch 2ch minmax(0, 1fr);
+}
+
+.gv-inbox .ln.head .h {
+	font-weight: 700;
+}
+
+.gv-inbox .ln.closed {
+	color: var(--gv-muted);
+	background: color-mix(in srgb, var(--gv-border) 35%, transparent);
+}
+
+.gv-inbox .ln.note > span:last-child {
+	color: var(--gv-muted);
+}
+
+/* A failure with nothing to show keeps all its words. */
+.gv-inbox .ln.note.is-error {
+	height: auto;
+}
+
+.gv-inbox .ln.note.is-error > span:last-child {
+	color: var(--gv-danger);
+	white-space: pre-wrap;
+}
+
+/* The key: each entry keeps its words together; a narrow window wraps the
+   line between entries. */
+.gv-inbox .ln.legend {
+	height: auto;
+	min-height: 22px;
+	color: var(--gv-muted);
+}
+
+.gv-inbox .ln.legend > span:last-child {
+	white-space: pre-wrap;
+}
+
+.gv-inbox .ex {
+	white-space: pre;
+}
+
+.gv-inbox .ex:hover {
+	color: var(--gv-fg);
+}
+
+/* PR titles in the PR page's title type; the rest stays monospace. A 20px
+   line box puts the sans baseline on the monospace one; the row stays
+   22px. */
+.gv-inbox .ttl {
+	font-family: var(--gv-sans);
+	font-size: 14px;
+	line-height: 20px;
+}
+
+/* A woken PR: the woke tag and its reason after the title, which gives way
+   first. */
+.gv-inbox .ttl.has-woke {
+	display: flex;
+	gap: 6px;
+	align-items: baseline;
+}
+
+.gv-inbox .ttl.has-woke > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.gv-inbox .ttl.has-woke > .tt {
+	flex: 0 1000 auto;
+	min-width: 48px;
+}
+
+.gv-inbox .tag.woke {
+	flex: none;
+	padding: 0 5px;
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--gv-pending) 20%, transparent);
+	/* The theme's amber misses 4.5:1 on this tint in the light theme. */
+	color: light-dark(#744e00, var(--gv-pending));
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 16px;
+}
+
+.gv-inbox .ttl.has-woke > .why {
+	flex: 0 1 auto;
+	min-width: 0;
+	color: var(--gv-pending);
+	font-size: 12px;
+}
+
+/* Marks. The key list uses the same attributes, so a mark looks alike in
+   both. */
+.gv-inbox .sg {
+	color: var(--gv-accent);
+}
+
+.gv-inbox [data-woke] .sg,
+.gv-inbox .sg.is-woke {
+	color: var(--gv-pending);
+}
+
+.gv-inbox .dr {
+	color: var(--gv-muted);
+}
+
+.gv-inbox [data-state="approved"] {
+	color: var(--gv-live);
+}
+
+.gv-inbox [data-state="changes_requested"] {
+	color: var(--gv-danger);
+}
+
+.gv-inbox [data-state="commented"] {
+	color: var(--gv-fg);
+}
+
+.gv-inbox [data-state="requested"] {
+	color: var(--gv-muted);
+}
+
+.gv-inbox .ln .ci,
+.gv-inbox .ln .mg {
+	text-align: center;
+}
+
+.gv-inbox [data-ci="passed"] {
+	color: var(--gv-live);
+}
+
+.gv-inbox [data-ci="failed"] {
+	color: var(--gv-danger);
+}
+
+.gv-inbox [data-ci="running"] {
+	color: var(--gv-pending);
+}
+
+.gv-inbox [data-ci="none"] {
+	color: var(--gv-muted);
+	opacity: 0.6;
+}
+
+/* Merge: ready stands out, conflicts reads as a problem, the rest stay
+   quiet. */
+.gv-inbox [data-m] {
+	color: var(--gv-muted);
+}
+
+.gv-inbox [data-m="ready"] {
+	color: var(--gv-live);
+	font-weight: 700;
+}
+
+.gv-inbox [data-m="conflicts"] {
+	color: var(--gv-danger);
+	font-weight: 700;
+}
+
+.gv-inbox [data-m="draft"],
+.gv-inbox [data-m="unknown"] {
+	opacity: 0.6;
+}
+
+.gv-inbox [data-d="written"] {
+	color: var(--gv-accent);
+}
+
+.gv-inbox [data-d="stale"] {
+	color: var(--gv-pending);
+}
+
+.gv-inbox [data-d="none"] {
+	color: var(--gv-muted);
+}
+
+.gv-inbox .ln .sz,
+.gv-inbox .ln .ag {
+	color: var(--gv-muted);
+	text-align: right;
+}
+
+.gv-inbox .sz .a {
+	color: var(--gv-live);
+}
+
+.gv-inbox .sz .d {
+	color: var(--gv-danger);
+}
+
+/* The theme's green and amber miss 4.5:1 on the cursor row in the light
+   theme: these are darker there. */
+.gv-inbox .ln[data-cursor] .sz .a {
+	color: light-dark(#187a34, var(--gv-live));
+}
+
+.gv-inbox .ln[data-cursor] .ttl.has-woke > .why {
+	color: light-dark(#8a5c00, var(--gv-pending));
+}
+
+/* On the darker selected rows: green, red and amber darker in the light
+   theme, lighter in the dark one. */
+.gv-inbox .ln[data-visual] .sz .a {
+	color: light-dark(#13662b, #8fe3a3);
+}
+
+.gv-inbox .ln[data-visual] .sz .d {
+	color: light-dark(#a3141f, #ffb3b8);
+}
+
+.gv-inbox .ln[data-visual] .tag.woke {
+	color: light-dark(#4f3500, #ffd27a);
+}
+
+.gv-inbox .ln[data-visual] .ttl.has-woke > .why {
+	color: light-dark(#6e4a00, #ffd27a);
+}
+
+/* The key list: wider than the review surface's, for the Columns part. */
+.gv-inbox .gv-help {
+	max-width: 760px;
+}
+
+.gv-inbox .gv-help-row dt.gv-inbox-term {
+	max-width: 240px;
+	color: var(--gv-muted);
+	font: 12px / 20px var(--gv-mono);
+}
+
+.gv-inbox .gv-help-row dt.gv-inbox-term b {
+	color: var(--gv-fg);
+}
+
+/* The Columns part: marks in the buffer's type. */
+.gv-inbox-help .ex > span:first-child {
+	font: 12px / 20px var(--gv-mono);
+}
+
+/* Above the command line while it holds :snooze. */
+/* The snooze picker above the command line: a hint, then the options, the
+   one Enter picks highlighted. */
+.gv-inbox-wild {
+	position: fixed;
+	inset: auto 0 26px;
+	z-index: 3;
+	display: flex;
+	flex-direction: column;
+	max-height: 50vh;
+	padding: 2px 8px;
+	overflow: auto;
+	background: var(--gv-bg-raised);
+	border-top: 1px solid var(--gv-border);
+	font: 12px / 20px var(--gv-mono);
+	white-space: nowrap;
+}
+
+.gv-inbox-wild .opt {
+	display: flex;
+	gap: 2ch;
+	padding: 0 4px;
+}
+
+.gv-inbox-wild .opt .at {
+	color: var(--gv-muted);
+}
+
+.gv-inbox-wild .opt.is-active,
+.gv-inbox-wild .opt.is-active .at {
+	background: var(--gv-accent);
+	color: var(--gv-bg);
+}
+
+.gv-inbox-wild .hint {
+	padding: 0 4px;
+	color: var(--gv-muted);
+}
+
+.gv-inbox-wild .hint.bad {
+	color: var(--gv-danger);
+}
+
+/* The status line's right end: a failed read gives way first. */
+.gv-inbox .gv-statusline-right {
+	display: flex;
+	gap: 2ch;
+	min-width: 0;
+}
+
+.gv-inbox-failure {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+@media (max-width: 1040px) {
+	.gv-inbox-buf {
+		--gv-inbox-reviews: 18;
+	}
+
+	.gv-inbox .ln {
+		grid-template-columns: 4ch 2ch 2ch 15ch minmax(0, 1fr) calc(
+				var(--gv-inbox-reviews) *
+				1ch
+			) 2ch 2ch 2ch 9ch;
+	}
+
+	.gv-inbox .ln .au,
+	.gv-inbox .ln .sz {
+		display: none;
+	}
+}

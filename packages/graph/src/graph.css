@@ -1,0 +1,159 @@
+/* Card sizes are estimated from these fonts by the layout engine. */
+.gv-graph {
+	--gv-graph-node-bg: var(--gv-bg-raised, #161a21);
+	--gv-graph-node-border: var(--gv-border, #272c36);
+	--gv-graph-edge: var(--gv-muted, #8a92a0);
+	--gv-graph-group: var(--gv-border, #272c36);
+	--gv-graph-text: var(--gv-fg, #d7dbe2);
+	--gv-graph-muted: var(--gv-muted, #8a92a0);
+	--gv-graph-badge-bg: var(--gv-border, #272c36);
+	--gv-graph-added: var(--gv-live, #73c991);
+	--gv-graph-modified: var(--gv-pending, #e0af68);
+	--gv-graph-removed: var(--gv-danger, #f7768e);
+	--gv-graph-cursor-bg: var(--gv-cursor, rgb(122 162 247 / 0.13));
+	--gv-graph-cursor: var(--gv-accent, #7aa2f7);
+	--gv-graph-selected: var(--gv-selected, rgb(122 162 247 / 0.28));
+
+	padding: 8px 16px;
+	overflow-x: auto;
+}
+
+.gv-graph-placeholder {
+	display: grid;
+	place-items: center;
+	min-height: 160px;
+	color: var(--gv-graph-muted);
+	font: 12px var(--gv-mono, monospace);
+}
+
+/* Drawn at full size so cards stay readable; wide graphs scroll. */
+.gv-graph-canvas {
+	display: block;
+	margin: 0 auto;
+	font: 13px var(--gv-sans, sans-serif);
+}
+
+.gv-graph-group rect {
+	fill: none;
+	stroke: var(--gv-graph-group);
+	stroke-dasharray: 4 3;
+}
+
+.gv-graph-group text {
+	fill: var(--gv-graph-muted);
+	font: 12px var(--gv-mono, monospace);
+}
+
+.gv-graph-edge polyline {
+	fill: none;
+	stroke: var(--gv-graph-edge);
+}
+
+.gv-graph-canvas marker path {
+	fill: var(--gv-graph-edge);
+}
+
+.gv-graph-edge text {
+	fill: var(--gv-graph-muted);
+	font-size: 11px;
+}
+
+.gv-graph-card {
+	box-sizing: border-box;
+	height: 100%;
+	overflow: hidden;
+	color: var(--gv-graph-text);
+}
+
+.gv-graph-card-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 36px;
+	padding: 0 14px;
+}
+
+.gv-graph-label {
+	overflow: hidden;
+	font-weight: 600;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.gv-graph-badge {
+	flex: none;
+	padding: 1px 6px;
+	border-radius: 3px;
+	background: var(--gv-graph-badge-bg);
+	color: var(--gv-graph-text);
+	font: 11px / 1.4 var(--gv-mono, monospace);
+}
+
+.gv-graph-code {
+	margin: 0 6px;
+	padding: 4px 8px 0;
+	border-top: 1px solid var(--gv-graph-node-border);
+	font: 11.5px / 17px var(--gv-mono, monospace);
+}
+
+/* Long lines wrap with a hanging indent; the layout sizes cards for it. */
+.gv-graph-code > div {
+	padding-left: 4ch;
+	text-indent: -4ch;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.gv-graph-code > .gv-graph-more {
+	color: var(--gv-graph-muted);
+}
+
+.gv-graph-node {
+	cursor: pointer;
+}
+
+.gv-graph-node rect {
+	fill: var(--gv-graph-node-bg);
+	stroke: var(--gv-graph-node-border);
+	stroke-width: 1.5;
+}
+
+.gv-graph-node[data-changed="added"] rect {
+	stroke: var(--gv-graph-added);
+}
+
+.gv-graph-node[data-changed="modified"] rect {
+	stroke: var(--gv-graph-modified);
+}
+
+.gv-graph-node[data-changed="removed"] rect {
+	stroke: var(--gv-graph-removed);
+	stroke-dasharray: 5 3;
+}
+
+/* Unchanged nodes are context, not the change. */
+.gv-graph-node[data-changed="unchanged"] .gv-graph-card {
+	opacity: 0.65;
+}
+
+.gv-graph-node[data-selected] rect {
+	fill: var(--gv-graph-selected);
+}
+
+.gv-graph-node[data-cursor] rect {
+	fill: var(--gv-graph-cursor-bg);
+	stroke: var(--gv-graph-cursor);
+	stroke-width: 2.5;
+}
+
+/* While Space is held, graphs are dragged rather than clicked. */
+.gv-graph[data-panning],
+.gv-graph[data-panning] * {
+	cursor: grab;
+	user-select: none;
+}
+
+.gv-graph[data-panning]:active,
+.gv-graph[data-panning]:active * {
+	cursor: grabbing;
+}

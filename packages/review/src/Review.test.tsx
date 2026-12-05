@@ -1,0 +1,1263 @@
+import { GRAPH_BINDINGS } from "@graphvim/graph";
+import type { AddThreadInput, Hunk, Live, Snapshot } from "@graphvim/protocol";
+import { configureKeys, defaultBindings } from "@graphvim/vim";
+import { render } from "@solidjs/web";
+import { createSignal, flush } from "solid-js";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Host, Storage, UiState } from "./host.ts";
+import { REVIEW_BINDINGS } from "./keys.ts";
+import { Review } from "./Review.tsx";
+
+// happy-dom has no layout: a row is visible unless something hides it.
+beforeAll(() => {
+	Object.defineProperty(HTMLElement.prototype, "offsetParent", {
+		get(this: HTMLElement) {
+			return this.closest("[hidden]") ? null : document.body;
+		},
+	});
+	// happy-dom gives every element a box, hidden or not.
+	Object.defineProperty(HTMLElement.prototype, "getClientRects", {
+		value(this: HTMLElement) {
+			return this.closest("[hidden]") ? [] : [{}];
+		},
+	});
+	HTMLElement.prototype.scrollIntoView = () => {};
+});
+
+const hunk = (id: string, path: string, start: number): Hunk => ({
+	id,
+	path,
+	header: `@@ -${start},2 +${start},2 @@`,
+	context: "",
+	lines: [
+		{ t: " ", o: start, n: start, text: `${id} a` },
+		{ t: "-", o: start + 1, text: `${id} old` },
+		{ t: "+", n: start + 1, text: `${id} new` },
+	],
+});
+
+const snapshot: Snapshot = {
+	pr: {
+		key: { owner: "o", repo: "r", number: 7 },
+		generation: "g1",
+		owner: "o",
+		repo: "r",
+		number: 7,
+		url: "https://github.com/o/r/pull/7",
+		title: "A PR",
+		bodyHTML: "",
+		author: "a",
+		baseRefName: "main",
+		headRefName: "f",
+		headOid: "head",
+		mergeBaseOid: "base",
+		diffHash: "hash",
+		additions: 2,
+		deletions: 2,
+	},
+	files: [
+		{
+			path: "a.ts",
+			oldPath: "a.ts",
+			status: "modified",
+			binary: false,
+			hunks: ["h1"],
+		},
+		{
+			path: "b.ts",
+			oldPath: "b.ts",
+			status: "modified",
+			binary: false,
+			hunks: ["h2"],
+		},
+	],
+	hunks: [hunk("h1", "a.ts", 1), hunk("h2", "b.ts", 10)],
+	tabs: [
+		{
+			id: "review",
+			title: "Review",
+			blocks: [
+				{
+					id: "diff",
+					type: "diff",
+					hunks: ["h1", "h2"],
+					folded: [],
+					files: [],
+				},
+			],
+		},
+		{
+			id: "notes",
+			title: "Notes",
+			blocks: [{ id: "p", type: "prose", markdown: "hello" }],
+		},
+		{
+			id: "more",
+			title: "More",
+			blocks: [{ id: "p", type: "prose", markdown: "first\n\nsecond" }],
+		},
+	],
+	sources: {},
+	issues: [],
+	stale: false,
+};
+
+const live: Live = {
+	viewer: "me",
+	headOid: "head",
+	baseRefName: "main",
+	baseRefOid: "base",
+	diffHash: "hash",
+	viewerReview: "",
+	pendingReviewId: "",
+	threads: [
+		{
+			id: "t1",
+			isResolved: false,
+			isOutdated: false,
+			path: "b.ts",
+			diffSide: "RIGHT",
+			line: 11,
+			startLine: null,
+			originalLine: 11,
+			originalStartLine: null,
+			comments: {
+				nodes: [
+					{
+						id: "c1",
+						bodyHTML: "<p>why?</p>",
+						createdAt: "2026-01-01T00:00:00Z",
+						url: "",
+						state: "SUBMITTED",
+						author: { login: "bob" },
+					},
+				],
+			},
+		},
+	],
+};
+
+function mount(values: Partial<UiState> = {}, overrides: Partial<Host> = {}) {
+	const storage: Storage = {
+		get: (key) => values[key],
+		set: (key, value) => {
+			values[key] = value;
+		},
+	};
+	const addThread = vi.fn((_: AddThreadInput) => Promise.resolve());
+	const resolveThread = vi.fn(() => Promise.resolve());
+	const [liveState] = createSignal(live);
+	const host: Host = {
+		snapshot: () => snapshot,
+		live: liveState,
+		connection: () => "live",
+		engines: {
+			// Answers a moment later, like the worker.
+			markdown: ({ text }) =>
+				new Promise((resolve) =>
+					setTimeout(() =>
+						resolve(
+							text
+								.split("\n\n")
+								.map((p) => `<p>${p}</p>`)
+								.join(""),
+						),
+					),
+				),
+			highlight: ({ text }) =>
+				Promise.resolve(text.split("\n").map((line) => `<span>${line}</span>`)),
+			layout: () => Promise.reject(new Error("unused")),
+			signature: () => Promise.resolve([]),
+		},
+		storage,
+		mutations: {
+			addThread,
+			addReply: () => Promise.resolve(),
+			resolveThread,
+			deleteComment: () => Promise.resolve(),
+			addComment: () => Promise.resolve(),
+			submitReview: () => Promise.resolve(),
+			attach: () => Promise.resolve(""),
+		},
+		...overrides,
+	};
+	const root = document.createElement("div");
+	document.body.append(root);
+	const dispose = render(() => <Review host={host} />, root);
+	cleanups.push(() => {
+		dispose();
+		root.remove();
+	});
+	return { root, values, addThread, resolveThread };
+}
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+	for (const fn of cleanups.splice(0)) fn();
+});
+
+const settle = async () => {
+	for (let i = 0; i < 5; i++) {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		flush();
+	}
+};
+
+const press = async (...keys: string[]) => {
+	for (const key of keys) {
+		const [mod, name] =
+			key.includes("-") && key.length > 1 ? key.split("-") : [];
+		window.dispatchEvent(
+			new KeyboardEvent("keydown", {
+				key: name ?? key,
+				metaKey: mod === "Meta",
+				ctrlKey: mod === "Ctrl",
+				altKey: mod === "Alt",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		flush();
+	}
+	await settle();
+};
+
+const cursor = (root: Element) => root.querySelector("[data-cursor]");
+
+describe("Review", () => {
+	it("renders hunks, highlighted code and threads under their line", async () => {
+		const { root } = mount();
+		await settle();
+		expect(root.querySelectorAll(".gv-hunk")).toHaveLength(2);
+		expect(
+			root.querySelector('.gv-line.is-add[data-line="2"] .gv-code span')
+				?.textContent,
+		).toBe("h1 new");
+		const row = root.querySelector(
+			'.gv-line.is-add[data-path="b.ts"][data-line="11"]',
+		);
+		expect(row?.nextElementSibling?.getAttribute("data-thread")).toBe("t1");
+		expect(root.querySelector(".gv-statusline-right")?.textContent).toBe(
+			"0/2 reviewed",
+		);
+	});
+
+	it("moves between hunks and marks them reviewed", async () => {
+		const { root, values } = mount();
+		await settle();
+		await press("]", "u");
+		expect(cursor(root)?.textContent).toContain("@@ -1,2 +1,2 @@");
+		await press("x");
+		expect(root.querySelector('[data-hunk="h1"]')?.classList).toContain(
+			"is-reviewed",
+		);
+		expect(
+			root
+				.querySelector('[data-hunk="h1"] .gv-fold-body')
+				?.hasAttribute("hidden"),
+		).toBe(true);
+		// x moves on to the next hunk.
+		expect(
+			cursor(root)?.closest("[data-hunk]")?.getAttribute("data-hunk"),
+		).toBe("h2");
+		expect(values.reviewed).toEqual(["h1"]);
+		await press("[", "u");
+		expect(
+			cursor(root)?.closest("[data-hunk]")?.getAttribute("data-hunk"),
+		).toBe("h2");
+	});
+
+	it("goes to the inbox with gi, and gg, gt and g? still do theirs", async () => {
+		const home = vi.fn();
+		const { root } = mount({}, { home });
+		await settle();
+		const stops = () => [...root.querySelectorAll(".gv-main [data-vim-stop]")];
+		await press("j", "j", "g", "g");
+		expect(cursor(root)).toBe(stops()[0]);
+		await press("g", "i");
+		expect(home).toHaveBeenCalledTimes(1);
+		const tab = () => root.querySelector(".gv-tabbar .is-active")?.textContent;
+		const before = tab();
+		await press("g", "t");
+		expect(tab()).not.toBe(before);
+		await press("g", "?");
+		const keys = [...root.querySelectorAll(".gv-help kbd")].map(
+			(el) => el.textContent,
+		);
+		expect(keys).toContain("gi");
+		expect(keys).toContain("gg");
+		expect(home).toHaveBeenCalledTimes(1);
+	});
+
+	it("has no gi where there is no inbox", async () => {
+		const { root } = mount({}, { home: undefined });
+		await settle();
+		await press("g", "?");
+		const keys = [...root.querySelectorAll(".gv-help kbd")].map(
+			(el) => el.textContent,
+		);
+		expect(keys).toContain("g?");
+		expect(keys).not.toContain("gi");
+	});
+
+	it("folds the hunk under the cursor and keeps the cursor on its head", async () => {
+		const { root } = mount();
+		await settle();
+		await press("]", "u", "j", "j", "z", "a");
+		expect(cursor(root)?.classList).toContain("gv-hunk-head");
+		expect(
+			root
+				.querySelector('[data-hunk="h1"] .gv-fold-body')
+				?.hasAttribute("hidden"),
+		).toBe(true);
+		await press("o");
+		expect(
+			root
+				.querySelector('[data-hunk="h1"] .gv-fold-body')
+				?.hasAttribute("hidden"),
+		).toBe(false);
+	});
+
+	it("folds and unfolds everything at once", async () => {
+		const { root, values } = mount();
+		await settle();
+		await press("z", "M");
+		const hidden = () =>
+			[...root.querySelectorAll(".gv-fold-body")].map((el) =>
+				el.hasAttribute("hidden"),
+			);
+		expect(hidden()).toEqual([true, true, true, true]);
+		expect(Object.values(values.folds ?? {})).toEqual([true, true, true, true]);
+		await press("z", "R");
+		expect(hidden()).toEqual([false, false, false, false]);
+	});
+
+	it("keeps and shows the reviewed marks and folds another browser tab stores", async () => {
+		const values: Partial<UiState> = {};
+		let changed = () => {};
+		const storage: Storage = {
+			get: (key) => values[key],
+			set: (key, value) => {
+				values[key] = value;
+			},
+			onChange: (listener) => {
+				changed = listener;
+				return () => {};
+			},
+		};
+		const { root } = mount(values, { storage });
+		await settle();
+		const status = () =>
+			root.querySelector(".gv-statusline-right")?.textContent;
+		// The other tab marks h2 before this page has heard of it.
+		values.reviewed = ["h2"];
+		await press("]", "u", "x");
+		expect(values.reviewed).toEqual(["h2", "h1"]);
+		expect(status()).toBe("2/2 reviewed");
+
+		values.reviewed = [];
+		changed();
+		await settle();
+		expect(status()).toBe("0/2 reviewed");
+
+		await press("z", "M");
+		const hidden = () =>
+			[...root.querySelectorAll(".gv-fold-body")].map((el) =>
+				el.hasAttribute("hidden"),
+			);
+		expect(hidden()).toEqual([true, true, true, true]);
+		values.folds = Object.fromEntries(
+			Object.keys(values.folds ?? {}).map((key) => [key, false]),
+		);
+		changed();
+		await settle();
+		expect(hidden()).toEqual([false, false, false, false]);
+	});
+
+	it("moves the cursor to the head of a fold another browser tab closed over it", async () => {
+		const values: Partial<UiState> = {};
+		let changed = () => {};
+		const storage: Storage = {
+			get: (key) => values[key],
+			set: (key, value) => {
+				values[key] = value;
+			},
+			onChange: (listener) => {
+				changed = listener;
+				return () => {};
+			},
+		};
+		const { root } = mount(values, { storage });
+		await settle();
+		await press("]", "u", "j", "j");
+		expect(cursor(root)?.getAttribute("data-hunk")).toBe("h1");
+		expect(cursor(root)?.classList).toContain("gv-line");
+		// The other tab marks h1 reviewed, which folds it here.
+		values.reviewed = ["h1"];
+		changed();
+		await settle();
+		expect(cursor(root)?.classList).toContain("gv-hunk-head");
+		expect(cursor(root)?.textContent).toContain("@@ -1,2 +1,2 @@");
+		await press("j");
+		expect(cursor(root)?.classList).toContain("gv-file-head");
+		expect(cursor(root)?.textContent).toContain("b.ts");
+
+		// A key pressed before the next frame starts from the head too.
+		await press("k", "o", "j");
+		expect(cursor(root)?.getAttribute("data-hunk")).toBe("h1");
+		values.folds = { ...values.folds, "review/diff/h1": true };
+		changed();
+		flush();
+		await Promise.resolve();
+		await press("j");
+		expect(cursor(root)?.textContent).toContain("b.ts");
+	});
+
+	it("drops a selection whose rows a fold closed elsewhere hid", async () => {
+		const values: Partial<UiState> = {};
+		let changed = () => {};
+		const storage: Storage = {
+			get: (key) => values[key],
+			set: (key, value) => {
+				values[key] = value;
+			},
+			onChange: (listener) => {
+				changed = listener;
+				return () => {};
+			},
+		};
+		const { root } = mount(values, { storage });
+		await settle();
+		await press("]", "u", "j", "V", "j");
+		expect(root.querySelectorAll("[data-visual]")).toHaveLength(2);
+		values.reviewed = ["h1"];
+		changed();
+		await settle();
+		expect(root.querySelectorAll("[data-visual]")).toHaveLength(0);
+		expect(cursor(root)?.classList).toContain("gv-hunk-head");
+	});
+
+	it("enters the tab shown when a new document hides the one the cursor was in", async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		const { root, values } = mount(
+			{ tab: "more", cursors: { more: "more/p:1" } },
+			{ snapshot: doc },
+		);
+		await settle();
+		expect(cursor(root)?.textContent).toBe("second");
+		// "More" was written for an earlier diff and its only block broke.
+		setDoc({
+			...snapshot,
+			tabs: snapshot.tabs.map((tab) =>
+				tab.id === "more" ? { ...tab, stale: true } : tab,
+			),
+			issues: [{ tab: "more", block: "p", path: "", message: "gone" }],
+		});
+		await settle();
+		expect(root.querySelector(".gv-tabbar .is-active")?.textContent).toContain(
+			"Review",
+		);
+		await press("j");
+		expect(values.cursors?.review).toBe(
+			cursor(root)?.getAttribute("data-vim-key"),
+		);
+		expect(values.cursors?.more).toBe("more/p:1");
+	});
+
+	it("moves the cursor to the head of a fold a new document closed over it", async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		const { root } = mount({}, { snapshot: doc });
+		await settle();
+		await press("]", "u", "j", "j");
+		expect(cursor(root)?.getAttribute("data-hunk")).toBe("h1");
+		// The agent's diff block now starts h1 folded.
+		setDoc({
+			...snapshot,
+			tabs: snapshot.tabs.map((tab) => ({
+				...tab,
+				blocks: tab.blocks.map((block) =>
+					block.type === "diff" ? { ...block, folded: ["h1"] } : block,
+				),
+			})),
+		});
+		flush();
+		await Promise.resolve();
+		await press("j");
+		expect(cursor(root)?.classList).toContain("gv-file-head");
+		expect(cursor(root)?.textContent).toContain("b.ts");
+	});
+
+	it("jumps to threads and comments on a selected range", async () => {
+		const { root, addThread } = mount();
+		await settle();
+		await press("]", "c");
+		expect(cursor(root)?.getAttribute("data-line")).toBe("11");
+		await press("g", "g", "]", "u", "j", "V", "j", "c");
+		const textarea = root.querySelector("textarea");
+		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe("");
+		expect(textarea).not.toBeNull();
+		if (!textarea) return;
+		textarea.value = "looks off";
+		textarea.dispatchEvent(
+			new KeyboardEvent("keydown", {
+				key: "Enter",
+				metaKey: true,
+				bubbles: true,
+			}),
+		);
+		await settle();
+		expect(addThread).toHaveBeenCalledWith({
+			commitOid: "head",
+			path: "a.ts",
+			line: 2,
+			side: "LEFT",
+			startLine: 1,
+			startSide: "RIGHT",
+			body: "looks off",
+		});
+		expect(root.querySelector("textarea")).toBeNull();
+	});
+
+	it("takes no comment on a file shown under its escaped name", async () => {
+		// Stored `a\xff.ts`: the name has the byte 0xff, which GitHub's path
+		// would not spell this way.
+		const escaped = {
+			...snapshot,
+			hunks: [hunk("h1", "a\\xff.ts", 1), hunk("h2", "b.ts", 10)],
+		};
+		const { root, addThread } = mount({}, { snapshot: () => escaped });
+		await settle();
+		await press("]", "u", "j", "c");
+		expect(root.querySelector("textarea")).toBeNull();
+		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe(
+			"No comments on a\\xff.ts: its name is shown escaped, not as GitHub knows it",
+		);
+		expect(addThread).not.toHaveBeenCalled();
+	});
+
+	it("says when GitHub no longer has the PR and the page stopped following it", async () => {
+		const { root } = mount({}, { connection: () => "gone" });
+		await settle();
+		expect(root.querySelector(".gv-connection")?.textContent).toBe("○ gone");
+		expect(root.querySelector(".gv-banner")?.textContent).toBe(
+			"GitHub says this pull request or its repository no longer exists, or gh cannot see it, so the page stopped following it.",
+		);
+	});
+
+	it("refuses a dropped file that is not an image", async () => {
+		const { root } = mount();
+		await settle();
+		await press("]", "u", "j", "c");
+		const drop = Object.assign(
+			new Event("drop", { bubbles: true, cancelable: true }),
+			{
+				dataTransfer: {
+					files: [new File(["x"], "a.pdf", { type: "application/pdf" })],
+				},
+			},
+		);
+		root.querySelector("textarea")?.dispatchEvent(drop);
+		await settle();
+		expect(drop.defaultPrevented).toBe(true);
+		expect(root.querySelector(".gv-editor-note")?.textContent).toBe(
+			"Only images can be attached",
+		);
+	});
+
+	it("leaves the draft as it was when an image upload fails", async () => {
+		const { root } = mount(
+			{},
+			{
+				mutations: {
+					addThread: () => Promise.resolve(),
+					addReply: () => Promise.resolve(),
+					resolveThread: () => Promise.resolve(),
+					deleteComment: () => Promise.resolve(),
+					addComment: () => Promise.resolve(),
+					submitReview: () => Promise.resolve(),
+					attach: () => Promise.reject(new Error("too big")),
+				},
+			},
+		);
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.value = "before after";
+		textarea.setSelectionRange(7, 7);
+		textarea.dispatchEvent(
+			Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+				clipboardData: {
+					files: [new File(["x"], "a.png", { type: "image/png" })],
+				},
+			}),
+		);
+		expect(textarea.value).toContain("Uploading a.png");
+		await settle();
+		expect(textarea.value).toBe("before after");
+		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe(
+			"Upload failed: too big",
+		);
+	});
+
+	it("shows an upload's failure after a new document re-rendered the editor", async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		let fail = (_: Error) => {};
+		const { root } = mount(
+			{},
+			{
+				snapshot: doc,
+				mutations: {
+					addThread: () => Promise.resolve(),
+					addReply: () => Promise.resolve(),
+					resolveThread: () => Promise.resolve(),
+					deleteComment: () => Promise.resolve(),
+					addComment: () => Promise.resolve(),
+					submitReview: () => Promise.resolve(),
+					attach: () =>
+						new Promise<string>((_, reject) => {
+							fail = reject;
+						}),
+				},
+			},
+		);
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.dispatchEvent(
+			Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+				clipboardData: {
+					files: [new File(["x"], "a.png", { type: "image/png" })],
+				},
+			}),
+		);
+		setDoc(structuredClone(snapshot));
+		await settle();
+		expect(root.querySelector("textarea")).not.toBe(textarea);
+		fail(new Error("too big"));
+		await settle();
+		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe(
+			"Upload failed: too big",
+		);
+	});
+
+	it("keeps what was typed when a new document arrives", async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		const { root } = mount({}, { snapshot: doc });
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.value = "half a thought";
+		textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		setDoc(structuredClone(snapshot));
+		await settle();
+		const next = root.querySelector("textarea");
+		expect(next).not.toBe(textarea);
+		expect(next?.value).toBe("half a thought");
+	});
+
+	// A key as the browser sends it: to the focused element, then up to the
+	// window.
+	const typeKey = async (...keys: string[]) => {
+		for (const key of keys) {
+			(document.activeElement ?? document.body).dispatchEvent(
+				new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+			);
+			flush();
+		}
+		await settle();
+	};
+
+	// happy-dom does not move focus off a textarea a fold hides, so the page
+	// has to, for the keys to reach it.
+	it("keeps an open editor's draft when a fold hides it, and shows it again with its row", async () => {
+		const values: Partial<UiState> = {};
+		let changed = () => {};
+		const storage: Storage = {
+			get: (key) => values[key],
+			set: (key, value) => {
+				values[key] = value;
+			},
+			onChange: (listener) => {
+				changed = listener;
+				return () => {};
+			},
+		};
+		const { root } = mount(values, { storage });
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.value = "half a thought";
+		textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		// Another browser tab marks h1 reviewed, which folds it here.
+		values.reviewed = ["h1"];
+		changed();
+		await settle();
+		expect(textarea.closest("[hidden]")).not.toBeNull();
+		expect(document.activeElement).not.toBe(textarea);
+		expect(cursor(root)?.classList).toContain("gv-hunk-head");
+		await typeKey("j");
+		expect(cursor(root)?.textContent).toContain("b.ts");
+		await typeKey("k", "o");
+		expect(root.querySelector("textarea")?.closest("[hidden]")).toBeNull();
+		expect(root.querySelector("textarea")?.value).toBe("half a thought");
+	});
+
+	it("gives the keys back when a new document hides the tab of an open editor, and shows it again with the tab", async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		const { root } = mount({}, { snapshot: doc });
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.value = "half a thought";
+		textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		// "Review" was written for an earlier diff and its only block broke.
+		setDoc({
+			...snapshot,
+			tabs: snapshot.tabs.map((tab) =>
+				tab.id === "review" ? { ...tab, stale: true } : tab,
+			),
+			issues: [{ tab: "review", block: "diff", path: "", message: "gone" }],
+		});
+		await settle();
+		expect(root.querySelector(".gv-tabbar .is-active")?.textContent).toContain(
+			"Notes",
+		);
+		expect(cursor(root)?.textContent).toBe("hello");
+		await typeKey("V");
+		expect(root.querySelectorAll("[data-visual]")).toHaveLength(1);
+		await typeKey("Escape");
+		setDoc(snapshot);
+		await settle();
+		expect(root.querySelector("textarea")?.value).toBe("half a thought");
+		expect(document.activeElement).not.toBe(root.querySelector("textarea"));
+	});
+
+	it("leaves focus on the page when a new document re-renders an editor that did not have it", async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		const { root } = mount({}, { snapshot: doc });
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		expect(document.activeElement).toBe(textarea);
+		textarea.value = "half a thought";
+		textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		// The user goes back to the page (a click on a row, say).
+		textarea.blur();
+		const before = cursor(root)?.getAttribute("data-vim-key");
+		setDoc(structuredClone(snapshot));
+		await settle();
+		const next = root.querySelector("textarea");
+		expect(next).not.toBe(textarea);
+		expect(document.activeElement).not.toBe(next);
+		await typeKey("j");
+		expect(cursor(root)?.getAttribute("data-vim-key")).not.toBe(before);
+		expect(root.querySelector("textarea")?.value).toBe("half a thought");
+	});
+
+	it("keeps focus and the caret in an editor a new document re-renders", async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		const { root } = mount({}, { snapshot: doc });
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.value = "half a thought";
+		textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		textarea.setSelectionRange(5, 6);
+		setDoc(structuredClone(snapshot));
+		await settle();
+		const next = root.querySelector("textarea");
+		expect(next).not.toBe(textarea);
+		expect(document.activeElement).toBe(next);
+		expect(next?.value).toBe("half a thought");
+		expect([next?.selectionStart, next?.selectionEnd]).toEqual([5, 6]);
+	});
+
+	it("takes a failure's message down when the host says it is over, unless another replaced it", async () => {
+		let report: Parameters<NonNullable<Host["onFailure"]>>[0] = () => {};
+		const { root } = mount(
+			{},
+			{
+				onFailure: (listener) => {
+					report = listener;
+					return () => {};
+				},
+			},
+		);
+		await settle();
+		const message = () =>
+			root.querySelector(".gv-statusline-message")?.textContent;
+		const first = report("could not reload");
+		await settle();
+		expect(message()).toBe("GitHub: could not reload");
+		first?.();
+		await settle();
+		expect(message()).toBe("");
+		const second = report("could not reload");
+		report("review refused");
+		second?.();
+		await settle();
+		expect(message()).toBe("GitHub: review refused");
+	});
+
+	it("finishes an upload in the editor a new document re-rendered", async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		let finish = (_: string) => {};
+		const { root } = mount(
+			{},
+			{
+				snapshot: doc,
+				mutations: {
+					addThread: () => Promise.resolve(),
+					addReply: () => Promise.resolve(),
+					resolveThread: () => Promise.resolve(),
+					deleteComment: () => Promise.resolve(),
+					addComment: () => Promise.resolve(),
+					submitReview: () => Promise.resolve(),
+					attach: () =>
+						new Promise<string>((resolve) => {
+							finish = resolve;
+						}),
+				},
+			},
+		);
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.value = "see ";
+		textarea.setSelectionRange(4, 4);
+		textarea.dispatchEvent(
+			Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+				clipboardData: {
+					files: [new File(["x"], "a.png", { type: "image/png" })],
+				},
+			}),
+		);
+		setDoc(structuredClone(snapshot));
+		await settle();
+		const next = root.querySelector("textarea");
+		expect(next).not.toBe(textarea);
+		expect(next?.value).toContain("Uploading a.png");
+		finish("![a.png](https://x/a.png)");
+		await settle();
+		expect(next?.value).toBe("see ![a.png](https://x/a.png)\n");
+	});
+
+	// A comment whose request is held until the test answers it, on a page
+	// whose document the test replaces.
+	const posting = async () => {
+		const [doc, setDoc] = createSignal(snapshot);
+		let answer = { resolve: () => {}, reject: (_: Error) => {} };
+		const addThread = vi.fn(
+			(_: AddThreadInput) =>
+				new Promise<void>((resolve, reject) => {
+					answer = { resolve, reject };
+				}),
+		);
+		const attach = vi.fn(() => Promise.resolve(""));
+		const { root } = mount(
+			{},
+			{
+				snapshot: doc,
+				mutations: {
+					addThread,
+					addReply: () => Promise.resolve(),
+					resolveThread: () => Promise.resolve(),
+					deleteComment: () => Promise.resolve(),
+					addComment: () => Promise.resolve(),
+					submitReview: () => Promise.resolve(),
+					attach,
+				},
+			},
+		);
+		await settle();
+		await press("]", "u", "j", "c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.value = "looks off";
+		textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		const submit = async (el: Element | null) => {
+			el?.dispatchEvent(
+				new KeyboardEvent("keydown", {
+					key: "Enter",
+					metaKey: true,
+					bubbles: true,
+				}),
+			);
+			await settle();
+		};
+		await submit(textarea);
+		setDoc(structuredClone(snapshot));
+		await settle();
+		const next = root.querySelector("textarea");
+		expect(next).not.toBe(textarea);
+		expect(next?.disabled).toBe(true);
+		expect(root.querySelector(".gv-editor-note")?.textContent).toBe("Posting…");
+		return {
+			root,
+			next,
+			submit,
+			setDoc,
+			addThread,
+			attach,
+			answer: () => answer,
+		};
+	};
+
+	it("shows a refusal in the editor a new document re-rendered while it posted", async () => {
+		const { root, next, answer } = await posting();
+		answer().reject(new Error("GitHub said no"));
+		await settle();
+		expect(root.querySelector("textarea")).toBe(next);
+		expect(next?.disabled).toBe(false);
+		expect(next?.value).toBe("looks off");
+		expect(root.querySelector(".gv-editor-note")?.textContent).toBe(
+			"GitHub said no",
+		);
+	});
+
+	it("closes the editor a new document re-rendered once its comment is posted", async () => {
+		const { root, answer, addThread } = await posting();
+		answer().resolve();
+		await settle();
+		expect(root.querySelector("textarea")).toBeNull();
+		await press("c");
+		expect(root.querySelector("textarea")?.value).toBe("");
+		expect(addThread).toHaveBeenCalledTimes(1);
+	});
+
+	it("posts a comment once when its re-rendered editor is submitted again", async () => {
+		const { next, submit, addThread } = await posting();
+		await submit(next);
+		expect(addThread).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows a refusal in the status line when an update hid the editor's tab, and in the editor once the tab is back", async () => {
+		const { root, setDoc, answer } = await posting();
+		// "Review" was written for an earlier diff and its only block broke.
+		setDoc({
+			...snapshot,
+			tabs: snapshot.tabs.map((tab) =>
+				tab.id === "review" ? { ...tab, stale: true } : tab,
+			),
+			issues: [{ tab: "review", block: "diff", path: "", message: "gone" }],
+		});
+		await settle();
+		answer().reject(new Error("GitHub said no"));
+		await settle();
+		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe(
+			"GitHub said no",
+		);
+		setDoc(snapshot);
+		await settle();
+		expect(root.querySelector("textarea")?.value).toBe("looks off");
+		expect(root.querySelector(".gv-editor-note")?.textContent).toBe(
+			"GitHub said no",
+		);
+	});
+
+	it("shows a refusal in the status line when a fold closed over the editor, and in the editor once the fold opens", async () => {
+		const { root, setDoc, answer } = await posting();
+		// The agent's diff block now starts h1 folded.
+		setDoc({
+			...snapshot,
+			tabs: snapshot.tabs.map((tab) => ({
+				...tab,
+				blocks: tab.blocks.map((block) =>
+					block.type === "diff" ? { ...block, folded: ["h1"] } : block,
+				),
+			})),
+		});
+		await settle();
+		expect(root.querySelector("textarea")?.closest("[hidden]")).not.toBeNull();
+		answer().reject(new Error("GitHub said no"));
+		await settle();
+		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe(
+			"GitHub said no",
+		);
+		setDoc(snapshot);
+		await settle();
+		const textarea = root.querySelector("textarea");
+		expect(textarea?.closest("[hidden]")).toBeNull();
+		expect(textarea?.value).toBe("looks off");
+		expect(root.querySelector(".gv-editor-note")?.textContent).toBe(
+			"GitHub said no",
+		);
+	});
+
+	it("takes no image into an editor whose comment is posting", async () => {
+		const { root, next, attach, answer } = await posting();
+		const drop = Object.assign(
+			new Event("drop", { bubbles: true, cancelable: true }),
+			{
+				dataTransfer: {
+					files: [new File(["x"], "a.png", { type: "image/png" })],
+				},
+			},
+		);
+		next?.dispatchEvent(drop);
+		await settle();
+		expect(drop.defaultPrevented).toBe(true);
+		expect(attach).not.toHaveBeenCalled();
+		expect(next?.value).toBe("looks off");
+		answer().resolve();
+		await settle();
+		expect(root.querySelector("textarea")).toBeNull();
+	});
+
+	it("leaves the commands that write out of a read-only palette", async () => {
+		mount({}, { mutations: undefined, download: () => {} });
+		await settle();
+		await press("Meta-k");
+		const labels = [...document.querySelectorAll(".gv-palette-label")].map(
+			(el) => el.textContent,
+		);
+		expect(labels).toContain("Other: Download as one file");
+		expect(labels).toContain("Review: Fold or unfold");
+		expect(labels.filter((label) => label?.startsWith("Comments:"))).toEqual([
+			"Comments: Expand or collapse threads",
+		]);
+	});
+
+	it("lists the commands that write in the palette of a live page", async () => {
+		mount();
+		await settle();
+		await press("Meta-k");
+		const labels = [...document.querySelectorAll(".gv-palette-label")].map(
+			(el) => el.textContent,
+		);
+		expect(labels).toEqual(
+			expect.arrayContaining([
+				"Comments: Resolve or unresolve thread",
+				"Comments: Submit pending review",
+				"Comments: Comment on line or selection",
+				"Comments: Reply to thread",
+				"Comments: General comment on the PR",
+			]),
+		);
+	});
+
+	it("lists each cancel key once in the help", async () => {
+		mount();
+		await settle();
+		await press("g", "?");
+		const keys = [...document.querySelectorAll(".gv-help-row kbd")].map(
+			(el) => el.textContent,
+		);
+		expect(keys.filter((key) => key === "Escape")).toHaveLength(1);
+		expect(keys.filter((key) => key === "Ctrl-c")).toHaveLength(1);
+	});
+
+	it("lists cancel once in the palette", async () => {
+		mount();
+		await settle();
+		await press("Meta-k");
+		const labels = [...document.querySelectorAll(".gv-palette-label")].map(
+			(el) => el.textContent,
+		);
+		expect(labels.filter((label) => label?.includes("Cancel"))).toEqual([
+			"Other: Cancel; closes help and the palette",
+		]);
+	});
+
+	it("folds a section from its head with keys and a click", async () => {
+		const sections: Snapshot = {
+			...snapshot,
+			tabs: [
+				{
+					id: "s",
+					title: "Sections",
+					blocks: [
+						{
+							id: "flow",
+							type: "section",
+							title: "Flow",
+							blocks: [{ id: "p", type: "prose", markdown: "inside" }],
+						},
+					],
+				},
+			],
+		};
+		const { root, values } = mount({}, { snapshot: () => sections });
+		await settle();
+		const body = () =>
+			root
+				.querySelector('[data-fold="s/flow"] > .gv-fold-body')
+				?.hasAttribute("hidden");
+		await press("g", "g");
+		expect(cursor(root)?.classList).toContain("gv-section-head");
+		await press("z", "a");
+		expect(body()).toBe(true);
+		expect(values.folds).toEqual({ "s/flow": true });
+		root
+			.querySelector(".gv-section-head h2")
+			?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		flush();
+		expect(body()).toBe(false);
+		expect(values.folds).toEqual({ "s/flow": false });
+	});
+
+	it("resolves the thread under the cursor from the command line", async () => {
+		const { root, resolveThread } = mount();
+		await settle();
+		const run = async (line: string) => {
+			await press(":");
+			const prompt = document.querySelector<HTMLInputElement>(".gv-prompt");
+			expect(prompt).not.toBeNull();
+			if (!prompt) return;
+			prompt.value = `:${line}`;
+			prompt.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+			);
+			await settle();
+		};
+		await press("]", "c");
+		await run("res");
+		expect(resolveThread).not.toHaveBeenCalled();
+		expect(root.querySelector(".gv-statusline")?.textContent).toContain(
+			"Not a command: res (resolve)",
+		);
+		await run("resolve");
+		expect(resolveThread).toHaveBeenCalledWith("t1", { resolved: true });
+		expect(cursor(root)).not.toBeNull();
+	});
+
+	it("runs no animation frame's cursor work once it is gone", async () => {
+		const { root, values } = mount();
+		await settle();
+		// A change to the rows queues the frame that puts the cursor back.
+		root.querySelector("[data-cursor]")?.remove();
+		await Promise.resolve();
+		for (const fn of cleanups.splice(0)) fn();
+		const cursors = values.cursors;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(values.cursors).toBe(cursors);
+	});
+
+	it("switches tabs and remembers them", async () => {
+		const { root, values } = mount();
+		await settle();
+		await press("g", "t");
+		expect(values.tab).toBe("notes");
+		expect(root.querySelector(".gv-prose")?.textContent).toBe("hello");
+		expect(cursor(root)?.textContent).toBe("hello");
+		await press("Meta-1");
+		expect(values.tab).toBe("review");
+	});
+
+	it("puts the cursor back on a row that renders after the tab opens", async () => {
+		const { root } = mount({ tab: "more", cursors: { more: "more/p:1" } });
+		await settle();
+		expect(cursor(root)?.textContent).toBe("second");
+	});
+});
+
+describe("the config file's keys", () => {
+	const path = "/home/rin/.config/graphvim/config.json";
+	const configure = (keys: Record<string, Record<string, string[]>>) =>
+		configureKeys(
+			{
+				vim: defaultBindings(),
+				review: REVIEW_BINDINGS,
+				graph: GRAPH_BINDINGS,
+			},
+			[["vim", "review", "graph"]],
+			{ path, config: { keys } },
+		);
+	const texts = (root: Element, selector: string) =>
+		[...root.querySelectorAll(selector)].map((el) => el.textContent);
+
+	it("replace the defaults, and the help, palette and tab bar show them", async () => {
+		const { root, values } = mount(
+			{},
+			{
+				keys: configure({
+					vim: { "move.first": ["Home"] },
+					review: {
+						"review.toggleReviewed": ["X"],
+						"ui.help": ["H"],
+						"ui.palette": ["Ctrl-p"],
+						"tab.1": [],
+						"tab.2": ["Alt-2"],
+					},
+				}),
+			},
+		);
+		await settle();
+		expect(root.querySelector(".gv-keys-error")).toBeNull();
+		expect(texts(root, ".gv-tabbar button")).toEqual([
+			"Review",
+			"Alt-2Notes",
+			"Meta-3More",
+		]);
+		await press("]", "u", "x");
+		expect(values.reviewed).toBeUndefined();
+		await press("X");
+		expect(values.reviewed).toEqual(["h1"]);
+		const first = root.querySelector(".gv-main [data-vim-stop]");
+		await press("j", "g", "g");
+		expect(cursor(root)).not.toBe(first);
+		await press("Home");
+		expect(cursor(root)).toBe(first);
+		await press("g", "?");
+		expect(root.querySelector(".gv-help")).toBeNull();
+		await press("H");
+		const listed = texts(root, ".gv-help kbd");
+		expect(listed).toEqual(
+			expect.arrayContaining(["Home", "X", "H", "Ctrl-p", "Alt-2", "Meta-3"]),
+		);
+		for (const gone of [
+			"gg",
+			"x",
+			"g?",
+			"Meta-k",
+			"Meta-1",
+			"Ctrl-1",
+			"Meta-2",
+		])
+			expect(listed).not.toContain(gone);
+		await press("Escape");
+		await press("Ctrl-p");
+		const rows = [...root.querySelectorAll(".gv-palette-item")].filter((row) =>
+			row.textContent?.includes("Go to tab"),
+		);
+		expect(
+			rows.map((row) => [
+				row.querySelector(".gv-palette-label")?.textContent,
+				texts(row, "kbd"),
+			]),
+		).toEqual([
+			["Go to tab: Review", []],
+			["Go to tab: Notes", ["Alt-2"]],
+			["Go to tab: More", ["Meta-3", "Ctrl-3"]],
+		]);
+		await press("Escape");
+		await press("Alt-2");
+		expect(root.querySelector(".gv-tabbar .is-active")?.textContent).toBe(
+			"Alt-2Notes",
+		);
+	});
+
+	it("are not used at all when one entry is wrong, and the page says why", async () => {
+		const { root } = mount(
+			{},
+			{ keys: configure({ review: { "ui.help": ["g"], "tab.next": ["L"] } }) },
+		);
+		await settle();
+		const error = root.querySelector(".gv-keys-error")?.textContent ?? "";
+		expect(error).toContain(
+			`${path}: keys.review["ui.help"] "g": runs at once, so "gg" (vim move.first) could never be typed`,
+		);
+		expect(error).toContain(". Every key is the default.");
+		expect(texts(root, ".gv-tabbar button")[0]).toBe("Meta-1Review");
+		await press("g", "?");
+		expect(root.querySelector(".gv-help")).not.toBeNull();
+	});
+});

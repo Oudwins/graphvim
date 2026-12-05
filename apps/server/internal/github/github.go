@@ -1,0 +1,712 @@
+// Package github wraps the gh CLI: GraphQL calls, the review-thread
+// snapshot, every mutation the daemon issues, and the PR metadata fetch.
+package github
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os/exec"
+	"regexp"
+	"strings"
+
+	"github.com/Oudwins/graphvim/apps/server/internal/paths"
+)
+
+// PR identifies a pull request by its GitHub coordinates.
+type PR = paths.PR
+
+// Every failure of the gh calls that read a PR wraps one of these, so the
+// API can tell a PR that does not exist from GitHub being unreachable.
+var (
+	// ErrNotFound: GitHub says the pull request or repository does not
+	// exist (GitHub says the same of a private one gh cannot see).
+	ErrNotFound = errors.New("GitHub says there is no such pull request or repository")
+	// ErrUnavailable: gh could not reach GitHub, or GitHub refused.
+	ErrUnavailable = errors.New("GitHub could not be reached or refused")
+)
+
+var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// checkOids rejects commit ids from GitHub that are not full hex object ids
+// (SHA-1 or SHA-256), so no later code passing them to git as revisions
+// needs to care.
+func checkOids(oids ...string) error {
+	for _, oid := range oids {
+		if !objectID.MatchString(oid) {
+			return fmt.Errorf("GitHub sent commit id %q, which is not a full hex object id", oid)
+		}
+	}
+	return nil
+}
+
+// checkBranch rejects a base branch name from GitHub that git would not
+// take as a branch (the rules of git check-ref-format), so
+// refs/heads/<name> is always one plain ref as a fetch refspec: no ':'
+// that names a destination, no '*' pattern.
+func checkBranch(name string) error {
+	bad := name == "" || name == "@" || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") || strings.HasSuffix(name, ".") ||
+		strings.Contains(name, "..") || strings.Contains(name, "@{") || strings.Contains(name, "//") ||
+		strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) })
+	for _, part := range strings.Split(name, "/") {
+		bad = bad || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock")
+	}
+	if bad {
+		return fmt.Errorf("GitHub sent base branch %q, which is not a valid branch name", name)
+	}
+	return nil
+}
+
+// ghFailed wraps a failed gh run with ErrNotFound when gh's message is
+// GitHub's answer for a missing PR or repository (`gh pr view` and GraphQL
+// say "Could not resolve to a PullRequest|Repository", `gh api` says
+// "(HTTP 404)"), else with ErrUnavailable.
+func ghFailed(err error, stderr []byte) error {
+	msg := bytes.TrimSpace(stderr)
+	kind := ErrUnavailable
+	if bytes.Contains(msg, []byte("Could not resolve to a ")) || bytes.Contains(msg, []byte("(HTTP 404)")) {
+		kind = ErrNotFound
+	}
+	if len(msg) == 0 {
+		msg = []byte(err.Error())
+	}
+	return fmt.Errorf("%w: %s", kind, msg)
+}
+
+// GraphQL runs a GraphQL query through gh and decodes the data field into
+// out. If out is nil, the response is discarded.
+func GraphQL(ctx context.Context, query string, vars map[string]any, out any) error {
+	body, err := json.Marshal(map[string]any{"query": query, "variables": vars})
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "gh", "api", "graphql", "--input", "-")
+	cmd.Stdin = bytes.NewReader(body)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, runErr := cmd.Output()
+	var res struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	json.Unmarshal(stdout, &res)
+	if len(res.Errors) > 0 {
+		if res.Errors[0].Type == "NOT_FOUND" {
+			return fmt.Errorf("%w: %s", ErrNotFound, res.Errors[0].Message)
+		}
+		return fmt.Errorf("%w: %s", ErrUnavailable, res.Errors[0].Message)
+	}
+	if runErr != nil {
+		return ghFailed(runErr, stderr.Bytes())
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(res.Data, out)
+}
+
+// Snapshot is the per-PR state the daemon pushes to pages over SSE. Info
+// is not sent: pages read it from the PR's base, which the daemon updates
+// when it changes (see prs.Stores.Refresh).
+type Snapshot struct {
+	Viewer          string   `json:"viewer"`
+	HeadOid         string   `json:"headOid"`
+	BaseRefName     string   `json:"baseRefName"`
+	BaseRefOid      string   `json:"baseRefOid"`
+	DiffHash        string   `json:"diffHash"`
+	ViewerReview    string   `json:"viewerReview"`
+	PendingReviewID string   `json:"pendingReviewId"`
+	Threads         []Thread `json:"threads"`
+	Info            Info     `json:"-"`
+}
+
+// Info is what a page shows of a PR that GitHub can change without a
+// commit: the title and description are edited, and the repository, its
+// owner, the author's account and the head branch can be renamed. Owner and
+// Repo are the repository's names as GitHub spells them. FetchMetadata and
+// FetchSnapshot read it with the same selection (infoSelection).
+type Info struct {
+	Owner       string
+	Repo        string
+	URL         string
+	Title       string
+	BodyHTML    string
+	Author      string
+	HeadRefName string
+}
+
+// infoSelection reads Info on a pullRequest, into an infoNode.
+const infoSelection = `url title bodyHTML headRefName author { login } repository { owner { login } name }`
+
+type infoNode struct {
+	URL         string  `json:"url"`
+	Title       string  `json:"title"`
+	BodyHTML    string  `json:"bodyHTML"`
+	HeadRefName string  `json:"headRefName"`
+	Author      *Author `json:"author"`
+	Repository  struct {
+		Owner struct {
+			Login string `json:"login"`
+		} `json:"owner"`
+		Name string `json:"name"`
+	} `json:"repository"`
+}
+
+var (
+	repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	prURL    = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+$`)
+	// nodeID is the characters of GitHub's node ids, old (base64) and new.
+	nodeID = regexp.MustCompile(`^[A-Za-z0-9_+/=-]+$`)
+)
+
+// checkNames rejects an owner or repository name from GitHub that GitHub
+// would not give a repository: the names end up in URLs and file paths.
+func checkNames(names ...string) error {
+	for _, name := range names {
+		if !repoName.MatchString(name) || name == "." || name == ".." {
+			return fmt.Errorf("GitHub sent repository name %q, which is not a valid name", name)
+		}
+	}
+	return nil
+}
+
+// checkNodeIDs rejects ids of threads, comments and reviews from GitHub
+// that are not node ids: the page puts them in request paths.
+func checkNodeIDs(ids ...string) error {
+	for _, id := range ids {
+		if !nodeID.MatchString(id) {
+			return fmt.Errorf("GitHub sent node id %q, which is not a node id", id)
+		}
+	}
+	return nil
+}
+
+// info returns n's Info, rejecting names and a URL that could not be
+// GitHub's: the page builds links from the names and the exported file's
+// name from the repository's, and opens the URL.
+func (n infoNode) info() (Info, error) {
+	owner, repo := n.Repository.Owner.Login, n.Repository.Name
+	if err := checkNames(owner, repo); err != nil {
+		return Info{}, err
+	}
+	if !prURL.MatchString(n.URL) {
+		return Info{}, fmt.Errorf("GitHub sent pull request URL %q, which is not a github.com pull request URL", n.URL)
+	}
+	author := ""
+	if n.Author != nil {
+		author = n.Author.Login
+	}
+	return Info{Owner: owner, Repo: repo, URL: n.URL, Title: n.Title, BodyHTML: n.BodyHTML, Author: author, HeadRefName: n.HeadRefName}, nil
+}
+
+// Thread is one review thread, in the shape GitHub's GraphQL API returns.
+type Thread struct {
+	ID                string         `json:"id"`
+	IsResolved        bool           `json:"isResolved"`
+	IsOutdated        bool           `json:"isOutdated"`
+	Path              string         `json:"path"`
+	DiffSide          string         `json:"diffSide"`
+	Line              *int           `json:"line"`
+	StartLine         *int           `json:"startLine"`
+	OriginalLine      *int           `json:"originalLine"`
+	OriginalStartLine *int           `json:"originalStartLine"`
+	Comments          ThreadComments `json:"comments"`
+}
+
+type ThreadComments struct {
+	Nodes []Comment `json:"nodes"`
+}
+
+type Comment struct {
+	ID        string  `json:"id"`
+	BodyHTML  string  `json:"bodyHTML"`
+	CreatedAt string  `json:"createdAt"`
+	URL       string  `json:"url"`
+	State     string  `json:"state"`
+	Author    *Author `json:"author"`
+}
+
+// Author is nil when the account was deleted.
+type Author struct {
+	Login string `json:"login"`
+}
+
+const snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      id
+      ` + infoSelection + `
+      headRefOid
+      baseRefName
+      baseRefOid
+      viewerLatestReview { state }
+      reviews(states: PENDING, first: 1) { nodes { id } }
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved isOutdated path diffSide line startLine originalLine originalStartLine
+          comments(first: 100) {
+            pageInfo { hasNextPage endCursor }
+            nodes { id bodyHTML createdAt url state author { login } }
+          }
+        }
+      }
+    }
+  }
+}`
+
+// commentsQuery reads the comments of one thread after the first page.
+const commentsQuery = `query($id: ID!, $after: String) {
+  node(id: $id) {
+    ... on PullRequestReviewThread {
+      comments(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id bodyHTML createdAt url state author { login } }
+      }
+    }
+  }
+}`
+
+type pageInfo struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
+}
+
+// commentPage is one page of a thread's comments.
+type commentPage struct {
+	PageInfo pageInfo  `json:"pageInfo"`
+	Nodes    []Comment `json:"nodes"`
+}
+
+// threadNode is a Thread as the snapshot query returns it, with the paging
+// of its comments, which the page does not see.
+type threadNode struct {
+	Thread
+	Comments commentPage `json:"comments"`
+}
+
+type snapshotPage struct {
+	Viewer struct {
+		Login string `json:"login"`
+	} `json:"viewer"`
+	Repository struct {
+		PullRequest struct {
+			infoNode
+			ID                 string `json:"id"`
+			HeadRefOid         string `json:"headRefOid"`
+			BaseRefName        string `json:"baseRefName"`
+			BaseRefOid         string `json:"baseRefOid"`
+			ViewerLatestReview *struct {
+				State string `json:"state"`
+			} `json:"viewerLatestReview"`
+			Reviews struct {
+				Nodes []struct {
+					ID string `json:"id"`
+				} `json:"nodes"`
+			} `json:"reviews"`
+			ReviewThreads struct {
+				PageInfo pageInfo     `json:"pageInfo"`
+				Nodes    []threadNode `json:"nodes"`
+			} `json:"reviewThreads"`
+		} `json:"pullRequest"`
+	} `json:"repository"`
+}
+
+// FetchSnapshot pulls every review thread for a PR, and every comment of
+// each thread, into a Snapshot, paging until exhausted. DiffHash is left
+// empty for the caller to fill.
+func FetchSnapshot(ctx context.Context, pr PR) (Snapshot, error) {
+	return fetchSnapshot(ctx, pr, GraphQL)
+}
+
+func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, string, map[string]any, any) error) (Snapshot, error) {
+	snap := Snapshot{Threads: []Thread{}}
+	vars := map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}
+	for {
+		var page snapshotPage
+		if err := graphQL(ctx, snapshotQuery, vars, &page); err != nil {
+			return snap, err
+		}
+		p := page.Repository.PullRequest
+		if err := checkOids(p.HeadRefOid, p.BaseRefOid); err != nil {
+			return snap, err
+		}
+		if err := checkBranch(p.BaseRefName); err != nil {
+			return snap, err
+		}
+		info, err := p.info()
+		if err != nil {
+			return snap, err
+		}
+		snap.Info = info
+		snap.Viewer = page.Viewer.Login
+		snap.HeadOid = p.HeadRefOid
+		snap.BaseRefName = p.BaseRefName
+		snap.BaseRefOid = p.BaseRefOid
+		if p.ViewerLatestReview != nil {
+			snap.ViewerReview = p.ViewerLatestReview.State
+		}
+		if len(p.Reviews.Nodes) > 0 {
+			if err := checkNodeIDs(p.Reviews.Nodes[0].ID); err != nil {
+				return snap, err
+			}
+			snap.PendingReviewID = p.Reviews.Nodes[0].ID
+		}
+		for _, n := range p.ReviewThreads.Nodes {
+			if err := checkNodeIDs(n.ID); err != nil {
+				return snap, err
+			}
+			comments := n.Comments
+			for comments.PageInfo.HasNextPage {
+				var res struct {
+					Node struct {
+						Comments commentPage `json:"comments"`
+					} `json:"node"`
+				}
+				if err := graphQL(ctx, commentsQuery, map[string]any{"id": n.ID, "after": comments.PageInfo.EndCursor}, &res); err != nil {
+					return snap, err
+				}
+				n.Comments.Nodes = append(n.Comments.Nodes, res.Node.Comments.Nodes...)
+				comments = res.Node.Comments
+			}
+			for _, c := range n.Comments.Nodes {
+				if err := checkNodeIDs(c.ID); err != nil {
+					return snap, err
+				}
+			}
+			n.Thread.Comments.Nodes = n.Comments.Nodes
+			snap.Threads = append(snap.Threads, n.Thread)
+		}
+		if !p.ReviewThreads.PageInfo.HasNextPage {
+			return snap, nil
+		}
+		vars["after"] = p.ReviewThreads.PageInfo.EndCursor
+	}
+}
+
+// FetchDiff returns GitHub's diff of the PR. It fails when GitHub refuses
+// the diff (the usual very-large case) or the PR does not exist.
+func FetchDiff(ctx context.Context, pr PR) (string, error) {
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "gh", "api",
+		fmt.Sprintf("repos/%s/%s/pulls/%d", pr.Owner, pr.Repo, pr.Number),
+		"-H", "Accept: application/vnd.github.diff")
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", ghFailed(err, stderr.Bytes())
+	}
+	return string(out), nil
+}
+
+// HashDiff hashes a diff without the blob ids of text files, so a rebase
+// that leaves the diff alone keeps the same hash; the file mode an index
+// line ends with is kept. A binary file keeps its whole index line: the blob
+// ids are all that tells its versions apart.
+func HashDiff(diff string) string {
+	var kept []string
+	file := []string{}
+	flush := func() {
+		binary := false
+		for _, line := range file {
+			binary = binary || strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch"
+		}
+		for _, line := range file {
+			if rest, ok := strings.CutPrefix(line, "index "); ok && !binary {
+				_, mode, _ := strings.Cut(rest, " ")
+				line = "index " + mode
+			}
+			kept = append(kept, line)
+		}
+		file = file[:0]
+	}
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "diff --git ") {
+			flush()
+		}
+		file = append(file, line)
+	}
+	flush()
+	sum := sha256.Sum256([]byte(strings.Join(kept, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// DiffHash fetches GitHub's PR diff and hashes it with HashDiff.
+func DiffHash(ctx context.Context, pr PR) (string, error) {
+	diff, err := FetchDiff(ctx, pr)
+	if err != nil {
+		return "", err
+	}
+	return HashDiff(diff), nil
+}
+
+// pending looks up pr's node id and the viewer's pending review on it, which
+// is empty when there is none.
+func pending(ctx context.Context, pr PR) (prID, reviewID string, err error) {
+	var res struct {
+		Repository struct {
+			PullRequest struct {
+				ID      string `json:"id"`
+				Reviews struct {
+					Nodes []struct {
+						ID string `json:"id"`
+					} `json:"nodes"`
+				} `json:"reviews"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := GraphQL(ctx, `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) { id reviews(states: PENDING, first: 1) { nodes { id } } }
+  }
+}`, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
+		return "", "", err
+	}
+	p := res.Repository.PullRequest
+	if len(p.Reviews.Nodes) > 0 {
+		return p.ID, p.Reviews.Nodes[0].ID, nil
+	}
+	return p.ID, "", nil
+}
+
+// PendingReview returns the viewer's pending review on pr, creating one on
+// commitOid if none exists.
+func PendingReview(ctx context.Context, pr PR, commitOid string) (string, error) {
+	prID, reviewID, err := pending(ctx, pr)
+	if err != nil || reviewID != "" {
+		return reviewID, err
+	}
+	var created struct {
+		AddPullRequestReview struct {
+			PullRequestReview struct {
+				ID string `json:"id"`
+			} `json:"pullRequestReview"`
+		} `json:"addPullRequestReview"`
+	}
+	err = GraphQL(ctx, `mutation($pullRequestId: ID!, $commitOID: GitObjectID) {
+  addPullRequestReview(input: {pullRequestId: $pullRequestId, commitOID: $commitOID}) { pullRequestReview { id } }
+}`, map[string]any{"pullRequestId": prID, "commitOID": commitOid}, &created)
+	return created.AddPullRequestReview.PullRequestReview.ID, err
+}
+
+// ThreadInput carries the fields addPullRequestReviewThread accepts.
+type ThreadInput struct {
+	Path      string
+	Line      int
+	Side      string
+	StartLine *int
+	StartSide *string
+	Body      string
+}
+
+// AddThread creates a new review thread under reviewID.
+func AddThread(ctx context.Context, reviewID string, in ThreadInput) error {
+	return GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $path: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide, $body: String!) {
+  addPullRequestReviewThread(input: {pullRequestReviewId: $pullRequestReviewId, path: $path, line: $line, side: $side, startLine: $startLine, startSide: $startSide, body: $body}) { thread { id } }
+}`, map[string]any{
+		"pullRequestReviewId": reviewID,
+		"path":                in.Path,
+		"line":                in.Line,
+		"side":                in.Side,
+		"startLine":           in.StartLine,
+		"startSide":           in.StartSide,
+		"body":                in.Body,
+	}, nil)
+}
+
+// AddReply appends a comment to threadID.
+func AddReply(ctx context.Context, reviewID, threadID, body string) error {
+	return GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewId: $pullRequestReviewId, pullRequestReviewThreadId: $threadId, body: $body}) { comment { id } }
+}`, map[string]any{"pullRequestReviewId": reviewID, "threadId": threadID, "body": body}, nil)
+}
+
+// ResolveThread flips threadID's resolved state.
+func ResolveThread(ctx context.Context, threadID string, resolved bool) error {
+	mutation := "unresolveReviewThread"
+	if resolved {
+		mutation = "resolveReviewThread"
+	}
+	return GraphQL(ctx, `mutation($threadId: ID!) { `+mutation+`(input: {threadId: $threadId}) { thread { id } } }`,
+		map[string]any{"threadId": threadID}, nil)
+}
+
+// DeleteComment deletes a review comment by id.
+func DeleteComment(ctx context.Context, commentID string) error {
+	return GraphQL(ctx, `mutation($id: ID!) { deletePullRequestReviewComment(input: {id: $id}) { pullRequestReview { id } } }`,
+		map[string]any{"id": commentID}, nil)
+}
+
+// AddComment posts a comment on the PR conversation, outside any review.
+func AddComment(ctx context.Context, pr PR, body string) error {
+	var res struct {
+		Repository struct {
+			PullRequest struct {
+				ID string `json:"id"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := GraphQL(ctx, `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) { id } }
+}`, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
+		return err
+	}
+	return GraphQL(ctx, `mutation($subjectId: ID!, $body: String!) {
+  addComment(input: {subjectId: $subjectId, body: $body}) { commentEdge { node { id } } }
+}`, map[string]any{"subjectId": res.Repository.PullRequest.ID, "body": body}, nil)
+}
+
+// SubmitReview submits the viewer's review on pr with event (APPROVE,
+// REQUEST_CHANGES, COMMENT): the pending review if there is one, else a new
+// review created on commitOid with its event in the same call, so a refused
+// event leaves no empty pending review behind.
+func SubmitReview(ctx context.Context, pr PR, commitOid, event, body string) error {
+	prID, reviewID, err := pending(ctx, pr)
+	if err != nil {
+		return err
+	}
+	if reviewID != "" {
+		return GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $event: PullRequestReviewEvent!, $body: String) {
+  submitPullRequestReview(input: {pullRequestReviewId: $pullRequestReviewId, event: $event, body: $body}) { pullRequestReview { id } }
+}`, map[string]any{"pullRequestReviewId": reviewID, "event": event, "body": body}, nil)
+	}
+	return GraphQL(ctx, `mutation($pullRequestId: ID!, $commitOID: GitObjectID, $event: PullRequestReviewEvent!, $body: String) {
+  addPullRequestReview(input: {pullRequestId: $pullRequestId, commitOID: $commitOID, event: $event, body: $body}) { pullRequestReview { id } }
+}`, map[string]any{"pullRequestId": prID, "commitOID": commitOid, "event": event, "body": body}, nil)
+}
+
+// SetClosed closes the PR with node id id on GitHub, or with closed false
+// reopens it.
+func SetClosed(ctx context.Context, id string, closed bool) error {
+	if err := checkNodeIDs(id); err != nil {
+		return err
+	}
+	mutation := "reopenPullRequest"
+	if closed {
+		mutation = "closePullRequest"
+	}
+	return GraphQL(ctx, `mutation($id: ID!) { `+mutation+`(input: {pullRequestId: $id}) { pullRequest { id } } }`,
+		map[string]any{"id": id}, nil)
+}
+
+// Attach uploads body as a user-attachment and returns GitHub's JSON reply.
+// GitHub's uploads host only takes the gh token when pinned to github.com.
+func Attach(ctx context.Context, pr PR, name, contentType string, body io.Reader) ([]byte, error) {
+	var stderr bytes.Buffer
+	idCmd := exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com",
+		fmt.Sprintf("repos/%s/%s", pr.Owner, pr.Repo), "--jq", ".id")
+	idCmd.Stderr = &stderr
+	repoID, err := idCmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	query := url.Values{
+		"name":          {name},
+		"content_type":  {contentType},
+		"repository_id": {string(bytes.TrimSpace(repoID))},
+	}
+	stderr.Reset()
+	up := exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", "-X", "POST",
+		"https://uploads.github.com/user-attachments/assets?"+query.Encode(),
+		"-H", "Content-Type: "+contentType, "--input", "-")
+	up.Stdin = body
+	up.Stderr = &stderr
+	out, err := up.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return out, nil
+}
+
+// DiffMayDiffer reports whether a PR's diff may differ between two readings
+// of its head commit, base branch name and base branch commit: GitHub diffs
+// the head against its merge base with the base branch, so the diff changes
+// when the head moves, when the PR is retargeted, and when the base branch
+// moves (merging part of the PR into it shrinks the diff).
+func DiffMayDiffer(head, baseName, baseOid, head2, baseName2, baseOid2 string) bool {
+	return head != head2 || baseName != baseName2 || baseOid != baseOid2
+}
+
+// Metadata is the PR data a base is built from.
+type Metadata struct {
+	Info
+	BaseRefName string
+	BaseRefOid  string
+	HeadRefOid  string
+	Additions   int
+	Deletions   int
+}
+
+// FetchMetadata reads the PR's refs, line counts and Info in one GraphQL
+// query, so all of them are from the same moment.
+func FetchMetadata(ctx context.Context, pr PR) (Metadata, error) {
+	var res struct {
+		Repository struct {
+			PullRequest struct {
+				infoNode
+				BaseRefName string `json:"baseRefName"`
+				BaseRefOid  string `json:"baseRefOid"`
+				HeadRefOid  string `json:"headRefOid"`
+				Additions   int    `json:"additions"`
+				Deletions   int    `json:"deletions"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := GraphQL(ctx, `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) { `+infoSelection+` baseRefName baseRefOid headRefOid additions deletions } }
+}`, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
+		return Metadata{}, err
+	}
+	p := res.Repository.PullRequest
+	if err := checkOids(p.HeadRefOid, p.BaseRefOid); err != nil {
+		return Metadata{}, err
+	}
+	if err := checkBranch(p.BaseRefName); err != nil {
+		return Metadata{}, err
+	}
+	info, err := p.info()
+	if err != nil {
+		return Metadata{}, err
+	}
+	return Metadata{
+		Info:        info,
+		BaseRefName: p.BaseRefName, BaseRefOid: p.BaseRefOid, HeadRefOid: p.HeadRefOid,
+		Additions: p.Additions, Deletions: p.Deletions,
+	}, nil
+}
+
+// RepoOf returns the GitHub repository gh resolves for the checkout in dir
+// (gh's default repo, which follows a fork's upstream when one is set).
+func RepoOf(ctx context.Context, dir string) (owner, repo string, err error) {
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "gh", "repo", "view", "--json", "owner,name")
+	cmd.Dir = dir
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", fmt.Errorf("gh repo view: %w: %s", err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	var view struct {
+		Owner struct {
+			Login string `json:"login"`
+		} `json:"owner"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(out, &view); err != nil {
+		return "", "", err
+	}
+	if err := checkNames(view.Owner.Login, view.Name); err != nil {
+		return "", "", err
+	}
+	return view.Owner.Login, view.Name, nil
+}

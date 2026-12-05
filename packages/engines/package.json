@@ -1,0 +1,27 @@
+{
+	"name": "@graphvim/engines",
+	"private": true,
+	"type": "module",
+	"sideEffects": ["./src/worker.ts"],
+	"exports": {
+		".": "./src/index.ts",
+		"./live": "./src/live.ts",
+		"./static": "./src/static.ts",
+		"./worker": "./src/worker.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"elkjs": "^0.12.2",
+		"marked": "^18.3.0",
+		"shiki": "^4.6.0"
+	},
+	"devDependencies": {
+		"@types/node": "^22.10.1",
+		"typescript": "^6.0.2",
+		"vite": "^8.0.0",
+		"vitest": "^5.1.2"
+	}
+}

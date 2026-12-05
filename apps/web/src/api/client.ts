@@ -1,0 +1,130 @@
+import type {
+	AddCommentInput,
+	AddReplyInput,
+	AddThreadInput,
+	Config,
+	Health,
+	Inbox,
+	ResolveThreadInput,
+	Snapshot,
+	SnoozeInput,
+	SubmitReviewInput,
+	ValidationError,
+} from "@graphvim/protocol";
+
+// A PR's coordinates, as in every /api/pr/... route.
+type PrRef = { owner: string; repo: string; number: number | string };
+
+// A non-2xx answer: the server's message, and its validation issues when it
+// sent them.
+export class ApiError extends Error {
+	constructor(
+		readonly status: number,
+		message: string,
+		readonly validation?: ValidationError,
+	) {
+		super(message);
+	}
+}
+
+const failure = async (res: Response) => {
+	const text = (await res.text()).trim();
+	if (res.headers.get("Content-Type")?.startsWith("application/json")) {
+		try {
+			const body: ValidationError = JSON.parse(text);
+			if (Array.isArray(body.issues))
+				return new ApiError(
+					res.status,
+					body.issues.map((issue) => issue.message).join("; ") ||
+						res.statusText,
+					body,
+				);
+		} catch {}
+	}
+	return new ApiError(res.status, text || res.statusText);
+};
+
+const request = async (path: string, init?: RequestInit) => {
+	const res = await fetch(path, init);
+	if (!res.ok) throw await failure(res);
+	return res;
+};
+
+const get = async <T>(path: string): Promise<T> => (await request(path)).json();
+
+// Writes carry a JSON body (the daemon's guard requires the content type,
+// DELETE included) and answer 204 or 202, or 200 with JSON for writeJSON.
+const send = (method: string, path: string, body: unknown) =>
+	request(path, {
+		method,
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+
+const write = async (method: string, path: string, body: unknown) => {
+	await send(method, path, body);
+};
+
+const writeJSON = async <T>(
+	method: string,
+	path: string,
+	body: unknown,
+): Promise<T> => (await send(method, path, body)).json();
+
+// A PR's route with the segments after it. Each segment is escaped, so no
+// value (owner, repo, number, thread or comment id) can add a segment, a
+// query or a fragment.
+const prRoute = (pr: PrRef, ...rest: string[]) =>
+	`/api/${["pr", pr.owner, pr.repo, pr.number, ...rest].map(encodeURIComponent).join("/")}`;
+
+export const health = () => get<Health>("/api/health");
+// The user's config file, read by the daemon at this request.
+export const config = () => get<Config>("/api/config");
+// The inbox; fresh asks the daemon for a new read of GitHub.
+export const inbox = (fresh = false) =>
+	get<Inbox>(fresh ? "/api/inbox?fresh=1" : "/api/inbox");
+export const doc = (pr: PrRef) => get<Snapshot>(prRoute(pr, "doc"));
+// Has the daemon build the PR's document, as `doc` does, without reading it.
+export const warm = async (pr: PrRef, signal: AbortSignal) => {
+	await (await request(prRoute(pr, "doc"), { signal })).body?.cancel();
+};
+export const eventsUrl = (pr: PrRef) => prRoute(pr, "events");
+
+export const addThread = (pr: PrRef, input: AddThreadInput) =>
+	write("POST", prRoute(pr, "threads"), input);
+export const addReply = (pr: PrRef, thread: string, input: AddReplyInput) =>
+	write("POST", prRoute(pr, "threads", thread, "replies"), input);
+export const resolveThread = (
+	pr: PrRef,
+	thread: string,
+	input: ResolveThreadInput,
+) => write("POST", prRoute(pr, "threads", thread, "resolve"), input);
+export const deleteComment = (pr: PrRef, comment: string) =>
+	write("DELETE", prRoute(pr, "comments", comment), {});
+export const addComment = (pr: PrRef, input: AddCommentInput) =>
+	write("POST", prRoute(pr, "comments"), input);
+// Answers 202: a failure later arrives as a `failure` event.
+export const submitReview = (pr: PrRef, input: SubmitReviewInput) =>
+	write("POST", prRoute(pr, "review"), input);
+
+// Both answer with the inbox, the PR moved.
+export const snooze = (pr: PrRef, input: SnoozeInput) =>
+	writeJSON<Inbox>("PUT", prRoute(pr, "snooze"), input);
+export const wake = (pr: PrRef) =>
+	writeJSON<Inbox>("DELETE", prRoute(pr, "snooze"), {});
+// Writes to GitHub: close a PR in the inbox, or reopen one the daemon closed.
+export const close = (pr: PrRef) =>
+	writeJSON<Inbox>("POST", prRoute(pr, "close"), {});
+export const reopen = (pr: PrRef) =>
+	writeJSON<Inbox>("POST", prRoute(pr, "reopen"), {});
+
+// Uploads a file to GitHub's user attachments; the daemon passes GitHub's
+// answer through, of which only the asset URL is used.
+export const attach = async (pr: PrRef, file: File) => {
+	const res = await request(
+		`${prRoute(pr, "attachments")}?name=${encodeURIComponent(file.name)}`,
+		{ method: "POST", headers: { "Content-Type": file.type }, body: file },
+	);
+	const { url }: { url: string } = await res.json();
+	return url;
+};

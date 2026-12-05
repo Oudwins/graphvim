@@ -1,0 +1,7 @@
+/* Page-level styles shared by the app and the exported file. */
+body {
+	margin: 0;
+	background: var(--gv-bg);
+	color: var(--gv-fg);
+	font-family: var(--gv-sans);
+}

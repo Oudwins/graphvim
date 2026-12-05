@@ -1,0 +1,22 @@
+{
+	"name": "@graphvim/graph",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./graph.css": "./src/graph.css"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@graphvim/vim": "workspace:*",
+		"@solidjs/web": "^2.0.3",
+		"solid-js": "^2.0.3"
+	},
+	"devDependencies": {
+		"typescript": "^6.0.2",
+		"vite": "^8.0.0"
+	}
+}

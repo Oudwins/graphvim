@@ -1,0 +1,112 @@
+import type { GraphLayout } from "@graphvim/graph";
+import type {
+	AddCommentInput,
+	AddReplyInput,
+	AddThreadInput,
+	Live,
+	ResolveThreadInput,
+	Snapshot,
+	SubmitReviewInput,
+} from "@graphvim/protocol";
+import type { Keymap } from "@graphvim/vim";
+
+// Markdown, highlighting, graph layout and signature diffs, computed outside
+// the surface (a worker when live, a precomputed table in an exported file).
+export type Engines = {
+	// Raw markdown in, HTML out. Raw HTML in the source comes back escaped.
+	markdown(input: { text: string }): Promise<string>;
+	// One HTML string per line of `text`; spans carry --shiki-light/--shiki-dark.
+	highlight(input: { path: string; text: string }): Promise<string[]>;
+	layout(input: {
+		nodes: {
+			id: string;
+			label: string;
+			kind?: string;
+			tier?: string;
+			group?: string;
+			signature?: string;
+			types?: { id: string }[];
+		}[];
+		edges: { from: string; to: string; label?: string }[];
+	}): Promise<GraphLayout>;
+	signature(input: {
+		signature: string;
+		previous?: string;
+		path: string;
+	}): Promise<
+		(
+			| { text: string; html: string }
+			| { t: " " | "+" | "-"; text: string; html: string }
+		)[]
+	>;
+};
+
+// Writes to GitHub. Each resolves once the server accepted it; the change
+// itself arrives through `live`. A rejection's message is shown to the user.
+export type Mutations = {
+	addThread(input: AddThreadInput): Promise<void>;
+	addReply(threadId: string, input: AddReplyInput): Promise<void>;
+	resolveThread(threadId: string, input: ResolveThreadInput): Promise<void>;
+	deleteComment(commentId: string): Promise<void>;
+	addComment(input: AddCommentInput): Promise<void>;
+	submitReview(input: SubmitReviewInput): Promise<void>;
+	// Uploads a pasted or dropped file; resolves to the markdown to insert
+	// (`![name](url)` for an image).
+	attach(file: File): Promise<string>;
+};
+
+// Per-PR UI state the surface keeps between visits.
+export type UiState = {
+	// Ids of the hunks marked reviewed. The server keeps a hunk's id while its
+	// content stays the same and never reuses one, so a mark lasts until the
+	// hunk changes.
+	reviewed: string[];
+	// Fold key → folded, for folds the user changed.
+	folds: Record<string, boolean>;
+	// Active tab id.
+	tab: string;
+	// Tab id → cursor stop key.
+	cursors: Record<string, string>;
+	// Graph id → zoom.
+	zooms: Record<string, number>;
+};
+
+export type Storage = {
+	get<K extends keyof UiState>(key: K): UiState[K] | undefined;
+	set<K extends keyof UiState>(key: K, value: UiState[K]): void;
+	// Calls back when another page (another browser tab) changed the stored
+	// state. Returns an unsubscribe. Absent when nothing else can write it.
+	onChange?(listener: () => void): () => void;
+};
+
+// "gone": GitHub says the PR or its repository does not exist (or gh cannot
+// see it), so the page stopped following it.
+export type ConnectionState = "connecting" | "live" | "offline" | "gone";
+
+// Everything the surface needs from outside itself, for one PR. The accessors
+// are expected to be reactive (Solid signals or memos).
+export type Host = {
+	snapshot(): Snapshot;
+	// Live GitHub state; undefined until the first one arrives, or forever
+	// in an exported file.
+	live(): Live | undefined;
+	connection(): ConnectionState;
+	engines: Engines;
+	storage: Storage;
+	// Absent: the page is read-only and says so.
+	mutations?: Mutations;
+	// Background failures (e.g. a review submitting after the request returned).
+	// A listener may return what takes its message down again; the host calls
+	// it once the failure is over (a reload that succeeds after failing).
+	// Returns an unsubscribe.
+	onFailure?(
+		listener: (message: string) => (() => void) | undefined,
+	): () => void;
+	// Saves the review as one self-contained file.
+	download?(): void;
+	// Goes to the home page, the inbox (`gi`). Absent where there is none.
+	home?(): void;
+	// The keys from the config file, by group (vim, review, graph), and why
+	// they were not used. Absent: every key is the default (an exported file).
+	keys?: Keymap;
+};
