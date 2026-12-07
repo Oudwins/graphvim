@@ -30,6 +30,7 @@ const data: ExportData = {
 		layout: {},
 		signature: {},
 	},
+	files: [],
 };
 
 describe("export escaping", () => {

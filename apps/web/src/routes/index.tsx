@@ -27,7 +27,7 @@ function Home() {
 				},
 				state: { pr },
 			}),
-		untrack(root.useLoaderData()),
+		untrack(root.useLoaderData()).keys,
 	);
 	return <Inbox host={host} />;
 }

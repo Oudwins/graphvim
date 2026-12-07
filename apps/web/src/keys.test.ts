@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { configureFiles } from "@graphvim/review";
 import { describe as describeKey } from "@graphvim/ui";
 import { configureKeys } from "@graphvim/vim";
 import { describe, expect, it, vi } from "vitest";
@@ -7,7 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("./api/client.ts", () => ({
 	config: async () => ({ path: "/home/rin/.config/graphvim/config.json" }),
 }));
-const { DEFAULT_KEYS, PAGES, keys } = await import("./keys.ts");
+const { DEFAULT_KEYS, PAGES } = await import("./keys.ts");
+const { config } = await import("./config.ts");
 
 // Each group's commands in the order of their first binding, with all their
 // default sequences.
@@ -26,7 +28,7 @@ const commands = () =>
 
 describe("the keys", () => {
 	it("are the defaults with no config file", async () => {
-		expect(await keys).toEqual({ groups: DEFAULT_KEYS, error: "" });
+		expect((await config).keys).toEqual({ groups: DEFAULT_KEYS, error: "" });
 	});
 
 	it("take a file that restates every default", () => {
@@ -83,5 +85,33 @@ describe("the keys", () => {
 					`| \`${group}\` | \`${command}\` | ${first && describeKey(first).replaceAll("|", "\\|")} | ${sequences.map((s) => `\`${s}\``).join(" ")} |`,
 			),
 		);
+	});
+});
+
+describe("the file rules", () => {
+	it("are the built-in one with no config file", async () => {
+		const { files } = await config;
+		expect(files.error).toBe("");
+		expect(files.forRepo({ owner: "o", repo: "r", number: 1 }).layers).toEqual(
+			[],
+		);
+	});
+
+	it("take the README's example, beside keys", () => {
+		const readme = readFileSync(
+			join(import.meta.dirname, "../../../README.md"),
+			"utf8",
+		);
+		const section = readme.slice(readme.indexOf("## Folded files"));
+		const start = section.indexOf("```json") + 7;
+		const answer = {
+			path: "config.json",
+			config: JSON.parse(section.slice(start, section.indexOf("```\n", start))),
+		};
+		expect(configureFiles(answer).error).toBe("");
+		expect(
+			configureKeys(DEFAULT_KEYS, PAGES, answer, ["keys", "files", "repos"])
+				.error,
+		).toBe("");
 	});
 });

@@ -61,7 +61,12 @@ export async function exportReview(
 				title: `${pr.title} · ${pr.owner}/${pr.repo}#${pr.number}`,
 				css,
 				js,
-				data: { snapshot, live: live ?? null, table },
+				data: {
+					snapshot,
+					live: live ?? null,
+					table,
+					files: host.files?.layers ?? [],
+				},
 			}),
 			name,
 		);

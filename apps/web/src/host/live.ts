@@ -1,8 +1,8 @@
 import type { Live, Snapshot } from "@graphvim/protocol";
 import type { ConnectionState, Host } from "@graphvim/review";
-import type { Keymap } from "@graphvim/vim";
 import { createSignal } from "solid-js";
 import * as api from "../api/client.ts";
+import type { Config } from "../config.ts";
 import { type ExportStatus, exportReview } from "../export/download.ts";
 import { liveEngines } from "./engines.ts";
 import { connectEvents } from "./events.ts";
@@ -22,7 +22,7 @@ export function createLiveHost(
 	initial: Snapshot,
 	onExport: ExportStatus,
 	home: () => void,
-	keys?: Keymap,
+	config?: Config,
 ) {
 	const pr = initial.pr.key;
 	const [snapshot, setSnapshot] = createSignal(initial);
@@ -160,7 +160,8 @@ export function createLiveHost(
 			exportReview(host, liveEngines(), onExport);
 		},
 		home,
-		keys,
+		keys: config?.keys,
+		files: config?.files.forRepo(pr),
 	};
 	return { host, connect };
 }

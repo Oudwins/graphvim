@@ -110,15 +110,15 @@ describe("the live host's PR", () => {
 			["addComment", key],
 			["doc", key],
 		]);
-		host.storage.set("reviewed", ["h1"]);
+		host.storage.set("reviewed", { h1: true });
 		expect(JSON.parse(localStorage.getItem("graphvim:o/r#7@g1") ?? "")).toEqual(
-			{ reviewed: ["h1"] },
+			{ reviewed: { h1: true } },
 		);
 	});
 
 	it("reads no marks saved for the PR before it was built again from nothing", async () => {
 		const { host } = setup();
-		host.storage.set("reviewed", ["h1"]);
+		host.storage.set("reviewed", { h1: true });
 		const changed = vi.fn();
 		host.storage.onChange?.(changed);
 		handlers.base({ diff: "new" });

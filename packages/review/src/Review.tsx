@@ -459,7 +459,9 @@ function Surface(props: {
 				/>
 			</Show>
 			<Prompt engine={engine} />
-			<KeysError text={host.keys?.error ?? ""} />
+			<KeysError
+				text={[host.keys?.error, host.files?.error].filter(Boolean).join(" ")}
+			/>
 			<Statusline
 				engine={engine}
 				where={(stop) => {
@@ -469,7 +471,7 @@ function Surface(props: {
 				right={() => {
 					const { done, total } = progress(
 						host.snapshot().hunks,
-						review.reviewedIds(),
+						review.isReviewed,
 					);
 					return `${done}/${total} reviewed`;
 				}}

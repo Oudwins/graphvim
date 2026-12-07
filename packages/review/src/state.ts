@@ -2,21 +2,13 @@ import type { Block, Hunk, Snapshot, Tab } from "@graphvim/protocol";
 
 export function progress(
 	hunks: readonly Hunk[],
-	reviewed: ReadonlySet<string>,
+	isReviewed: (hunk: Hunk) => boolean,
 ) {
 	return {
-		done: hunks.filter((hunk) => reviewed.has(hunk.id)).length,
+		done: hunks.filter(isReviewed).length,
 		total: hunks.length,
 	};
 }
-
-// Test files by common conventions: foo.test.ts, foo_test.go, test_foo.py,
-// and anything under __tests__/, test/, tests/ or spec/. Their files start
-// folded in a diff.
-export const isTest = (path: string) =>
-	/(^|\/)(__tests__|tests?|spec)\/|[._-](test|spec)s?\.[^/]+$|(^|\/)test_[^/]+$/.test(
-		path,
-	);
 
 // The blocks a tab shows. A stale tab was written for an earlier diff, so its
 // blocks with an issue (at any depth) are hidden, and so is a section left
