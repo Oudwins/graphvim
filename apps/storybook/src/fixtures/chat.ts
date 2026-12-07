@@ -176,6 +176,8 @@ export function createFixtureChat(
 			state({ status: "idle" });
 		},
 		setAgent: async (harness, model) => state({ harness, model }),
+		// The script's agent is there from the start.
+		warm: async () => {},
 		pin: async (tab) => {
 			pinned.push(tab);
 		},

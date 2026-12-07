@@ -7,6 +7,7 @@ vi.mock("../api/client.ts", () => ({
 	agents: async () => ({ harnesses: ["claude", "codex", "cursor"] }),
 	chatEventsUrl: () => "/chat/events",
 	sendTurn: async (...args: unknown[]) => void calls.push(["send", ...args]),
+	warmChat: async (...args: unknown[]) => void calls.push(["warm", ...args]),
 	interrupt: async (...args: unknown[]) =>
 		void calls.push(["interrupt", ...args]),
 	setAgent: async (...args: unknown[]) => void calls.push(["agent", ...args]),
@@ -70,11 +71,13 @@ describe("createLiveChatHost", () => {
 		await host.send("and on 429?", { tab: "review" });
 		await host.setAgent("codex", "");
 		await host.interrupt();
+		await host.warm();
 		await host.pin({ id: "chat-t1", title: "Retry", blocks: [] });
 		expect(calls).toEqual([
 			["send", pr, { text: "and on 429?", context: { tab: "review" } }],
 			["agent", pr, { harness: "codex", model: "" }],
 			["interrupt", pr],
+			["warm", pr],
 			["tab", pr, "chat-t1", { title: "Retry", blocks: [] }],
 		]);
 		source?.dispatchEvent(new Event("error"));

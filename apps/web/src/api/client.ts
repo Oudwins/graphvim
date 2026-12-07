@@ -150,5 +150,8 @@ export const sendTurn = (pr: PrRef, input: TurnInput) =>
 	write("POST", prRoute(pr, "chat", "turns"), input);
 export const interrupt = (pr: PrRef) =>
 	write("POST", prRoute(pr, "chat", "interrupt"), {});
+// Starts the agent ahead of the first message, so its models show.
+export const warmChat = (pr: PrRef) =>
+	write("POST", prRoute(pr, "chat", "warm"), {});
 export const setAgent = (pr: PrRef, input: AgentInput) =>
 	write("PUT", prRoute(pr, "chat", "agent"), input);

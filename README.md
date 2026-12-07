@@ -79,14 +79,14 @@ Each PR's page has one agent chat. `gc` opens it as a panel on the right with it
 
 The agent is Claude Code, Codex or Cursor, run by the daemon through ACP ([Agent Client Protocol](https://agentclientprotocol.com)), and picked with the menu in the panel's header with its model. A new harness is told the conversation so far. The agent works in a git worktree of the PR's head in the PR's cache folder (`worktree/`, when the PR was prepared from a checkout), with every permission it asks for granted, and its graphvim tools (`graphvim mcp`): it reads the diff, the document and the threads, answers in the chat with blocks (`show`, the same block types as the tabs, plus `html` in a sandboxed frame) and with lines to jump to (`cite`, then `go` on the page), and writes tabs as `graphvim tab put` does. `gP` makes the newest answer a tab. Every change to a tab is kept: on a changed tab `u` undoes it, `Ctrl-r` redoes it and `gb` shows the tab before it, and the blocks the change made are marked. The chat is kept in the PR's cache folder (`chat.jsonl`) and comes back after a restart; it is never in a downloaded file.
 
-The harnesses are commands in the config file, under `agents`; these are the defaults, as nixpkgs names the adapters (`claude-agent-acp`, `codex-acp`; Cursor's CLI speaks ACP itself). Each must be on the daemon's `PATH` and signed in; with home-manager, `services.graphvim.agentPackages = [ pkgs.claude-agent-acp pkgs.codex-acp ];` puts them there.
+The panel starts the agent as it opens, so the menu shows its models. A chat starts with the default harness and, for its model, the harness's `model` from the config when the harness offers it, else the first model it lists. The harnesses are commands in the config file, under `agents`; here are the defaults (but Claude's `opus`, which no harness has by default), as nixpkgs names the adapters (`claude-agent-acp`, `codex-acp`; Cursor's CLI speaks ACP itself). Each must be on the daemon's `PATH` and signed in; with home-manager, `services.graphvim.agentPackages = [ pkgs.claude-agent-acp pkgs.codex-acp ];` puts them there.
 
 ```json
 {
   "agents": {
     "default": "claude",
     "harnesses": {
-      "claude": { "command": ["claude-agent-acp"] },
+      "claude": { "command": ["claude-agent-acp"], "model": "opus" },
       "codex": { "command": ["codex-acp"] },
       "cursor": { "command": ["cursor-agent", "acp"] }
     }

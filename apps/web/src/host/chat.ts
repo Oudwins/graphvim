@@ -36,6 +36,7 @@ export function createLiveChatHost(pr: PrKey) {
 		connection,
 		send: (text, context) => api.sendTurn(pr, { text, context }),
 		interrupt: () => api.interrupt(pr),
+		warm: () => api.warmChat(pr),
 		setAgent: (harness, model) => api.setAgent(pr, { harness, model }),
 		pin: (tab) =>
 			api.pin(pr, tab.id, { title: tab.title, blocks: [...tab.blocks] }),

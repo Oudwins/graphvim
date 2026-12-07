@@ -18,9 +18,12 @@ type Config struct {
 	Harnesses map[string]HarnessConfig `json:"harnesses"`
 }
 
-// HarnessConfig is how to run one harness: an ACP agent's command line.
+// HarnessConfig is how to run one harness: an ACP agent's command line,
+// and the model a chat starts with (one of the harness's model ids; when
+// empty or not offered, the first the harness lists).
 type HarnessConfig struct {
 	Command []string `json:"command"`
+	Model   string   `json:"model,omitempty"`
 }
 
 // DefaultConfig is the harnesses graphvim knows, as nixpkgs names their

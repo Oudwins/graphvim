@@ -74,9 +74,10 @@ type chat struct {
 	running *running
 	session Session
 	// model is the one the session runs; unprompted is set while a new
-	// session has not had its first prompt.
+	// session has not had its first prompt. starting serialises starts.
 	model      string
 	unprompted bool
+	starting   sync.Mutex
 	token      string
 	// handover is set when the next session must be told the earlier
 	// turns: the harness changed, or the old session could not be resumed.
@@ -462,45 +463,34 @@ func (c *chat) prompt(ctx context.Context, r *running) error {
 	c.mu.Unlock()
 	if session == nil {
 		var err error
-		if session, err = c.start(ctx); err != nil {
+		if session, err = c.ensure(ctx); err != nil {
 			return err
 		}
+		c.mu.Lock()
+		model = c.model
+		c.mu.Unlock()
 	} else {
-		// A push since the session started moves the worktree to the new
-		// head, so the agent reads the code its tools' diff is of; when the
-		// checkout lacks the new head, the panel says the agent has none.
-		dir, checkout, err := c.m.Workdir(ctx, c.pr)
-		if err != nil {
-			log.Printf("worktree %s/%s#%d: %v", c.pr.Owner, c.pr.Repo, c.pr.Number, err)
-		}
-		workdir := ""
-		if checkout && err == nil {
-			workdir = dir
+		c.refreshWorkdir(ctx)
+	}
+	c.mu.Lock()
+	want := c.state.Model
+	c.mu.Unlock()
+	// No model is the harness's default, which only a new session starts
+	// with; the picker offers the harness's own models.
+	if want != model && want != "" {
+		if err := session.SetModel(ctx, want); err != nil {
+			c.mu.Lock()
+			// The picker goes back to the model the session runs, unless
+			// it was changed again meanwhile or the turn was stopped.
+			if c.state.Model == want && ctx.Err() == nil {
+				c.setState(func(s *ChatState) { s.Model = model })
+			}
+			c.mu.Unlock()
+			return fmt.Errorf("switch to the model %q: %w", want, err)
 		}
 		c.mu.Lock()
-		if workdir != c.state.Workdir {
-			c.setState(func(s *ChatState) { s.Workdir = workdir })
-		}
-		want := c.state.Model
+		c.model = want
 		c.mu.Unlock()
-		// No model is the harness's default, which only a new session
-		// starts with; the picker offers the harness's own models.
-		if want != model && want != "" {
-			if err := session.SetModel(ctx, want); err != nil {
-				c.mu.Lock()
-				// The picker goes back to the model the session runs,
-				// unless it was changed again meanwhile or the turn was
-				// stopped.
-				if c.state.Model == want && ctx.Err() == nil {
-					c.setState(func(s *ChatState) { s.Model = model })
-				}
-				c.mu.Unlock()
-				return fmt.Errorf("switch to the model %q: %w", want, err)
-			}
-			c.mu.Lock()
-			c.model = want
-			c.mu.Unlock()
-		}
 	}
 	// A stop while the turn was being prepared ends it before the agent
 	// is sent anything; a new session keeps its first prompt for the next
@@ -522,6 +512,80 @@ func (c *chat) prompt(ctx context.Context, r *running) error {
 		c.mu.Unlock()
 	}
 	return err
+}
+
+// refreshWorkdir moves a running session's worktree to the PR's head, so
+// the agent reads the code its tools' diff is of; when the checkout lacks
+// the new head, the panel says the agent has none.
+func (c *chat) refreshWorkdir(ctx context.Context) {
+	dir, checkout, err := c.m.Workdir(ctx, c.pr)
+	if err != nil {
+		log.Printf("worktree %s/%s#%d: %v", c.pr.Owner, c.pr.Repo, c.pr.Number, err)
+	}
+	workdir := ""
+	if checkout && err == nil {
+		workdir = dir
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if workdir != c.state.Workdir {
+		c.setState(func(s *ChatState) { s.Workdir = workdir })
+	}
+}
+
+// ensure returns the chat's session, starting it when there is none: one
+// start at a time, so a turn and a warm-up (see Warm) share it.
+func (c *chat) ensure(ctx context.Context) (Session, error) {
+	c.starting.Lock()
+	defer c.starting.Unlock()
+	c.mu.Lock()
+	session := c.session
+	c.mu.Unlock()
+	if session != nil {
+		return session, nil
+	}
+	return c.start(ctx)
+}
+
+// Warm starts pr's agent, when it has none and no turn is running, so the
+// panel can show its models before the first message. A failure is the
+// first message's to report.
+func (m *Manager) Warm(pr paths.PR) error {
+	c, err := m.get(pr)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	idle := c.session == nil && c.running == nil
+	c.mu.Unlock()
+	if !idle {
+		return nil
+	}
+	go func() {
+		if _, err := c.ensure(context.Background()); err != nil {
+			log.Printf("warm the agent of %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+			return
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.running == nil {
+			c.armIdle()
+		}
+	}()
+	return nil
+}
+
+// pick is the model a session uses when the chat has not chosen one: the
+// config's for the harness, when the harness offers it (or lists none),
+// else the first the harness lists, else none (its own default).
+func pick(configured string, models []Model) string {
+	if configured != "" && (len(models) == 0 || slices.ContainsFunc(models, func(m Model) bool { return m.ID == configured })) {
+		return configured
+	}
+	if len(models) > 0 {
+		return models[0].ID
+	}
+	return ""
 }
 
 // start starts a session of the chat's harness, resuming the last one when
@@ -552,9 +616,21 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 		c.m.dropToken(token)
 		return nil, fmt.Errorf("start %s (%s): %w", state.Harness, strings.Join(hc.Command, " "), err)
 	}
+	// With no model chosen, the session switches to the one pick gives, so
+	// the picker shows the model it runs.
+	model := state.Model
+	if model == "" {
+		if want := pick(hc.Model, session.Models()); want != "" {
+			if err := session.SetModel(ctx, want); err != nil {
+				log.Printf("%s: use the model %q: %v", state.Harness, want, err)
+			} else {
+				model = want
+			}
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.session, c.token, c.model = session, token, state.Model
+	c.session, c.token, c.model = session, token, model
 	workdir := ""
 	if checkout {
 		workdir = dir
@@ -562,7 +638,7 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	// A new session's id is kept once it had its first prompt (see
 	// prompt): resumed before that, it would not get the preamble.
 	c.setState(func(s *ChatState) {
-		s.Models, s.Workdir = session.Models(), workdir
+		s.Models, s.Workdir, s.Model = session.Models(), workdir, model
 		if session.Resumed() {
 			s.Session = session.ID()
 		}

@@ -45,7 +45,9 @@ export function Chat(props: {
 	};
 	const open = (next: Mode) => {
 		setMode(next);
-		if (next !== "closed") focusComposer();
+		if (next === "closed") return;
+		focusComposer();
+		props.host.warm().catch(() => {});
 	};
 
 	// The page makes room for the panel.
@@ -457,11 +459,16 @@ export function Chat(props: {
 function Picker(props: { host: ChatHost }) {
 	const chat = () => props.host.view().chat;
 	const [error, setError] = createSignal("");
+	// A new harness starts at once, so its models show; with a session
+	// running, the warm-up does nothing.
 	const set = (harness: string, model: string) =>
-		props.host.setAgent(harness, model).then(
-			() => setError(""),
-			(err: unknown) => setError(errorText(err)),
-		);
+		props.host
+			.setAgent(harness, model)
+			.then(() => props.host.warm())
+			.then(
+				() => setError(""),
+				(err: unknown) => setError(errorText(err)),
+			);
 	return (
 		<span class="gv-chat-picker">
 			<select

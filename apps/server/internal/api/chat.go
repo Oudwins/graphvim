@@ -22,6 +22,7 @@ func registerChat(mux *http.ServeMux, h *handlers) {
 	mux.HandleFunc("GET "+prPath+"/chat/events", h.chatEvents)
 	mux.HandleFunc("POST "+prPath+"/chat/turns", h.chatTurn)
 	mux.HandleFunc("POST "+prPath+"/chat/interrupt", h.chatInterrupt)
+	mux.HandleFunc("POST "+prPath+"/chat/warm", h.chatWarm)
 	mux.HandleFunc("PUT "+prPath+"/chat/agent", h.chatAgent)
 	mux.HandleFunc("PUT "+prPath+"/tabs/{tab}/version", h.tabVersion)
 	mux.HandleFunc("PUT "+prPath+"/chat/pins/{tab}", h.pin)
@@ -125,6 +126,20 @@ func (h *handlers) chatInterrupt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// chatWarm starts the PR's agent ahead of the first message (the panel
+// opened), so its models come in a chat.updated event.
+func (h *handlers) chatWarm(w http.ResponseWriter, r *http.Request) {
+	pr, ok := h.pr(w, r)
+	if !ok {
+		return
+	}
+	if err := h.d.Agents.Warm(pr); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
 
 // AgentInput is the body of PUT .../chat/agent: the harness (a name from

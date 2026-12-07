@@ -431,6 +431,49 @@ func TestFailedFirstPromptIsNotResumed(t *testing.T) {
 	}
 }
 
+func TestWarmStartsTheAgentWithAModel(t *testing.T) {
+	models := []agents.Model{{ID: "sonnet", Name: "Sonnet"}, {ID: "opus", Name: "Opus"}}
+	claude := &fake.Harness{Models: models}
+	codex := &fake.Harness{Models: models}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": codex})
+	config := e.m.Config
+	e.m.Config = func() (agents.Config, error) {
+		cfg, err := config()
+		cfg.Harnesses["codex"] = agents.HarnessConfig{Command: []string{"codex-acp"}, Model: "opus"}
+		return cfg, err
+	}
+	// Opening the panel starts the agent: its models, and the first one
+	// picked, show before any message.
+	if err := e.m.Warm(pr); err != nil {
+		t.Fatal(err)
+	}
+	e.wait(t, func([]agents.Event) bool {
+		state, _ := e.m.State(pr)
+		return state.Model == "sonnet" && len(state.Models) == 2
+	})
+	if m := claude.SetModels(); len(m) != 1 || m[0] != "sonnet" {
+		t.Fatalf("set models %v", m)
+	}
+	// A second warm-up and the first message share the one session, which
+	// still gets the preamble.
+	e.m.Warm(pr)
+	e.m.Send(pr, "hi", agents.TurnContext{})
+	e.wait(t, ended(1))
+	if n := len(claude.Starts()); n != 1 {
+		t.Fatalf("%d starts", n)
+	}
+	if p := claude.Prompts(); !strings.Contains(p[0], "acme/api#128") {
+		t.Fatalf("prompt %q", p[0])
+	}
+	// The config's model for a harness comes before its first.
+	e.m.SetAgent(pr, "codex", "")
+	e.m.Warm(pr)
+	e.wait(t, func([]agents.Event) bool {
+		state, _ := e.m.State(pr)
+		return state.Harness == "codex" && state.Model == "opus"
+	})
+}
+
 func TestHarnessChangeRefusedWhileRunning(t *testing.T) {
 	claude := &fake.Harness{Script: func(string) fake.Reply { return fake.Reply{Hold: true} }}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": {}})

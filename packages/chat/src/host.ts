@@ -13,6 +13,8 @@ export type ChatHost = {
 	// Each resolves once the daemon took it; what follows arrives in view.
 	send(text: string, context: TurnContext): Promise<void>;
 	interrupt(): Promise<void>;
+	// Starts the agent ahead of the first message, so its models show.
+	warm(): Promise<void>;
 	setAgent(harness: string, model: string): Promise<void>;
 	// Puts blocks as a new tab of the review document (gP).
 	pin(tab: {
