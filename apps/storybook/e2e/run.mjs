@@ -1533,7 +1533,7 @@ check(
 		await page.keys("K");
 		eq(
 			await message(),
-			"Needs your attention: Your PRs that nobody has been asked to review yet, or that reviewers have commented on, approved or requested changes on.",
+			"Needs your attention: Your PRs that nobody has been asked to review yet, or where a reviewer has commented, approved or requested changes and has not been asked again.",
 			"K",
 		);
 	},
@@ -2171,7 +2171,7 @@ for (const theme of ["light", "dark"])
 				],
 				[
 					'[data-vim-key="sec:requested"] .h [data-tip]',
-					"PRs by others where you are a requested reviewer.",
+					"PRs by others where you are asked to review and have not reviewed since.",
 				],
 				[
 					".legend .ex[data-tip^='No conflicts, but the branch is behind']",

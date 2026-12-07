@@ -62,11 +62,7 @@ var (
 
 // Schemas for the inbox enums.
 var (
-	inboxGroupSchema = z.Struct(z.Shape{
-		"id": z.String().OneOf(inbox.Groups),
-	})
 	inboxPRSchema = z.Struct(z.Shape{
-		"group": z.String().OneOf(inbox.Groups),
 		"ci":    z.String().OneOf([]string{inbox.CIPassed, inbox.CIFailed, inbox.CIRunning, inbox.CINone}),
 		"merge": z.String().OneOf([]string{inbox.MergeReady, inbox.MergeBehind, inbox.MergeConflicts, inbox.MergeBlocked, inbox.MergeDraft, inbox.MergeUnknown}),
 		"doc":   z.String().OneOf([]string{inbox.DocNone, inbox.DocWritten, inbox.DocStale}),
@@ -138,7 +134,7 @@ func DefaultRegistry() *Registry {
 
 	// The inbox: GET /api/inbox and the answer of PUT and DELETE .../snooze and POST .../close and .../reopen; SnoozeInput is the body of PUT.
 	reg.Register("Inbox", "inbox", reflect.TypeOf(inbox.Inbox{}), nil)
-	reg.Register("InboxGroup", "inbox", reflect.TypeOf(inbox.Group{}), inboxGroupSchema)
+	reg.Register("InboxGroup", "inbox", reflect.TypeOf(inbox.Group{}), nil)
 	reg.Register("InboxPR", "inbox", reflect.TypeOf(inbox.PR{}), inboxPRSchema)
 	reg.Register("Person", "inbox", reflect.TypeOf(github.Person{}), nil)
 	reg.Register("Reviewer", "inbox", reflect.TypeOf(inbox.Reviewer{}), reviewerSchema)

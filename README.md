@@ -32,14 +32,14 @@ graphvim prepare <pr url | owner/repo#N | N> --repo <checkout>   # prints the pa
 
 `prepare` starts the daemon if it is not running (default `127.0.0.1:4222`, override with `GRAPHVIM_ADDR`). The agent skill comes with the install: `installSkill` in the home-manager module above.
 
-`http://127.0.0.1:4222/` is your inbox: your open PRs and those you are asked to review, drawn as a vim buffer in four groups.
+`http://127.0.0.1:4222/` is your inbox: your open PRs and those you are asked to review, drawn as a vim buffer in sections. With no config, there are four. Review bots never count as reviewers.
 
-- **Needs your attention**: your PRs that someone else has reviewed (in any state), or that nobody has been asked to review yet.
-- **Review requested**: others' PRs that ask you, directly or through a team, for a review.
-- **Waiting on author**: others' PRs where your standing review is not an approval (changes requested, only comments, a dismissed approval).
+- **Needs your attention**: your PRs that nobody has been asked to review yet, or where a reviewer has commented, approved or requested changes and has not been asked again.
+- **Review requested**: others' PRs that ask you for a review, directly, or through a team before you reviewed.
+- **Waiting on author**: others' PRs where your standing review is not an approval (changes requested, only comments, a dismissed approval), and you have not been asked again.
 - **Approved**: others' PRs you approved.
 
-Your PRs that wait on a requested reviewer with no review yet are in no group. A `●` marks a PR with a review, comment or commit by someone else since you last opened its page in graphvim (the first time the inbox is read, every PR counts as opened). A snoozed PR leaves its group for the folded **Snoozed** section until its time or, snoozed until activity, until someone else reviews, comments or pushes; it then comes back first in its group, marked `↺`, until you open it. PRs you opened or prepared that are in none of the groups are not listed; they still open by URL and from the CLI.
+Your PRs where every reviewer is asked and has not answered are in no section. [Inbox sections](#inbox-sections) sets your own sections and repositories. A `●` marks a PR with a review, comment or commit by someone else since you last opened its page in graphvim (the first time the inbox is read, every PR counts as opened). A snoozed PR leaves its group for the folded **Snoozed** section until its time or, snoozed until activity, until someone else reviews, comments or pushes; it then comes back first in its group, marked `↺`, until you open it. PRs you opened or prepared that are in none of the groups are not listed; they still open by URL and from the CLI.
 
 The keys worth knowing: `s` opens `:snooze` with a list above it (tomorrow, later today, next week, Monday to Sunday, until new activity, `2h`, `3d`, `1w`, `fri 14:00`) that what you type filters, as the palette does; `Ctrl-n`/`Ctrl-p`, the arrows and `Tab` move through it and `Enter` picks the highlighted one. A time you type goes first, with when it ends: `fri 14:00`, `16:30`, `activity`, or a duration as [vercel/ms](https://github.com/vercel/ms) writes it (`2.5h`, `90m`, `1.5 days`, `2 hours`, `1w`; units ms, s, m, h, d, w, y in any spelling ms takes). A duration is exactly that long from now, as ms counts it (`3d` is 72 hours, `1w` 168); `tomorrow`, `next week` and a day of the week start at 09:00; zero, negative and under a minute are refused. On a snoozed PR `s` wakes it. `V` starts a visual selection of PRs (moves extend it, section headings are never in it, the status line counts it, `Esc` ends it); `s`, `d`, `:snooze`, `:wake`, `:close` and the palette then act on every selected PR. `dd` (`d` in visual mode, `:close`, the palette's Close) closes PRs on GitHub at once, with no question, the inbox's one GitHub write besides reopening; a PR GitHub does not let you close (its `viewerCanClose` in the last read) is named and left open before anything is written, and the status line says what happened (`Closed 2, 1 not allowed: … · u reopens them`). `⌘K` or `Ctrl-k` opens the command palette with every inbox action and its key. `gs` opens or closes Snoozed; `u` undoes the last action, whatever its kind (one level: a snooze, a wake or a close, a bulk one whole). Undoing a close reopens on GitHub the PRs it closed, and only those; `u` after that has nothing to undo, so a close is never repeated without `dd`; `/` filters as you type (`Enter` keeps the filter, `Esc` clears it); `R` reads GitHub again now, keeping the list on screen; `Enter` opens the PR, showing its title and `owner/repo#number` at once while its page loads; `?` or `g?` lists every key.
 
@@ -90,7 +90,7 @@ Every key on the inbox and on a PR's page can be changed in `$XDG_CONFIG_HOME/gr
 - `keys` has one object per group: `vim` (the vim package's motions, search, visual mode and command line, on a PR's page), `review` (the rest of a PR's page), `graph` (on a node of a graph, where these come before the page's other keys) and `inbox` (the inbox, which has its own list, so its `move.first` is set under `inbox`, apart from the PR page's under `vim`). Inside a group, a command id maps to its keys. They replace the command's defaults, `[]` unbinds it, and a command left out keeps its defaults.
 - Keys are written as the help (`g?`) shows them: characters as typed (`gg`, `G`, `]]`, `{`), the named keys `Enter`, `Escape`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft` and `ArrowRight`, and the modifiers `Ctrl-`, `Alt-`, `Shift-` and `Meta-` (⌘), in that order: `Ctrl-d`, `Meta-k`, `Ctrl-Shift-ArrowDown`. Shift goes only with a named key, since a shifted character is its own key (`G`, `?`). A key cannot start with a digit from 1 to 9, which starts a count; counts (`5j`) are not keys.
 - The page runs a key as soon as it matches one, so a key that is the start of another's (`g` alone while `gg` exists) would leave the longer one untypable. Such a file is refused, naming both: give the longer ones other keys first. A key taken by another command on the same page is refused too, except a `graph` key, which applies only on a graph node (as `j` and `Enter` do by default). On a PR's page, `review`'s `ui.cancel` has the same keys as `vim`'s `cancel` and wins; it closes the help, the palette or the type inspector, else runs `cancel`.
-- A file that is not JSON, has a setting other than `keys`, `files` and `repos` (see [Folded files](#folded-files)), an unknown group or command id, a key no key press can make, or one of the clashes above has none of its keys used: the page runs every default key and says why in a box above the status line (the file, each wrong entry and the reason) until its `×` closes it.
+- A file that is not JSON, has a setting other than `keys`, `files`, `repos` (see [Folded files](#folded-files)) and `inbox` (see [Inbox sections](#inbox-sections)), an unknown group or command id, a key no key press can make, or one of the clashes above has none of its keys used: the page runs every default key and says why in a box above the status line (the file, each wrong entry and the reason) until its `×` closes it.
 - The help, the palette, the tab bar, the messages and tooltips show the keys in use; a command with none shows no key. An exported file has no daemon and always uses the defaults.
 - Not keys here: the `:` commands (`:snooze`, `:close`), counts, and the keys inside the command line, the snooze list, the palette and a comment editor (`Tab`, `Enter`, `Escape`, arrows, `Ctrl-n`, `Ctrl-p`, ⌘↵).
 
@@ -208,6 +208,32 @@ On a PR's page, test files start folded: `foo.test.ts`, `foo_test.go`, `test_foo
 - The rules apply in order: the built-in one for test files, then `files`, then the owner's, then the repository's. Every rule that matches a file sets `fold` (to `true` unless it says `false`) and, when it has one, `reviewed`: the last matching rule decides `fold`, and the last one with `reviewed` decides that. `{ "match": "", "fold": false }` matches every file, so it undoes every rule before it, the built-in one too.
 - Folding is where a file starts: `za` still folds and unfolds it, and that is kept. A downloaded review folds and counts files as the page did.
 - A wrong rule (a `match` that is not a regular expression, an unknown setting, a key of `repos` that is not `owner/repo` or `owner/*`) leaves only the built-in rule, and the page says why in the box above the status line.
+
+## Inbox sections
+
+The config file's `inbox` setting chooses the repositories the inbox lists and its sections. This one lists three sections, of the repositories of `acme` and of `oudwins/graphvim`:
+
+```json
+{
+  "inbox": {
+    "repos": ["acme/*", "oudwins/graphvim"],
+    "sections": [
+      { "id": "attention", "name": "Needs your attention", "author": ["me"], "reviewers": ["none", "approved", "changes_requested", "commented"] },
+      { "id": "review", "name": "To review", "description": "Asked of you, and not reviewed since.", "author": ["others"], "myReview": ["requested"] },
+      { "id": "waiting", "name": "Waiting on author", "author": ["others"], "myReview": ["changes_requested", "commented"] }
+    ]
+  }
+}
+```
+
+- `repos` lists `owner/repo` and `owner/*`, in any letter case. A PR of any other repository is in no section, snoozed or not. Left out: every repository.
+- `sections` is the sections in order. A PR is in the first one it matches, and is not listed when it matches none: above, PRs you approved. Left out: the four sections above. Snoozed always comes last.
+- A section has an `id` (lower-case letters, digits and dashes, not `snoozed`), a `name`, an optional `description` (shown by `K` and the help), and up to four conditions. A PR matches when every condition the section has holds, each by any one of its values. A section with no conditions takes every PR left.
+  - `author`: `me` (you wrote the PR) or `others`.
+  - `myReview`: where your own review stands: `requested` (asked directly, or through a team before you reviewed), `approved`, `changes_requested`, `commented` (comments only, or a dismissed verdict) or `none`.
+  - `reviewers`: holds when a reviewer other than you and the author, and not a bot, is in one of the states `myReview` takes; `none` holds when there is no such reviewer. A reviewer asked again after reviewing is `requested`.
+  - `approval`: whether the PR has the approval it needs: `approved`, `required` (it needs one or more) or `changes_requested`, as GitHub decides it from the branch rules. When GitHub gives no decision (the rules ask for no review), a standing change request by someone other than you (not a bot) makes it `changes_requested`, else an approval `approved`, else `required`. A section `{ "myReview": ["requested"], "approval": ["approved"] }` before one with only `"myReview": ["requested"]` splits optional reviews from the ones a merge waits for.
+- The daemon reads this setting again on every read of the inbox. When it is wrong (an unknown key, a bad value, an empty list), the inbox shows the default sections of every repository, and the box above the status line says why. The daemon prepares only the PRs the inbox lists.
 
 ## How it is put together
 

@@ -57,7 +57,7 @@ func (e *env) readInbox(t *testing.T, query string) inbox.Inbox {
 
 func requested(t *testing.T, in inbox.Inbox) inbox.PR {
 	t.Helper()
-	if len(in.Groups) != 4 || in.Groups[1].ID != inbox.GroupRequested || len(in.Groups[1].PRs) != 1 {
+	if len(in.Groups) != 4 || in.Groups[1].ID != "requested" || len(in.Groups[1].PRs) != 1 {
 		t.Fatalf("groups %+v", in.Groups)
 	}
 	return in.Groups[1].PRs[0]
@@ -131,7 +131,7 @@ func TestSnoozeRoutes(t *testing.T) {
 		t.Fatalf("snooze: %d %s", code, body)
 	}
 	for _, in := range []inbox.Inbox{in, e.readInbox(t, "")} {
-		if len(in.Snoozed) != 1 || in.Snoozed[0].Snooze.Until != until || in.Snoozed[0].Group != inbox.GroupRequested || len(in.Groups[1].PRs) != 0 || in.Failure != "" {
+		if len(in.Snoozed) != 1 || in.Snoozed[0].Snooze.Until != until || in.Snoozed[0].Group != "requested" || len(in.Groups[1].PRs) != 0 || in.Failure != "" {
 			t.Fatalf("snoozed %+v", in)
 		}
 	}

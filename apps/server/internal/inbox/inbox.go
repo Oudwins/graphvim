@@ -1,5 +1,5 @@
-// Package inbox is the home page's view of the viewer's open PRs: the four
-// groups a PR is placed in, its reviewers, CI, merge and review doc state and
+// Package inbox is the home page's view of the viewer's open PRs: the
+// section a PR is placed in (config.go), its reviewers, CI, merge and review doc state and
 // the latest activity by someone else (this file), and the snoozes, "looked
 // at" times and wake marks the daemon keeps for it on disk, over the last
 // read of GitHub, kept on disk too and read again in the background once it
@@ -14,9 +14,11 @@ import (
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
-// Inbox is the body of GET /api/inbox. Groups are the four groups, always
-// all four and in this order: attention, requested, author, approved; a
-// snoozed PR is in Snoozed instead of its group. FetchedAt is when GitHub was
+// Inbox is the body of GET /api/inbox. Groups are the config's sections
+// (see Config), always all of them and in its order; a snoozed PR is in
+// Snoozed instead of its group. ConfigError says why the config file's
+// "inbox" setting was not used: the default sections then show, of every
+// repository. FetchedAt is when GitHub was
 // read. Truncated is set when GitHub had more PRs than were read (see
 // github.InboxPages). Failure is set when the last read of GitHub failed:
 // the rest is then the last good read's. Revalidating is set when a read of
@@ -30,40 +32,26 @@ type Inbox struct {
 	Truncated    bool          `json:"truncated"`
 	Failure      string        `json:"failure,omitempty"`
 	Revalidating bool          `json:"revalidating"`
+	ConfigError  string        `json:"configError,omitempty"`
 }
 
-// Group is one group's PRs: woken PRs first, then the most recently updated.
+// Group is one section's PRs: woken PRs first, then the most recently
+// updated. ID, Name and Description are the section's (see Section).
 type Group struct {
-	ID  string `json:"id"`
-	PRs []PR   `json:"prs"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	PRs         []PR   `json:"prs"`
 }
-
-// The groups, in the order a PR is tried against them.
-const (
-	// GroupAttention: the viewer's PRs that nobody is asked to review and
-	// nobody reviewed, or that someone else reviewed (in any state).
-	GroupAttention = "attention"
-	// GroupRequested: others' PRs with a review requested from the viewer,
-	// directly or through a team.
-	GroupRequested = "requested"
-	// GroupAuthor: others' PRs where the viewer's standing review is not an
-	// approval (changes requested, only comments, a dismissed approval).
-	GroupAuthor = "author"
-	// GroupApproved: others' PRs where the viewer's standing review is an
-	// approval.
-	GroupApproved = "approved"
-)
-
-var Groups = []string{GroupAttention, GroupRequested, GroupAuthor, GroupApproved}
 
 // PR is one PR in the inbox. Key addresses it (see paths.PR); Owner and Repo
 // are GitHub's spelling. Times are RFC 3339. Blocked is set exactly when Merge
 // is "blocked". Activity is the latest review, comment or commit by someone
 // other than the viewer, null when there is none among the last GitHub
 // lists. New is set when that activity is later than the viewer last looked
-// at the PR in graphvim, or when they never did. Group is the group the PR is
-// in, or returns to when snoozed. Snooze is null when the PR is not snoozed;
-// Woke is set when a snooze ended on its own, until the PR is next looked at.
+// at the PR in graphvim, or when they never did. Group is the id of the
+// section the PR is in, or returns to when snoozed. Snooze is null when the
+// PR is not snoozed; Woke is set when a snooze ended on its own, until the PR is next looked at.
 // ViewerCanClose is GitHub's word on whether the viewer may close the PR.
 type PR struct {
 	Key            paths.PR      `json:"key"`
@@ -200,8 +188,9 @@ type view struct {
 	activityAt time.Time
 }
 
-// build applies every rule to p, read by viewer, with its review doc state.
-func build(p github.InboxPR, viewer, doc string) view {
+// build applies every rule to p, read by viewer, with its review doc state
+// and the sections of c.
+func build(p github.InboxPR, viewer, doc string, c Config) view {
 	out := PR{
 		Key:   paths.NewPR(p.Owner, p.Repo, p.Number),
 		Owner: p.Owner, Repo: p.Repo, Number: p.Number,
@@ -212,10 +201,10 @@ func build(p github.InboxPR, viewer, doc string) view {
 		CI:        ci(p.Checks),
 		Doc:       doc,
 		UpdatedAt: stamp(p.UpdatedAt),
-		Group:     group(p, viewer),
 
 		ViewerCanClose: p.ViewerCanClose,
 	}
+	out.Group = c.group(p, viewer, out.Reviewers)
 	out.Merge, out.Blocked = merge(p, out.CI)
 	activity, at := latestActivity(p, viewer)
 	out.Activity = activity
@@ -277,30 +266,6 @@ func reviewers(p github.InboxPR) []Reviewer {
 		out = append(out, Reviewer{Kind: kind, Login: r.Login, Name: r.Name, State: ReviewRequested})
 	}
 	return out
-}
-
-// group is the first group whose rule p matches, or "" for none. The
-// viewer's own PRs with someone asked to review and no review yet are in
-// none.
-func group(p github.InboxPR, viewer string) string {
-	if p.Author.Login == viewer {
-		feedback := slices.ContainsFunc(p.Latest, func(r github.Review) bool { return r.By.Login != viewer })
-		if feedback || len(p.Requests) == 0 {
-			return GroupAttention
-		}
-		return ""
-	}
-	requested := p.ReviewRequested || slices.ContainsFunc(p.Requests, func(r github.ReviewRequest) bool { return !r.Team && r.Login == viewer })
-	if requested {
-		return GroupRequested
-	}
-	switch standing(p, viewer) {
-	case ReviewApproved:
-		return GroupApproved
-	case ReviewChangesRequested, ReviewCommented:
-		return GroupAuthor
-	}
-	return ""
 }
 
 func ci(rollup string) string {

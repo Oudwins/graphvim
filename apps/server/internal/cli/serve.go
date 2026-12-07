@@ -52,7 +52,7 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 		stores := prs.New(root, prs.DefaultGitHub())
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		in := inbox.New(ctx, paths.Inbox(root), paths.InboxRead(root), github.FetchInbox, stores)
+		in := inbox.New(ctx, paths.Inbox(root), paths.InboxRead(root), paths.Config(), github.FetchInbox, stores)
 		ln, err := net.Listen("tcp", a.addr)
 		if err != nil {
 			return err

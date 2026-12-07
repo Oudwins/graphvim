@@ -11,6 +11,7 @@ export type Inbox = {
   truncated: boolean;
   failure?: string;
   revalidating: boolean;
+  configError?: string;
 };
 
 export type Person = {
@@ -19,7 +20,9 @@ export type Person = {
 };
 
 export type InboxGroup = {
-  id: "attention" | "requested" | "author" | "approved";
+  id: string;
+  name: string;
+  description?: string;
   prs: InboxPR[];
 };
 
@@ -43,7 +46,7 @@ export type InboxPR = {
   activity: Activity | null;
   updatedAt: string;
   new: boolean;
-  group: "attention" | "requested" | "author" | "approved";
+  group: string;
   snooze: Snooze | null;
   woke: Woke | null;
   viewerCanClose: boolean;

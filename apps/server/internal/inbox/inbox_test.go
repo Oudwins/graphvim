@@ -62,28 +62,39 @@ func TestGroups(t *testing.T) {
 	dismissed.Opinionated = []github.Review{review(rin, "DISMISSED", 1)}
 	// Asked again after requesting changes: the request comes first.
 	reRequested := asked(reviewed(pr(1, kai), review(rin, "CHANGES_REQUESTED", 1)), me)
+	// Reviewed, while the review is also asked of a team of the viewer.
+	teamAfterReview := reviewed(viaTeam, review(rin, "COMMENTED", 1))
+	// Only review bots reviewed or were asked.
+	bot := github.Review{By: github.Person{Login: "cursor"}, State: "COMMENTED", At: at(1), Bot: true}
+	botReviewed := reviewed(asked(pr(1, rin), "kai"), bot)
+	botAsked := pr(1, rin)
+	botAsked.Requests = []github.ReviewRequest{{Login: "claude", Bot: true}}
 	for _, c := range []struct {
 		name string
 		pr   github.InboxPR
 		want string
 	}{
-		{"mine, nobody asked, no review", pr(1, rin), GroupAttention},
+		{"mine, nobody asked, no review", pr(1, rin), "attention"},
 		{"mine, a reviewer asked, no review yet", asked(pr(1, rin), "kai"), ""},
-		{"mine, approved", reviewed(asked(pr(1, rin), "mira"), review(kai, "APPROVED", 1)), GroupAttention},
-		{"mine, changes requested", reviewed(pr(1, rin), review(kai, "CHANGES_REQUESTED", 1)), GroupAttention},
-		{"mine, commented, asked again", asked(reviewed(pr(1, rin), review(kai, "COMMENTED", 1)), "kai"), GroupAttention},
+		{"mine, approved", reviewed(asked(pr(1, rin), "mira"), review(kai, "APPROVED", 1)), "attention"},
+		{"mine, changes requested", reviewed(pr(1, rin), review(kai, "CHANGES_REQUESTED", 1)), "attention"},
+		{"mine, commented, asked again", asked(reviewed(pr(1, rin), review(kai, "COMMENTED", 1)), "kai"), ""},
+		{"mine, one asked again, another commented", asked(reviewed(pr(1, rin), review(kai, "COMMENTED", 1), review(mira, "COMMENTED", 1)), "kai"), "attention"},
+		{"mine, only a bot reviewed, a reviewer asked", botReviewed, ""},
+		{"mine, only a bot asked", botAsked, "attention"},
 		{"mine, only my own comment, a reviewer asked", reviewed(asked(pr(1, rin), "kai"), review(rin, "COMMENTED", 1)), ""},
-		{"theirs, asked directly", asked(pr(1, kai), me), GroupRequested},
-		{"theirs, asked through a team", viaTeam, GroupRequested},
-		{"theirs, asked again after changes requested", reRequested, GroupRequested},
-		{"theirs, changes requested", reviewed(pr(1, kai), review(rin, "CHANGES_REQUESTED", 1)), GroupAuthor},
-		{"theirs, only commented", reviewed(pr(1, kai), review(rin, "COMMENTED", 1)), GroupAuthor},
-		{"theirs, approval dismissed", dismissed, GroupAuthor},
-		{"theirs, approved", reviewed(pr(1, kai), review(rin, "APPROVED", 1)), GroupApproved},
-		{"theirs, approved then commented", approvedThenCommented, GroupApproved},
+		{"theirs, asked directly", asked(pr(1, kai), me), "requested"},
+		{"theirs, asked through a team", viaTeam, "requested"},
+		{"theirs, asked through a team, reviewed", teamAfterReview, "author"},
+		{"theirs, asked again after changes requested", reRequested, "requested"},
+		{"theirs, changes requested", reviewed(pr(1, kai), review(rin, "CHANGES_REQUESTED", 1)), "author"},
+		{"theirs, only commented", reviewed(pr(1, kai), review(rin, "COMMENTED", 1)), "author"},
+		{"theirs, approval dismissed", dismissed, "author"},
+		{"theirs, approved", reviewed(pr(1, kai), review(rin, "APPROVED", 1)), "approved"},
+		{"theirs, approved then commented", approvedThenCommented, "approved"},
 		{"theirs, someone else asked", asked(pr(1, kai), "mira"), ""},
 	} {
-		if got := build(c.pr, me, DocNone).pr.Group; got != c.want {
+		if got := build(c.pr, me, DocNone, DefaultConfig).pr.Group; got != c.want {
 			t.Errorf("%s: group %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -100,13 +111,13 @@ func TestReviewers(t *testing.T) {
 		{Kind: "team", Login: "acme/web", Name: "Web", State: ReviewRequested},
 		{Kind: "user", Login: "noor", Name: "Noor H", State: ReviewRequested},
 	}
-	if got := build(p, me, DocNone).pr.Reviewers; !reflect.DeepEqual(got, want) {
+	if got := build(p, me, DocNone, DefaultConfig).pr.Reviewers; !reflect.DeepEqual(got, want) {
 		t.Fatalf("reviewers:\n%+v\nwant (the author's own comment left out):\n%+v", got, want)
 	}
 	p = pr(1, kai)
 	p.Latest = []github.Review{review(mira, "DISMISSED", 1), review(rin, "COMMENTED", 1)}
 	want = []Reviewer{{Kind: "user", Login: "mira", State: ReviewCommented}, {Kind: "user", Login: me, Name: "Rin Abe", State: ReviewCommented}}
-	if got := build(p, me, DocNone).pr.Reviewers; !reflect.DeepEqual(got, want) {
+	if got := build(p, me, DocNone, DefaultConfig).pr.Reviewers; !reflect.DeepEqual(got, want) {
 		t.Fatalf("dismissed and commented: %+v", got)
 	}
 	// A review bot's review or review request is left out.
@@ -116,7 +127,7 @@ func TestReviewers(t *testing.T) {
 	p.Opinionated = []github.Review{bot}
 	p.Requests = []github.ReviewRequest{{Login: "claude", Bot: true}}
 	want = []Reviewer{{Kind: "user", Login: "mira", State: ReviewCommented}}
-	if got := build(p, me, DocNone).pr.Reviewers; !reflect.DeepEqual(got, want) {
+	if got := build(p, me, DocNone, DefaultConfig).pr.Reviewers; !reflect.DeepEqual(got, want) {
 		t.Fatalf("bots: %+v", got)
 	}
 }
@@ -128,7 +139,7 @@ func TestCI(t *testing.T) {
 	} {
 		p := pr(1, kai)
 		p.Checks = rollup
-		if got := build(p, me, DocNone).pr.CI; got != want {
+		if got := build(p, me, DocNone, DefaultConfig).pr.CI; got != want {
 			t.Errorf("rollup %q: ci %q, want %q", rollup, got, want)
 		}
 	}
@@ -153,7 +164,7 @@ func TestMerge(t *testing.T) {
 	} {
 		p := pr(1, kai)
 		p.Mergeable, p.MergeStateStatus, p.IsDraft = c.mergeable, c.status, c.draft
-		got := build(p, me, DocNone).pr
+		got := build(p, me, DocNone, DefaultConfig).pr
 		if got.Merge != c.want || (got.Blocked != nil) != (c.want == MergeBlocked) {
 			t.Errorf("%s: merge %q, blocked %+v, want %q", c.name, got.Merge, got.Blocked, c.want)
 		}
@@ -175,7 +186,7 @@ func TestBlockedReasons(t *testing.T) {
 		p := pr(1, rin)
 		p.MergeStateStatus, p.ReviewDecision, p.Checks = "BLOCKED", c.decision, c.checks
 		p.Opinionated = []github.Review{review(mira, "APPROVED", 1), review(kai, "CHANGES_REQUESTED", 2)}
-		got := build(p, me, DocNone).pr.Blocked
+		got := build(p, me, DocNone, DefaultConfig).pr.Blocked
 		if got == nil || !reflect.DeepEqual(*got, c.want) {
 			t.Errorf("%s: blocked %+v, want %+v", c.name, got, c.want)
 		}
@@ -190,7 +201,7 @@ func TestActivity(t *testing.T) {
 		{Kind: github.EventComment, By: rin, At: at(9)},                        // the viewer's own
 		{Kind: github.EventReview, By: kai, State: "PENDING", At: time.Time{}}, // not submitted
 	}
-	got := build(p, me, DocNone)
+	got := build(p, me, DocNone, DefaultConfig)
 	if want := (Activity{Kind: ActivityApproved, By: mira, At: "2026-03-02T09:05:00Z"}); got.pr.Activity == nil || *got.pr.Activity != want || !got.activityAt.Equal(at(5)) {
 		t.Fatalf("activity %+v at %v, want %+v", got.pr.Activity, got.activityAt, want)
 	}
@@ -206,12 +217,12 @@ func TestActivity(t *testing.T) {
 	} {
 		c.event.At = at(20)
 		p.Timeline = append(p.Timeline[:4:4], c.event)
-		if got := build(p, me, DocNone).pr.Activity; got == nil || got.Kind != c.want || got.By != c.event.By {
+		if got := build(p, me, DocNone, DefaultConfig).pr.Activity; got == nil || got.Kind != c.want || got.By != c.event.By {
 			t.Errorf("%+v: activity %+v, want %s", c.event, got, c.want)
 		}
 	}
 	p.Timeline = []github.Event{{Kind: github.EventComment, By: rin, At: at(1)}}
-	if got := build(p, me, DocNone).pr.Activity; got != nil {
+	if got := build(p, me, DocNone, DefaultConfig).pr.Activity; got != nil {
 		t.Fatalf("only the viewer's activity: %+v", got)
 	}
 }

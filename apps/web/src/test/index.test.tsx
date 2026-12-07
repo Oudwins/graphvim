@@ -38,10 +38,10 @@ const renamed: InboxPR = {
 const answer: Inbox = {
 	viewer: { login: "rin" },
 	groups: [
-		{ id: "attention", prs: [renamed] },
-		{ id: "requested", prs: [] },
-		{ id: "author", prs: [] },
-		{ id: "approved", prs: [] },
+		{ id: "attention", name: "Needs your attention", prs: [renamed] },
+		{ id: "requested", name: "Review requested", prs: [] },
+		{ id: "author", name: "Waiting on author", prs: [] },
+		{ id: "approved", name: "Approved", prs: [] },
 	],
 	snoozed: [],
 	fetchedAt: "2026-12-03T14:00:00Z",

@@ -98,7 +98,7 @@ func TestEventsRefreshOutlivesRequest(t *testing.T) {
 	mux := http.NewServeMux()
 	stores := prs.New(t.TempDir(), prs.GitHub{})
 	dir := t.TempDir()
-	in := inbox.New(t.Context(), filepath.Join(dir, "inbox.json"), filepath.Join(dir, "inbox-read.json"), nil, stores)
+	in := inbox.New(t.Context(), filepath.Join(dir, "inbox.json"), filepath.Join(dir, "inbox-read.json"), filepath.Join(dir, "config.json"), nil, stores)
 	Register(mux, Deps{Watch: m, Registry: fakeRegistry{ok: true}, PRs: stores, Inbox: in})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()

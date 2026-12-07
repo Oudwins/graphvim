@@ -12,37 +12,14 @@ import type {
 // one table per column, read by the rows, their tooltips, the legend and the
 // key list alike, so a state looks and reads the same everywhere.
 
+// A section's id: a group's (from the config file's sections, or the
+// daemon's defaults), or "snoozed".
 export type SectionId = InboxGroup["id"] | "snoozed";
 
-export const SECTION_IDS: readonly SectionId[] = [
-	"attention",
-	"requested",
-	"author",
-	"approved",
-	"snoozed",
-];
-
-export const SECTIONS: Record<SectionId, { name: string; rule: string }> = {
-	attention: {
-		name: "Needs your attention",
-		rule: "Your PRs that nobody has been asked to review yet, or that reviewers have commented on, approved or requested changes on.",
-	},
-	requested: {
-		name: "Review requested",
-		rule: "PRs by others where you are a requested reviewer.",
-	},
-	author: {
-		name: "Waiting on author",
-		rule: "PRs by others where your latest review is a comment or requested changes, and you have not approved.",
-	},
-	approved: {
-		name: "Approved",
-		rule: "PRs by others that you have approved and that are still open.",
-	},
-	snoozed: {
-		name: "Snoozed",
-		rule: "PRs you snoozed. Each comes back at its time, or on new activity if you chose that.",
-	},
+// Snoozed is the page's own section; the daemon names the others.
+export const SNOOZED = {
+	name: "Snoozed",
+	rule: "PRs you snoozed. Each comes back at its time, or on new activity if you chose that.",
 };
 
 // What each mark means, in one plain sentence: the legend's tooltips and the

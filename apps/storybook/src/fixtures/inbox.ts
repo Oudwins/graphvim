@@ -475,11 +475,32 @@ export type InboxFixture = {
 	keys?: Keymap;
 };
 
-const GROUPS: InboxGroup["id"][] = [
-	"attention",
-	"requested",
-	"author",
-	"approved",
+// The daemon's default sections.
+const GROUPS: Omit<InboxGroup, "prs">[] = [
+	{
+		id: "attention",
+		name: "Needs your attention",
+		description:
+			"Your PRs that nobody has been asked to review yet, or where a reviewer has commented, approved or requested changes and has not been asked again.",
+	},
+	{
+		id: "requested",
+		name: "Review requested",
+		description:
+			"PRs by others where you are asked to review and have not reviewed since.",
+	},
+	{
+		id: "author",
+		name: "Waiting on author",
+		description:
+			"PRs by others where your latest review is a comment or requested changes, and you have not been asked again.",
+	},
+	{
+		id: "approved",
+		name: "Approved",
+		description:
+			"PRs by others that you have approved and that are still open.",
+	},
 ];
 const wakeTime = (pr: InboxPR) =>
 	pr.snooze?.until ? Date.parse(pr.snooze.until) : Number.POSITIVE_INFINITY;
@@ -502,10 +523,10 @@ export function createInboxFixture(options: InboxFixture = {}): InboxHost {
 	let last: Inbox | undefined;
 	const compose = (): Inbox => ({
 		viewer: people.rin,
-		groups: GROUPS.map((id) => ({
-			id,
+		groups: GROUPS.map((group) => ({
+			...group,
 			prs: prs
-				.filter((p) => p.group === id && !p.snooze)
+				.filter((p) => p.group === group.id && !p.snooze)
 				.sort(
 					(a, b) =>
 						Number(Boolean(b.woke)) - Number(Boolean(a.woke)) ||
