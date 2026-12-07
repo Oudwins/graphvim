@@ -1,0 +1,2 @@
+Keeps apps/server/internal/assets/dist non-empty so go:embed works before the web is built.
+Vite copies this file from apps/web/public on every build. Do not delete.

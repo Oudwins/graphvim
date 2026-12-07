@@ -1,0 +1,65 @@
+import { Review } from "@graphvim/review";
+import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { recipesSnapshot } from "./fixtures/blocks.ts";
+import { createFixtureHost, type FixtureOptions } from "./fixtures/host.ts";
+import { reviewKeys } from "./fixtures/keys.ts";
+import { live } from "./fixtures/live.ts";
+import {
+	heavySnapshot,
+	staleSnapshot,
+	tabbedSnapshot,
+} from "./fixtures/snapshot.ts";
+
+const story = (options: FixtureOptions = {}): StoryObj => ({
+	render: () => <Review host={createFixtureHost(options)} />,
+});
+
+const meta = { title: "Review" } satisfies Meta;
+export default meta;
+
+// The document the server makes with no agent: the description, then one
+// diff block of every hunk.
+export const Default = story();
+
+// An agent's document: several tabs of blocks, one with a stale block.
+export const Tabs = story({ snapshot: tabbedSnapshot });
+
+// The diff changed after the agent wrote its tabs: what no longer holds is
+// hidden and a bar says so.
+export const Stale = story({ snapshot: staleSnapshot });
+
+// No server: an exported file.
+export const ReadOnly = story({ live: null, readOnly: true });
+
+// New commits that changed the diff since the document was written.
+export const Changed = story({
+	live: { ...live, headOid: "0000000new", diffHash: "sha256:other" },
+});
+
+// Ten tabs built from blocks: every block type in one document, with an
+// issue on the opening tab.
+export const Recipes = story({ snapshot: recipesSnapshot });
+
+// A large PR: 2,400 changed lines in the Review tab, to time switching tabs.
+export const Heavy = story({ snapshot: heavySnapshot });
+
+// A config file that marks a hunk reviewed with X, opens the help with H,
+// goes to the second tab with Alt-2 and leaves the first with no key.
+export const Keys = story({
+	snapshot: tabbedSnapshot,
+	keys: reviewKeys({
+		vim: { "move.first": ["Home"] },
+		review: {
+			"review.toggleReviewed": ["X"],
+			"ui.help": ["H"],
+			"tab.1": [],
+			"tab.2": ["Alt-2"],
+		},
+	}),
+});
+
+// A config file that binds g alone, which would hide gg, gt and the rest:
+// every key stays the default, and the page says why.
+export const KeysWrong = story({
+	keys: reviewKeys({ review: { "ui.help": ["g"] } }),
+});

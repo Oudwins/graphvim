@@ -1,164 +1,219 @@
-Welcome to your new TanStack Start app!
+# graphvim
 
-# Getting Started
+Review pull requests from the keyboard. A coding agent writes a review document for a PR; you read it in a vim-style page with the diff, live GitHub review threads, and whatever the agent added: findings, diagrams, pseudocode, tables.
 
-To run this application:
+One Go binary is both the daemon and the CLI. The web app is embedded in it.
 
-```bash
-pnpm install
-pnpm dev
+## Install
+
+Nix is the only supported install, for the binary and the agent skill (macOS on Apple silicon and Linux aarch64; Linux x86_64 is defined in the flake and evaluates but has never been built). With home-manager:
+
+```nix
+inputs.graphvim.url = "github:Oudwins/graphvim";
+
+imports = [ inputs.graphvim.homeManagerModules.default ];
+services.graphvim = {
+  enable = true;       # graphvim on PATH, daemon as a systemd user service / launchd agent
+  installSkill = true; # links ~/.claude/skills/pr-review-doc/SKILL.md
+  # port = 4222;       # another port also sets GRAPHVIM_ADDR for your shells
+  # settings = { keys.inbox."inbox.help" = [ "g?" ]; };  # written to ~/.config/graphvim/config.json; see Keys
+};
 ```
 
-# Building For Production
+To try it without installing: `nix run github:Oudwins/graphvim -- help`.
 
-To build this application for production:
+At run time graphvim calls `gh` and `git`. The package brings both, but your own come first on the service's PATH. Run `gh auth login` once. The service does not read your shell profile, so `GH_TOKEN` set there is not seen. The service uses your git config (`~/.gitconfig` or `~/.config/git/config`) to fetch: remotes, URL rewrites, credentials. The diff ignores it, so settings such as `diff.noprefix` change nothing. The checkout must be owned by the user the daemon runs as: git refuses another user's checkout even when your config marks it safe. Fetching over SSH remotes needs a key or agent that works outside your shell.
 
-```bash
-pnpm build
+## Use
+
+```sh
+graphvim prepare <pr url | owner/repo#N | N> --repo <checkout>   # prints the page URL and every hunk
 ```
 
-## Styling
+`prepare` starts the daemon if it is not running (default `127.0.0.1:4222`, override with `GRAPHVIM_ADDR`). The agent skill comes with the install: `installSkill` in the home-manager module above.
 
-This project uses [Tailwind CSS](https://tailwindcss.com/) for styling.
+`http://127.0.0.1:4222/` is your inbox: your open PRs and those you are asked to review, drawn as a vim buffer in four groups.
 
-### Removing Tailwind CSS
+- **Needs your attention**: your PRs that someone else has reviewed (in any state), or that nobody has been asked to review yet.
+- **Review requested**: others' PRs that ask you, directly or through a team, for a review.
+- **Waiting on author**: others' PRs where your standing review is not an approval (changes requested, only comments, a dismissed approval).
+- **Approved**: others' PRs you approved.
 
-If you prefer not to use Tailwind CSS:
+Your PRs that wait on a requested reviewer with no review yet are in no group. A `●` marks a PR with a review, comment or commit by someone else since you last opened its page in graphvim (the first time the inbox is read, every PR counts as opened). A snoozed PR leaves its group for the folded **Snoozed** section until its time or, snoozed until activity, until someone else reviews, comments or pushes; it then comes back first in its group, marked `↺`, until you open it. PRs you opened or prepared that are in none of the groups are not listed; they still open by URL and from the CLI.
 
-1. Remove the demo pages in `src/routes/demo/`
-2. Replace the Tailwind import in `src/styles.css` with your own styles
-3. Remove `tailwindcss()` from the plugins array in `vite.config.ts`
-4. Remove `@tailwindcss/vite` and `tailwindcss` from `package.json`
+The keys worth knowing: `s` opens `:snooze` with a list above it (tomorrow, later today, next week, Monday to Sunday, until new activity, `2h`, `3d`, `1w`, `fri 14:00`) that what you type filters, as the palette does; `Ctrl-n`/`Ctrl-p`, the arrows and `Tab` move through it and `Enter` picks the highlighted one. A time you type goes first, with when it ends: `fri 14:00`, `16:30`, `activity`, or a duration as [vercel/ms](https://github.com/vercel/ms) writes it (`2.5h`, `90m`, `1.5 days`, `2 hours`, `1w`; units ms, s, m, h, d, w, y in any spelling ms takes). A duration is exactly that long from now, as ms counts it (`3d` is 72 hours, `1w` 168); `tomorrow`, `next week` and a day of the week start at 09:00; zero, negative and under a minute are refused. On a snoozed PR `s` wakes it. `V` starts a visual selection of PRs (moves extend it, section headings are never in it, the status line counts it, `Esc` ends it); `s`, `d`, `:snooze`, `:wake`, `:close` and the palette then act on every selected PR. `dd` (`d` in visual mode, `:close`, the palette's Close) closes PRs on GitHub at once, with no question, the inbox's one GitHub write besides reopening; a PR GitHub does not let you close (its `viewerCanClose` in the last read) is named and left open before anything is written, and the status line says what happened (`Closed 2, 1 not allowed: … · u reopens them`). `⌘K` or `Ctrl-k` opens the command palette with every inbox action and its key. `gs` opens or closes Snoozed; `u` undoes the last action, whatever its kind (one level: a snooze, a wake or a close, a bulk one whole). Undoing a close reopens on GitHub the PRs it closed, and only those; `u` after that has nothing to undo, so a close is never repeated without `dd`; `/` filters as you type (`Enter` keeps the filter, `Esc` clears it); `R` reads GitHub again now, keeping the list on screen; `Enter` opens the PR, showing its title and `owner/repo#number` at once while its page loads; `?` or `g?` lists every key.
 
+The inbox only reads GitHub. The daemon answers at once with its last read, whatever its age, also right after it restarts (the last good read is kept in `inbox-read.json` beside `inbox.json`); once that read is a minute old it reads GitHub again in the background (about 10 s on a large account) while the page shows "reading GitHub…", and the new list replaces the old one with the cursor, folds and filter kept. Only the very first read waits for GitHub. The page reads again every minute while it is visible and on coming back to the tab, and a snooze or wake shows at once without a new read. After each good read of GitHub (and once when the daemon starts, from the read it kept) the daemon prepares every PR the inbox lists, in the inbox's order with snoozed PRs last, three at a time, so opening any of them shows its page from the store at once and anything newer arrives live. Only a PR the daemon has not stored, or whose head commit or base branch in the read is not the stored one, reads GitHub (two GraphQL calls and one REST call each); a PR with tabs written is left for its page to refresh, so its tabs do not go stale before you open it. A failed one is logged and tried again at the next read. When the cursor rests on a PR for 200 ms the page asks for that PR at once (one at a time; moving on cancels it), ahead of the daemon's queue. None of this changes anything the inbox shows; prepared PRs are listed by `/api/prs` and the CLI, like any PR the daemon has. A PR's page says "Loading…" only when its document takes more than 300 ms, which a prepared PR never does. Snoozes and the times you last opened each PR are kept only on this machine, in `$XDG_CACHE_HOME/graphvim/inbox.json` (else `~/.cache/graphvim/inbox.json`); nothing but a close and its reopen is written to GitHub. A closed PR leaves the inbox at once, and the read kept on disk; its snooze and looked-at time leave `inbox.json` like any PR's that is no longer open, and the daemon keeps them in memory (until it stops) only to put them back on a reopen. The PR's prepared page in the cache is left alone, as for a merged PR. A read skips a PR GitHub reports closed, which its search can still list for a while.
 
-## Solid-UI
+Any PR's page opens without preparing it: `http://127.0.0.1:4222/pr/<owner>/<repo>/<number>` reads the PR from GitHub and shows two tabs, Description and Review (every hunk in file order, test files collapsed, with its threads, then the changed files that have no hunks, such as binary files and pure renames). A path that changed type (a file replaced by a symlink, or the reverse) is one file marked "type changed" with the hunks of both. A diff also shows git's "no newline at end of file" on its line, a mode change on its file (`100644 → 100755`), and a copied file with the path it was copied from. In a file name, a byte that is not valid UTF-8 shows as `\xNN`, and a backslash before `x`, another backslash or such a byte is doubled, so no two names look the same; a file shown under such an escaped name takes no comments, and GitHub's threads on it are listed with the threads that match no line. Tabs an agent writes are added to those. A PR is addressed by the owner and repo it was first opened or prepared under, in any letter case, in the URL and in the CLI; the page shows GitHub's current spelling. For a renamed or transferred repository, the new name's URL opens a separate PR, `prepare` with a bare number in a checkout finds the PR stored under the old name, and a checkout's remote under either name counts as the repository's. Excerpts and the type sources of `interfaces` blocks are read from the checkout, so they need `prepare --repo`; one that names a path missing at the commit is rejected with `<side> <path> does not exist at <short commit>`.
 
-This installation of Solid-UI follows the manual instructions but was modified to work with Tailwind V4.
+The page loads the document again every time its event stream connects (on opening, on coming back to a hidden tab, after a dropped connection) and says "live" once it is in; when that load fails it tries again after 1 s, doubling up to 30 s, while the stream stays open, and the failure message goes once a load succeeds or the page says "gone". The page stops following the PR and says "gone" only when its document request answers 404, for a PR the daemon has not stored that GitHub says does not exist or `gh` cannot see; for a stored PR, a deleted PR or lost access shows as a failure message at each poll while the page keeps the stored document. The daemon has a PR while its `base.json` is in the cache (`$XDG_CACHE_HOME/graphvim`, else `~/.cache/graphvim`); a cache written by an older build must be deleted. Deleting a PR's cache folder, or only its `base.json`, takes it off every route at once. The next load of its document builds it again from GitHub, and so does the daemon's next poll while a page follows the PR; that page then loads the new document, with no written tabs, reviewed marks or folds. Until that poll (every 30 s) plus the rebuild, the open page shows the old document, `/api/prs` omits the PR and its writes answer 404. When the PR's diff changes, the page follows it, at the daemon's next poll (every 30 s) plus the rebuild. The daemon rebuilds the PR when its head commit, its base branch or the base branch's commit changes, through the checkout, or from GitHub's diff when the checkout fails. A checkout try gets at most half of the refresh's two minutes, so GitHub's diff can still be read after it; a failed checkout is tried again when any of the three differs from that try, or five minutes later. Only when the rebuilt diff's content differs from the stored one are tabs written for the earlier diff marked stale, their blocks that point at changed code hidden, and a bar shown until each tab is written again with `tab put` (`block put`, `mv` and `rm` keep the mark). A rebase that leaves the diff alone changes nothing. A title or description edited on GitHub shows on the open page and marks nothing stale; on a private repository GitHub changes the signed URLs of images in comments and descriptions at every read, so a page open on a PR with such an image gets a new snapshot at every poll.
 
-To install the components, run the following command (this install button):
+An agent builds the rest through the CLI. `graphvim help` lists every command; the ones it needs:
 
-```bash
-pnpm dlx solidui-cli@latest add button
-```
+| Command | What it does |
+|---|---|
+| `graphvim recipe [name]` | Suggested tabs and which blocks to put in them |
+| `graphvim guide [type]` | A block type's authoring guide (its required fields and allowed values) and JSON Schema |
+| `graphvim diff <pr> [hunk...]` | The diff with line numbers, for code references |
+| `graphvim tab put <pr> <file\|->` | Write a tab: `{id, title, blocks}`. A `position` moves it there; without one a replaced tab keeps its place and a new one goes last |
+| `graphvim block put <pr> <tab> <file\|->` | Write one block; `--position` works the same among the tab's blocks |
+| `graphvim show <pr>` | The current document |
 
+Every block is validated as it is written; errors name the exact path, e.g. `tabs[1].blocks[2].items[0].severity: string must be one of [high medium low]`.
 
-## T3Env
+In the page, `g?` lists the keys, `gi` goes back to the inbox and `⌘K` opens the command palette. A tab, once shown, stays rendered while hidden, and the others are rendered half a second after the page settles, so switching tabs renders nothing again. A `:` command runs only by its full name (`Tab` completes it); a prefix such as `:a` runs nothing and names the commands it starts. Top-level PR comments are posted but not shown: the page shows review threads. While a comment is being posted its editor says "Posting…" and takes no input, pasted or dropped images included, also when an update re-creates it. A refusal from GitHub shows in the comment's editor with the text kept, or, when that editor is not on screen, in the status line until another message replaces it, and in the editor once its place is back. `Download` saves the review as one HTML file that opens offline, read-only (remote images in the description stay remote and do not load); its message closes with Escape or its `×`, and "Saved …" goes by itself. Reviewed marks and folds are kept per PR in the browser and followed by every tab open on it; nothing else follows another tab. A comment being written survives its place going out of sight (a fold, a reviewed mark from another tab, a tab hidden by an update) and shows again with its text when the place is back. An editor takes focus only when you open it; an update to the PR never moves focus, and an editor that had it keeps it and its caret. A write keeps what another tab wrote before it; localStorage has no atomic read-and-write, so two tabs writing different names at the same moment can still leave only one of the two.
 
-- You can use T3Env to add type safety to your environment variables.
-- Add Environment variables to the `src/env.mjs` file.
-- Use the environment variables in your code.
+## Keys
 
-### Usage
+Every key on the inbox and on a PR's page can be changed in `$XDG_CONFIG_HOME/graphvim/config.json`, else `~/.config/graphvim/config.json` (on macOS too). With no file every key is the default listed below. The daemon reads the file again whenever a page loads, so an edit applies on the next reload, with no restart. With home-manager, `services.graphvim.settings` writes the file:
 
-```ts
-import { env } from "@/env";
-
-console.log(env.VITE_APP_TITLE);
-```
-
-
-
-
-
-
-## Routing
-
-This project uses [TanStack Router](https://tanstack.com/router) with file-based routing. Routes are managed as files in `src/routes`.
-
-### Adding A Route
-
-To add a new route to your application just add a new file in the `./src/routes` directory.
-
-TanStack will automatically generate the content of the route file for you.
-
-Now that you have two routes you can use a `Link` component to navigate between them.
-
-### Adding Links
-
-To use SPA (Single Page Application) navigation you will need to import the `Link` component from `@tanstack/solid-router`.
-
-```tsx
-import { Link } from "@tanstack/solid-router";
-```
-
-Then anywhere in your JSX you can use it like so:
-
-```tsx
-<Link to="/about">About</Link>
-```
-
-This will create a link that will navigate to the `/about` route.
-
-More information on the `Link` component can be found in the [Link documentation](https://tanstack.com/router/v1/docs/framework/solid/api/router/linkComponent).
-
-### Using A Layout
-
-In the File Based Routing setup the layout is located in `src/routes/__root.tsx`. Anything you add to the root route will appear in all the routes.
-
-More information on layouts can be found in the [Layouts documentation](https://tanstack.com/router/latest/docs/framework/solid/guide/routing-concepts#layouts).
-
-## Server Functions
-
-TanStack Start provides server functions that allow you to write server-side code that seamlessly integrates with your client components.
-
-```tsx
-import { createServerFn } from '@tanstack/solid-start'
-
-const getServerTime = createServerFn({
-  method: 'GET',
-}).handler(async () => {
-  return new Date().toISOString()
-})
-```
-
-## Data Fetching
-
-There are multiple ways to fetch data in your application. You can use TanStack Query to fetch data from a server. But you can also use the `loader` functionality built into TanStack Router to load the data for a route before it's rendered.
-
-For example:
-
-```tsx
-import { createFileRoute } from '@tanstack/solid-router'
-
-export const Route = createFileRoute('/people')({
-  loader: async () => {
-    const response = await fetch('https://swapi.dev/api/people')
-    return response.json()
-  },
-  component: PeopleComponent,
-})
-
-function PeopleComponent() {
-  const data = Route.useLoaderData()
-  return (
-    <ul>
-      <For each={data().results}>
-        {(person) => <li>{person.name}</li>}
-      </For>
-    </ul>
-  )
+```json
+{
+  "keys": {
+    "vim": { "move.first": ["gh"], "move.center": [] },
+    "review": { "review.toggleReviewed": ["X"], "ui.palette": ["Meta-p", "Ctrl-p"] },
+    "inbox": { "inbox.refresh": ["Ctrl-r"], "inbox.help": ["g?"] }
+  }
 }
 ```
 
-Loaders simplify your data fetching logic dramatically. Check out more information in the [Loader documentation](https://tanstack.com/router/latest/docs/framework/solid/guide/data-loading#loader-parameters).
+- `keys` has one object per group: `vim` (the vim package's motions, search, visual mode and command line, on a PR's page), `review` (the rest of a PR's page), `graph` (on a node of a graph, where these come before the page's other keys) and `inbox` (the inbox, which has its own list, so its `move.first` is set under `inbox`, apart from the PR page's under `vim`). Inside a group, a command id maps to its keys. They replace the command's defaults, `[]` unbinds it, and a command left out keeps its defaults.
+- Keys are written as the help (`g?`) shows them: characters as typed (`gg`, `G`, `]]`, `{`), the named keys `Enter`, `Escape`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft` and `ArrowRight`, and the modifiers `Ctrl-`, `Alt-`, `Shift-` and `Meta-` (⌘), in that order: `Ctrl-d`, `Meta-k`, `Ctrl-Shift-ArrowDown`. Shift goes only with a named key, since a shifted character is its own key (`G`, `?`). A key cannot start with a digit from 1 to 9, which starts a count; counts (`5j`) are not keys.
+- The page runs a key as soon as it matches one, so a key that is the start of another's (`g` alone while `gg` exists) would leave the longer one untypable. Such a file is refused, naming both: give the longer ones other keys first. A key taken by another command on the same page is refused too, except a `graph` key, which applies only on a graph node (as `j` and `Enter` do by default). On a PR's page, `review`'s `ui.cancel` has the same keys as `vim`'s `cancel` and wins; it closes the help, the palette or the type inspector, else runs `cancel`.
+- A file that is not JSON, has another setting than `keys`, an unknown group or command id, a key no key press can make, or one of the clashes above is not used at all: the page runs every default and says why in a box above the status line (the file, each wrong entry and the reason) until its `×` closes it.
+- The help, the palette, the tab bar, the messages and tooltips show the keys in use; a command with none shows no key. An exported file has no daemon and always uses the defaults.
+- Not keys here: the `:` commands (`:snooze`, `:close`), counts, and the keys inside the command line, the snooze list, the palette and a comment editor (`Tab`, `Enter`, `Escape`, arrows, `Ctrl-n`, `Ctrl-p`, ⌘↵).
 
+| Group | Command | What it does | Default keys |
+|---|---|---|---|
+| `vim` | `spatial.down` | Next stop; down in a surface | `j` `ArrowDown` |
+| `vim` | `spatial.up` | Previous stop; up in a surface | `k` `ArrowUp` |
+| `vim` | `spatial.left` | Left in a surface | `h` |
+| `vim` | `spatial.right` | Right in a surface | `l` |
+| `vim` | `move.first` | First stop | `gg` |
+| `vim` | `move.last` | Last stop | `G` |
+| `vim` | `move.halfPageDown` | Half page down | `Ctrl-d` |
+| `vim` | `move.halfPageUp` | Half page up | `Ctrl-u` |
+| `vim` | `move.center` | Centre the cursor | `zz` |
+| `vim` | `visual.toggle` | Toggle visual range | `V` |
+| `vim` | `search.forward` | Search forward | `/` |
+| `vim` | `search.backward` | Search backward | `?` |
+| `vim` | `search.next` | Repeat search | `n` |
+| `vim` | `search.prev` | Repeat search in reverse | `N` |
+| `vim` | `jumplist.back` | Jump back | `Ctrl-o` |
+| `vim` | `ex.open` | Command line | `:` |
+| `vim` | `cancel` | Cancel | `Escape` `Ctrl-c` |
+| `review` | `review.nextUnreviewed` | Next unreviewed hunk | `]u` |
+| `review` | `review.prevUnreviewed` | Previous unreviewed hunk | `[u` |
+| `review` | `review.nextThread` | Next thread | `]c` |
+| `review` | `review.prevThread` | Previous thread | `[c` |
+| `review` | `review.nextBlock` | Next block (hunk, excerpt, section) | `}` |
+| `review` | `review.prevBlock` | Previous block | `{` |
+| `review` | `review.nextSection` | Next file or section | `]]` |
+| `review` | `review.prevSection` | Previous file or section | `[[` |
+| `review` | `tab.next` | Next tab ({n}gt: tab n) | `gt` |
+| `review` | `tab.prev` | Previous tab | `gT` |
+| `review` | `review.fold` | Fold or unfold | `za` `o` `Enter` `Ctrl-y` |
+| `review` | `review.foldAll` | Fold everything | `zM` |
+| `review` | `review.unfoldAll` | Unfold everything | `zR` |
+| `review` | `review.toggleReviewed` | Toggle hunk reviewed | `x` |
+| `review` | `review.yank` | Yank path:lines, or the text | `y` |
+| `review` | `review.comment` | Comment on line or selection | `c` |
+| `review` | `review.reply` | Reply to thread | `r` |
+| `review` | `review.prComment` | General comment on the PR | `C` |
+| `review` | `review.toggleThreads` | Expand or collapse threads | `t` |
+| `review` | `types.inspect` | Inspect the contract's types | `gd` |
+| `review` | `types.pin` | Pin or unpin the inspector | `gp` |
+| `review` | `types.close` | Close the inspector | `gq` |
+| `review` | `ui.palette` | Command palette | `Meta-k` `Ctrl-k` |
+| `review` | `ui.help` | Toggle this help | `g?` |
+| `review` | `ui.home` | Go to the inbox | `gi` |
+| `review` | `tab.1` | Go to tab 1 | `Meta-1` `Ctrl-1` |
+| `review` | `tab.2` | Go to tab 2 | `Meta-2` `Ctrl-2` |
+| `review` | `tab.3` | Go to tab 3 | `Meta-3` `Ctrl-3` |
+| `review` | `tab.4` | Go to tab 4 | `Meta-4` `Ctrl-4` |
+| `review` | `tab.5` | Go to tab 5 | `Meta-5` `Ctrl-5` |
+| `review` | `tab.6` | Go to tab 6 | `Meta-6` `Ctrl-6` |
+| `review` | `tab.7` | Go to tab 7 | `Meta-7` `Ctrl-7` |
+| `review` | `tab.8` | Go to tab 8 | `Meta-8` `Ctrl-8` |
+| `review` | `tab.9` | Go to tab 9 | `Meta-9` `Ctrl-9` |
+| `review` | `ui.cancel` | Cancel; closes help and the palette | `Escape` `Ctrl-c` |
+| `graph` | `graph.left` | Node to the left | `h` `ArrowLeft` |
+| `graph` | `graph.right` | Node to the right | `l` `ArrowRight` |
+| `graph` | `graph.up` | Node above; leaves the graph at the top | `k` `ArrowUp` |
+| `graph` | `graph.down` | Node below; leaves the graph at the end | `j` `ArrowDown` |
+| `graph` | `graph.zoomIn` | Zoom in (pinch or Ctrl-scroll too) | `+` |
+| `graph` | `graph.zoomOut` | Zoom out | `-` |
+| `graph` | `graph.fit` | Fit the whole graph on screen | `=` |
+| `graph` | `graph.actualSize` | Actual size | `0` |
+| `graph` | `graph.activate` | Open the node | `Enter` |
+| `inbox` | `move.next` | Next row ({n}j) | `j` `ArrowDown` |
+| `inbox` | `move.prev` | Previous row ({n}k) | `k` `ArrowUp` |
+| `inbox` | `move.first` | First row | `gg` |
+| `inbox` | `inbox.line` | Last row ({n}G: row n) | `G` |
+| `inbox` | `move.halfPageDown` | Down ten rows | `Ctrl-d` |
+| `inbox` | `move.halfPageUp` | Up ten rows | `Ctrl-u` |
+| `inbox` | `inbox.nextSection` | Next section ({n}]]) | `]]` |
+| `inbox` | `inbox.prevSection` | Start of this or the previous section | `[[` |
+| `inbox` | `inbox.nextNew` | Next PR with new activity | `]u` |
+| `inbox` | `inbox.prevNew` | Previous PR with new activity | `[u` |
+| `inbox` | `move.center` | Centre the cursor | `zz` |
+| `inbox` | `visual.toggle` | Select PRs from here: moves extend it; s, d and the palette act on them. Esc ends it | `V` |
+| `inbox` | `inbox.activate` | Open the PR; on a section heading, fold it | `Enter` `o` |
+| `inbox` | `inbox.yank` | Yank the PR's link | `y` |
+| `inbox` | `inbox.close` | Close the PR on GitHub at once (also :close); u reopens it | `dd` `d` |
+| `inbox` | `inbox.rule` | Show the rule behind the section under the cursor | `K` |
+| `inbox` | `inbox.fold` | Fold or unfold the section | `za` `Ctrl-y` |
+| `inbox` | `inbox.foldAll` | Fold every section | `zM` |
+| `inbox` | `inbox.unfoldAll` | Unfold every section | `zR` |
+| `inbox` | `inbox.snooze` | Snooze: opens :snooze with a list to filter as you type, or a time like 2.5h. On a snoozed PR: wake it | `s` |
+| `inbox` | `inbox.toggleSnoozed` | Open or close the Snoozed section | `gs` |
+| `inbox` | `inbox.undo` | Undo the last snooze, wake or close (a close is undone by reopening on GitHub) | `u` |
+| `inbox` | `inbox.filter` | Filter as you type. Enter keeps it, Esc clears it | `/` |
+| `inbox` | `inbox.ex` | Command line | `:` |
+| `inbox` | `inbox.refresh` | Read GitHub again now (also :refresh) | `R` |
+| `inbox` | `inbox.palette` | Command palette | `Meta-k` `Ctrl-k` |
+| `inbox` | `inbox.help` | Toggle this help | `g?` `?` |
+| `inbox` | `inbox.cancel` | Cancel; closes help, ends visual mode, then clears the filter | `Escape` `Ctrl-c` |
 
+## How it is put together
 
+A document is tabs. A tab is a title and an ordered list of blocks. A block type is a schema and guide in the server plus a view in the web, under one name:
+`description`, `prose`, `diff`, `highlights`, `pseudocode`, `graph`, `interfaces`, `entities`, `findings`, `excerpt`, `table`, `section`.
 
-## Linting & Formatting
-
-This project uses [Biome](https://biomejs.dev/) for linting and formatting. The following scripts are available:
-
-
-```bash
-pnpm lint
-pnpm format
-pnpm check
+```
+apps/server      Go: daemon + CLI. Block schemas (Zog), doc store, GitHub and git access
+apps/web         Solid SPA shell: routes, API client, live host, single-file export
+apps/storybook   A story for every block type and the inbox
+packages/
+  protocol       TypeScript types generated from the Go types; no hand-written code
+  vim            Modal key engine; no dependencies
+  ui             Status line, prompt, palette, help
+  graph          Diagram canvas; knows nothing about PRs
+  engines        Highlighting, markdown and graph layout, run in a worker
+  review         The review surface; no router, API client or engines
+  inbox          The home page's inbox; no router or API client
+skill/           Agent skill stub (generated from apps/server/internal/skill)
+nix/             Package and home-manager module
 ```
 
+More detail, and the reasons, are in [docs/architecture.html](docs/architecture.html).
 
-# Learn More
+## Develop
 
-You can learn more about all of the offerings from TanStack in the [TanStack documentation](https://tanstack.com).
+Needs Go 1.24+, Node 24+ and pnpm 12, or `nix develop`.
 
-For TanStack Start specific documentation, visit [TanStack Start](https://tanstack.com/start).
+```sh
+pnpm install
+pnpm build                                # writes dist/graphvim
+pnpm dev                                  # Vite on :3000, proxies /api to the daemon
+pnpm --filter @graphvim/storybook dev     # Storybook on :6006
+pnpm gen                                  # regenerate packages/protocol and the skill copy from Go
+pnpm test                                 # package tests, then go test
+pnpm typecheck
+```
+
+Adding a block type: a folder in `apps/server/internal/catalog/<type>` (schema, guide, register in `catalog/all`), `pnpm gen`, then a view in `packages/review/src/blocks` (the build fails until one is registered) and a story in `apps/storybook/src/blocks`.
+
+After changing `pnpm-lock.yaml` or `go.sum`, update the hashes in `nix/package.nix`.

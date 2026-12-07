@@ -1,0 +1,26 @@
+import { Show } from "@solidjs/web";
+import { Html } from "../code/Markdown.tsx";
+import { useReview } from "../context.ts";
+import type { BlockProps } from "./types.ts";
+
+// The PR's description as GitHub renders it, one cursor stop per paragraph.
+export function DescriptionView(props: BlockProps<"description">) {
+	const review = useReview();
+	const html = () => review.host.snapshot().pr.bodyHTML;
+	return (
+		<Show
+			when={html().trim()}
+			fallback={
+				<div
+					class="gv-description-empty"
+					data-vim-stop="text"
+					data-vim-key={`${props.id}:0`}
+				>
+					No description.
+				</div>
+			}
+		>
+			<Html class="gv-description" html={html()} id={props.id} />
+		</Show>
+	);
+}

@@ -10,3 +10,7 @@ dist-ssr
 .output
 .vinxi
 __unconfig*
+!apps/server/internal/assets/dist/
+apps/server/internal/assets/dist/*
+!apps/server/internal/assets/dist/graphvim-embed.txt
+storybook-static

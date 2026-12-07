@@ -1,46 +1,21 @@
 {
-  "name": "graphvim",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "vite dev --port 3000",
-    "generate-routes": "vite build",
-    "build": "vite build",
-    "start": "node .output/server/index.mjs",
-    "preview": "vite preview",
-    "format": "biome format",
-    "lint": "biome lint",
-    "check": "biome check"
-  },
-  "dependencies": {
-    "@fontsource/inter": "^5.1.1",
-    "@solidjs/web": "^2.0.3",
-    "@t3-oss/env-core": "^0.13.10",
-    "@tailwindcss/vite": "^4.1.18",
-    "@tanstack/solid-query": "6.0.0-rc.6",
-    "@tanstack/solid-query-devtools": "6.0.0-rc.6",
-    "@tanstack/solid-router": "2.0.0-rc.10",
-    "@tanstack/solid-router-devtools": "2.0.0-rc.8",
-    "@tanstack/solid-start": "2.0.0-rc.10",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "solid-js": "^2.0.3",
-    "tailwind-merge": "^3.0.2",
-    "tailwindcss": "^4.1.18",
-    "tailwindcss-animate": "^1.0.7",
-    "zod": "^4.3.6"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "2.4.5",
-    "@solidjs/vite-plugin": "^3.0.1",
-    "@tanstack/devtools-vite": "0.8.7",
-    "typescript": "^6.0.2",
-    "vite": "^8.0.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "lightningcss"
-    ]
-  }
+	"name": "graphvim",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "pnpm --filter @graphvim/web dev",
+		"gen": "cd apps/server && go run ./internal/gen/cmd",
+		"build": "pnpm gen && pnpm --filter @graphvim/web build && cd apps/server && go build -o ../../dist/graphvim .",
+		"test": "pnpm -r test && vitest run --dir checks && cd apps/server && go test ./...",
+		"typecheck": "pnpm -r typecheck",
+		"format": "biome format",
+		"lint": "biome lint",
+		"check": "biome check",
+		"check:arch": "biome lint && pnpm typecheck && vitest run --dir checks && pnpm --filter @graphvim/engines exec vitest run static-isolation && cd apps/server && go test ./internal/arch ./internal/gen ./internal/skill"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.4.5",
+		"typescript": "^6.0.2",
+		"vitest": "^5.1.2"
+	}
 }

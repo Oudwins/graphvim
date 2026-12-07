@@ -1,0 +1,694 @@
+// Package prs owns the prepared PRs on disk: one doc.Store per PR, the git
+// source the store validates excerpts against, and Prepare, which turns a
+// PR and a local checkout into the store's base.
+package prs
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Oudwins/graphvim/apps/server/internal/doc"
+	"github.com/Oudwins/graphvim/apps/server/internal/git"
+	"github.com/Oudwins/graphvim/apps/server/internal/github"
+	"github.com/Oudwins/graphvim/apps/server/internal/paths"
+)
+
+// GitHub is the read-only gh calls Prepare needs; tests inject fakes. Diff
+// returns GitHub's diff text of the PR.
+type GitHub struct {
+	Metadata func(context.Context, paths.PR) (github.Metadata, error)
+	Diff     func(context.Context, paths.PR) (string, error)
+}
+
+// DefaultGitHub shells out to gh.
+func DefaultGitHub() GitHub {
+	return GitHub{Metadata: github.FetchMetadata, Diff: github.FetchDiff}
+}
+
+// Stores keeps one doc.Store per PR under Root open while it is in use.
+type Stores struct {
+	Root   string
+	GitHub GitHub
+	// Now is the clock Refresh spaces checkout retries with; tests replace it.
+	Now func() time.Time
+	// Announce, when set, is told about every change to a PR's base or doc
+	// with the snapshot right after it: diff is "" for a doc write, else how
+	// the new base's diff compares to the previous one. err is set, and snap
+	// empty, when a new base was stored but the snapshot after it could not
+	// be read. It runs under the PR's events lock, so announcements leave in
+	// the order the changes happened; it must not block.
+	Announce func(pr paths.PR, snap doc.Snapshot, diff Diff, err error)
+
+	mu   sync.Mutex
+	open map[paths.PR]*entry
+}
+
+type entry struct {
+	store *doc.Store
+	// users counts the operations running on the entry and its holders (see
+	// Hold); it is guarded by Stores.mu. The entry, with its locks, leaves
+	// Stores.open when it drops to zero, so a PR nobody uses keeps nothing in
+	// memory and its next use reopens it from disk. No lock below is held
+	// then, as only users take them.
+	users int
+	// prepare serialises Prepare calls for one PR.
+	prepare sync.Mutex
+	// events serialises each change to the store with its announcement
+	// (see Stores.Announce). Taken after prepare when both are held.
+	events sync.Mutex
+	// failedAt is when Refresh last failed to build the base through the
+	// checkout, and failedFor the live PR it tried; both are guarded by
+	// prepare. They go with the entry, so after a time nobody held the PR its
+	// next refresh may try the checkout at once.
+	failedAt  time.Time
+	failedFor github.Snapshot
+}
+
+func New(root string, gh GitHub) *Stores {
+	return &Stores{Root: root, GitHub: gh, Now: time.Now, open: map[paths.PR]*entry{}}
+}
+
+// Has reports whether pr has a base (see doc.HasBase). It satisfies
+// api.Registry.
+func (s *Stores) Has(pr paths.PR) bool {
+	return doc.HasBase(paths.PRDir(s.Root, pr))
+}
+
+// acquire returns pr's entry, opening it when no one uses it, and counts
+// the caller as a user until it calls release.
+func (s *Stores) acquire(pr paths.PR) (e *entry, release func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.open[pr]
+	if !ok {
+		store, err := doc.Open(paths.PRDir(s.Root, pr), &source{cache: map[string][]string{}})
+		if err != nil {
+			return nil, nil, err
+		}
+		e = &entry{store: store}
+		s.open[pr] = e
+	}
+	e.users++
+	return e, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		e.users--
+		if e.users == 0 {
+			delete(s.open, pr)
+		}
+	}, nil
+}
+
+// Hold keeps pr's store open until release is called, so an open page
+// does not make every refresh reopen it. When it cannot be opened, release
+// does nothing and the next operation reports why.
+func (s *Stores) Hold(pr paths.PR) (release func()) {
+	_, release, err := s.acquire(pr)
+	if err != nil {
+		return func() {}
+	}
+	return release
+}
+
+// Snapshot returns pr's snapshot (see doc.Store.Snapshot).
+func (s *Stores) Snapshot(pr paths.PR) (doc.Snapshot, error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return doc.Snapshot{}, err
+	}
+	defer release()
+	return e.store.Snapshot()
+}
+
+// Write runs one doc mutation on pr's store and announces the resulting
+// snapshot, as one step under the PR's events lock.
+func (s *Stores) Write(pr paths.PR, fn func(*doc.Store) error) (doc.Snapshot, error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return doc.Snapshot{}, err
+	}
+	defer release()
+	e.events.Lock()
+	defer e.events.Unlock()
+	if err := fn(e.store); err != nil {
+		return doc.Snapshot{}, err
+	}
+	snap, err := e.store.Snapshot()
+	if err != nil {
+		return doc.Snapshot{}, err
+	}
+	s.announce(pr, snap, "", nil)
+	return snap, nil
+}
+
+func (s *Stores) announce(pr paths.PR, snap doc.Snapshot, diff Diff, err error) {
+	if s.Announce != nil {
+		s.Announce(pr, snap, diff, err)
+	}
+}
+
+// Written reports whether pr has written tabs and whether any of them is
+// stale (see doc.Tab.Stale), for the inbox. A PR with no base has none.
+func (s *Stores) Written(pr paths.PR) (written, stale bool, err error) {
+	if !s.Has(pr) {
+		return false, false, nil
+	}
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return false, false, err
+	}
+	defer release()
+	d, err := e.store.Doc()
+	if err != nil {
+		return false, false, err
+	}
+	for _, t := range d.Tabs {
+		stale = stale || t.Stale
+	}
+	return len(d.Tabs) > 0, stale, nil
+}
+
+// Prepared is one PR in the index: its pr and when its base was last
+// built, by a prepare, by the page opening it, or by the daemon after the PR
+// moved.
+type Prepared struct {
+	Pr         doc.Pr
+	PreparedAt time.Time
+}
+
+// List returns every PR that has a base, the most recently built first.
+func (s *Stores) List() ([]Prepared, error) {
+	files, err := filepath.Glob(filepath.Join(s.Root, "*", "*", "*", "base.json"))
+	if err != nil {
+		return nil, err
+	}
+	out := []Prepared{}
+	for _, f := range files {
+		info, err := os.Stat(f)
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var b struct {
+			Pr doc.Pr `json:"pr"`
+		}
+		if json.Unmarshal(raw, &b) != nil {
+			continue
+		}
+		out = append(out, Prepared{Pr: b.Pr, PreparedAt: info.ModTime()})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].PreparedAt.After(out[j].PreparedAt) })
+	return out, nil
+}
+
+// Diff says how a prepare's diff compares to the previous prepare.
+type Diff = string
+
+const (
+	DiffNew       Diff = "new"
+	DiffUnchanged Diff = "unchanged"
+	DiffChanged   Diff = "changed"
+)
+
+// ErrNotCheckout marks a repoDir Prepare cannot use: it does not exist, is
+// not a git repository, or is not a checkout of the PR's repository. That is
+// the caller's mistake, not a failure of git or GitHub.
+var ErrNotCheckout = errors.New("not a usable checkout")
+
+// Prepare reads the PR from GitHub, makes sure its base and head commits
+// exist in repoDir (fetching them when missing), diffs the merge base
+// against the head and stores the result as the PR's base (see store).
+func (s *Stores) Prepare(ctx context.Context, pr paths.PR, repoDir string) (doc.Base, Diff, error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return doc.Base{}, "", err
+	}
+	defer release()
+	e.prepare.Lock()
+	defer e.prepare.Unlock()
+	return s.prepare(ctx, e, pr, repoDir)
+}
+
+func (s *Stores) prepare(ctx context.Context, e *entry, pr paths.PR, repoDir string) (doc.Base, Diff, error) {
+	repo := git.Repo{Dir: repoDir}
+	if info, err := os.Stat(repoDir); err != nil || !info.IsDir() {
+		return doc.Base{}, "", fmt.Errorf("%w: %s is not a directory", ErrNotCheckout, repoDir)
+	}
+	if !repo.IsRepository(ctx) {
+		return doc.Base{}, "", fmt.Errorf("%w: %s is not a git repository", ErrNotCheckout, repoDir)
+	}
+	base, err := s.consistent(ctx, pr, func(meta github.Metadata) (doc.Base, bool, error) {
+		if err := ensureCommits(ctx, repo, pr, meta); err != nil {
+			return doc.Base{}, false, err
+		}
+		mergeBase, err := repo.MergeBase(ctx, meta.BaseRefOid, meta.HeadRefOid)
+		if err != nil {
+			return doc.Base{}, false, err
+		}
+		files, hunks, err := repo.Diff(ctx, mergeBase, meta.HeadRefOid)
+		if err != nil {
+			return doc.Base{}, false, err
+		}
+		// The hash tells the page whether its base is GitHub's current
+		// diff. GitHub refuses very large diffs; the base then has none.
+		text, err := s.GitHub.Diff(ctx, pr)
+		if err != nil {
+			log.Printf("prepare %s/%s#%d: no diff hash: %v", pr.Owner, pr.Repo, pr.Number, err)
+			return newBase(pr, meta, mergeBase, "", repoDir, files, hunks), false, nil
+		}
+		return newBase(pr, meta, mergeBase, github.HashDiff(text), repoDir, files, hunks), true, nil
+	})
+	if err != nil {
+		return doc.Base{}, "", err
+	}
+	return s.store(e, pr, base)
+}
+
+// EnsureBase builds the PR's base from GitHub alone when it has none: its
+// metadata and GitHub's diff, with no checkout (RepoDir and MergeBaseOid stay
+// empty, so excerpts cannot be read). A base that exists, or that a prepare
+// running meanwhile stores, is left as it is. Fails when GitHub refuses the
+// diff.
+func (s *Stores) EnsureBase(ctx context.Context, pr paths.PR) error {
+	if s.Has(pr) {
+		return nil
+	}
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return err
+	}
+	defer release()
+	e.prepare.Lock()
+	defer e.prepare.Unlock()
+	if _, err := e.store.Base(); err == nil {
+		return nil
+	}
+	_, _, err = s.prepareFromGitHub(ctx, e, pr, "")
+	return err
+}
+
+// Prefetch builds pr's base from GitHub alone ahead of its page, as
+// EnsureBase does, when it has none, or when head or baseRefName (the
+// inbox's read of GitHub) is not the stored base's and the PR has no written
+// tabs: a new diff would mark them stale, which the inbox shows, so a PR
+// with tabs is left to its page's refresh. A PR whose stored base matches
+// costs no GitHub call. A rebuild keeps the base's checkout, which Refresh
+// tries again.
+func (s *Stores) Prefetch(ctx context.Context, pr paths.PR, head, baseRefName string) error {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return err
+	}
+	defer release()
+	e.prepare.Lock()
+	defer e.prepare.Unlock()
+	prev, err := e.store.Base()
+	if err != nil {
+		_, _, err = s.prepareFromGitHub(ctx, e, pr, "")
+		return err
+	}
+	if prev.Pr.HeadOid == head && prev.Pr.BaseRefName == baseRefName {
+		return nil
+	}
+	d, err := e.store.Doc()
+	if err != nil || len(d.Tabs) > 0 {
+		return err
+	}
+	_, _, err = s.prepareFromGitHub(ctx, e, pr, prev.Pr.RepoDir)
+	return err
+}
+
+// prepareFromGitHub keeps repoDir in the base, with no merge base: the
+// checkout did not have this head, and Refresh tries it again.
+func (s *Stores) prepareFromGitHub(ctx context.Context, e *entry, pr paths.PR, repoDir string) (doc.Base, Diff, error) {
+	base, err := s.consistent(ctx, pr, func(meta github.Metadata) (doc.Base, bool, error) {
+		text, err := s.GitHub.Diff(ctx, pr)
+		if err != nil {
+			return doc.Base{}, false, fmt.Errorf("read diff: %w", err)
+		}
+		files, hunks := git.Parse(text)
+		return newBase(pr, meta, "", github.HashDiff(text), repoDir, files, hunks), true, nil
+	})
+	if err != nil {
+		return doc.Base{}, "", err
+	}
+	return s.store(e, pr, base)
+}
+
+// attempts bounds how often consistent starts over.
+const attempts = 3
+
+// consistent reads the PR's metadata and runs build with it. When build
+// fetched GitHub's diff (it says so), the metadata is read again and build
+// runs once more if anything the diff depends on (see github.DiffMayDiffer)
+// changed in between, so a diff hash is never stored with another head's
+// hunks.
+func (s *Stores) consistent(ctx context.Context, pr paths.PR, build func(github.Metadata) (doc.Base, bool, error)) (doc.Base, error) {
+	meta, err := s.GitHub.Metadata(ctx, pr)
+	if err != nil {
+		return doc.Base{}, fmt.Errorf("read PR: %w", err)
+	}
+	for i := 1; ; i++ {
+		base, fetched, err := build(meta)
+		if err != nil || !fetched {
+			return base, err
+		}
+		now, err := s.GitHub.Metadata(ctx, pr)
+		if err != nil {
+			return doc.Base{}, fmt.Errorf("read PR: %w", err)
+		}
+		if !github.DiffMayDiffer(meta.HeadRefOid, meta.BaseRefName, meta.BaseRefOid, now.HeadRefOid, now.BaseRefName, now.BaseRefOid) {
+			return base, nil
+		}
+		if i == attempts {
+			return doc.Base{}, fmt.Errorf("the PR kept moving while it was read (now head %s on %s at %s)", now.HeadRefOid, now.BaseRefName, now.BaseRefOid)
+		}
+		meta = now
+	}
+}
+
+// checkoutRetry is how long Refresh waits after a failed checkout prepare
+// before trying the same head and base branch again: each try may run a git
+// fetch, and an open page refreshes every 30 seconds.
+const checkoutRetry = 5 * time.Minute
+
+// Refresh rebuilds the base of a PR that has one when the live head, base
+// branch or base branch commit is not the stored one (see
+// github.DiffMayDiffer), or when the stored base came from GitHub although it
+// has a checkout and
+// checkoutRetry passed since the last failed try: through the checkout when
+// it is a directory and can be used, else from GitHub alone, keeping the
+// checkout to try again later. The checkout is not tried for the live head
+// and base a failed try was for until checkoutRetry passed, even when
+// nothing was stored then, and a try gets half the time left on ctx, so
+// GitHub's diff can still be read after it. When nothing is rebuilt but
+// live's Info (the title, description and names GitHub changes without a
+// commit) is not the
+// stored one, it replaces it in the stored base, which is announced like an
+// unchanged diff. ok is false when nothing was stored.
+func (s *Stores) Refresh(ctx context.Context, pr paths.PR, live github.Snapshot) (diff Diff, ok bool, err error) {
+	if live.HeadOid == "" || !s.Has(pr) {
+		return "", false, nil
+	}
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return "", false, err
+	}
+	defer release()
+	e.prepare.Lock()
+	defer e.prepare.Unlock()
+	prev, err := e.store.Base()
+	if err != nil {
+		return "", false, nil
+	}
+	moved := github.DiffMayDiffer(prev.Pr.HeadOid, prev.Pr.BaseRefName, prev.Pr.BaseRefOid, live.HeadOid, live.BaseRefName, live.BaseRefOid)
+	dir := prev.Pr.RepoDir
+	retry := s.Now().Sub(e.failedAt) >= checkoutRetry ||
+		github.DiffMayDiffer(e.failedFor.HeadOid, e.failedFor.BaseRefName, e.failedFor.BaseRefOid, live.HeadOid, live.BaseRefName, live.BaseRefOid)
+	if moved || dir != "" && prev.Pr.MergeBaseOid == "" && retry {
+		if dir != "" && retry {
+			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+				checkoutCtx := ctx
+				if deadline, ok := ctx.Deadline(); ok {
+					var cancel context.CancelFunc
+					checkoutCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+					defer cancel()
+				}
+				_, diff, err := s.prepare(checkoutCtx, e, pr, dir)
+				if err == nil {
+					return diff, true, nil
+				}
+				log.Printf("refresh %s/%s#%d from %s: %v", pr.Owner, pr.Repo, pr.Number, dir, err)
+			}
+			e.failedAt, e.failedFor = s.Now(), live
+		}
+		if moved {
+			_, diff, err = s.prepareFromGitHub(ctx, e, pr, dir)
+			if err != nil {
+				return "", false, err
+			}
+			return diff, true, nil
+		}
+		// Already built from GitHub for this head.
+	}
+	if infoOf(prev.Pr.SnapshotPr) == live.Info {
+		return "", false, nil
+	}
+	setInfo(&prev.Pr.SnapshotPr, live.Info)
+	e.events.Lock()
+	defer e.events.Unlock()
+	if err := s.save(e, pr, prev, DiffUnchanged); err != nil {
+		return "", false, err
+	}
+	return DiffUnchanged, true, nil
+}
+
+// infoOf and setInfo read and write the part of a stored pr that
+// github.Info holds.
+func infoOf(p doc.SnapshotPr) github.Info {
+	return github.Info{Owner: p.Owner, Repo: p.Repo, URL: p.URL, Title: p.Title, BodyHTML: p.BodyHTML, Author: p.Author, HeadRefName: p.HeadRefName}
+}
+
+func setInfo(p *doc.SnapshotPr, i github.Info) {
+	p.Owner, p.Repo, p.URL, p.Title, p.BodyHTML, p.Author, p.HeadRefName = i.Owner, i.Repo, i.URL, i.Title, i.BodyHTML, i.Author, i.HeadRefName
+}
+
+// newBase keys the base by pr and names the repository as GitHub spells
+// it, which differs from the key in letter case, or altogether when the
+// repository was renamed or transferred.
+func newBase(pr paths.PR, meta github.Metadata, mergeBase, hash, repoDir string, files []git.File, hunks []git.Hunk) doc.Base {
+	b := doc.Base{
+		Pr: doc.Pr{
+			SnapshotPr: doc.SnapshotPr{
+				Key:         pr,
+				Number:      pr.Number,
+				BaseRefName: meta.BaseRefName, BaseRefOid: meta.BaseRefOid, HeadOid: meta.HeadRefOid,
+				MergeBaseOid: mergeBase, DiffHash: hash,
+				Additions: meta.Additions, Deletions: meta.Deletions,
+			},
+			RepoDir: repoDir,
+		},
+		Files: files,
+		Hunks: hunks,
+	}
+	setInfo(&b.Pr.SnapshotPr, meta.Info)
+	return b
+}
+
+// store gives base's hunks ids that survive the previous base and its
+// generation (a new one when there is no previous base, which also drops
+// any written tabs left on disk, see doc.Store.SetBase), saves it,
+// marks every written tab stale when the diff changed (see compare), and
+// announces it unless it is the stored base again, under the PR's events
+// lock. An unchanged diff, whatever the
+// head commit, marks nothing. The caller holds e.prepare.
+func (s *Stores) store(e *entry, pr paths.PR, base doc.Base) (doc.Base, Diff, error) {
+	e.events.Lock()
+	defer e.events.Unlock()
+	diff := DiffNew
+	prev, err := e.store.Base()
+	if err == nil {
+		base.Pr.Generation = prev.Pr.Generation
+		renumber(prev, &base)
+		diff = compare(prev, base)
+		if diff == DiffUnchanged {
+			// Pages keep the files and hunks they have (a doc event carries
+			// neither), so the stored ones stay too: they differ from base's
+			// at most in what content leaves out, such as a hunk header's
+			// context text.
+			base.Files, base.Hunks = prev.Files, prev.Hunks
+			if base.Pr == prev.Pr {
+				// The same base again: stored, so the index shows it was
+				// built now, but pages have it already and are not told.
+				if err := e.store.SetBase(base, false); err != nil {
+					return doc.Base{}, "", err
+				}
+				return base, diff, nil
+			}
+		}
+	} else {
+		base.HunkSeq = len(base.Hunks)
+		base.Pr.Generation = rand.Text()
+	}
+	if err := s.save(e, pr, base, diff); err != nil {
+		return doc.Base{}, "", err
+	}
+	return base, diff, nil
+}
+
+// save stores base, marking every written tab stale when diff is
+// DiffChanged, and announces it. The caller holds e.events.
+func (s *Stores) save(e *entry, pr paths.PR, base doc.Base, diff Diff) error {
+	if err := e.store.SetBase(base, diff == DiffChanged); err != nil {
+		return err
+	}
+	snap, err := e.store.Snapshot()
+	if err != nil {
+		// The base is replaced; pages must hear of it even without a snapshot.
+		s.announce(pr, doc.Snapshot{}, diff, err)
+		return err
+	}
+	s.announce(pr, snap, diff, nil)
+	return nil
+}
+
+// renumber replaces next's positional hunk ids: a hunk identical to one in
+// prev (same path and lines, which carry their line numbers) keeps prev's
+// id, every other hunk gets h<n> from a counter that only grows, so an id
+// never names other code. The header is left out: its trailing context text
+// can differ between GitHub's diff and git's for the same hunk.
+func renumber(prev doc.Base, next *doc.Base) {
+	free := map[string][]string{}
+	for _, h := range prev.Hunks {
+		k := hunkKey(h)
+		free[k] = append(free[k], h.ID)
+	}
+	seq := prev.HunkSeq
+	ids := map[string]string{}
+	for i := range next.Hunks {
+		h := &next.Hunks[i]
+		k := hunkKey(*h)
+		var id string
+		if list := free[k]; len(list) > 0 {
+			id, free[k] = list[0], list[1:]
+		} else {
+			seq++
+			id = "h" + strconv.Itoa(seq)
+		}
+		ids[h.ID] = id
+		h.ID = id
+	}
+	for i := range next.Files {
+		for j, id := range next.Files[i].Hunks {
+			next.Files[i].Hunks[j] = ids[id]
+		}
+	}
+	next.HunkSeq = seq
+}
+
+func hunkKey(h git.Hunk) string {
+	b, _ := json.Marshal(struct {
+		Path  string
+		Lines []git.Line
+	}{h.Path, h.Lines})
+	return string(b)
+}
+
+// compare says whether next's diff is prev's: it is unchanged exactly when
+// its content is (see content), so every hunk kept its id in renumber and
+// the files are the same. GitHub's diff hash plays no part: two renderings
+// of one PR (GitHub's diff and the checkout's) can share a hash and differ
+// in hunks, or the reverse.
+func compare(prev, next doc.Base) Diff {
+	if content(prev) == content(next) {
+		return DiffUnchanged
+	}
+	return DiffChanged
+}
+
+// content is a base's diff without the parts that differ between GitHub's
+// diff and git's for the same change: each hunk as renumber identifies it,
+// and each changed file without its hunk ids, with a binary file's blob ids
+// cut to the 7 characters both abbreviate to at least.
+func content(b doc.Base) string {
+	type file struct {
+		Path, OldPath, Status, OldBlob, NewBlob, OldMode, NewMode string
+		Binary                                                    bool
+	}
+	hunks := []string{}
+	for _, h := range b.Hunks {
+		hunks = append(hunks, hunkKey(h))
+	}
+	files := []file{}
+	for _, f := range b.Files {
+		files = append(files, file{f.Path, f.OldPath, f.Status, abbrev(f.OldBlob), abbrev(f.NewBlob), f.OldMode, f.NewMode, f.Binary})
+	}
+	out, _ := json.Marshal(struct {
+		Hunks []string
+		Files []file
+	}{hunks, files})
+	return string(out)
+}
+
+func abbrev(oid string) string {
+	return oid[:min(len(oid), 7)]
+}
+
+func ensureCommits(ctx context.Context, repo git.Repo, pr paths.PR, meta github.Metadata) error {
+	hasBase, hasHead := repo.CommitExists(ctx, meta.BaseRefOid), repo.CommitExists(ctx, meta.HeadRefOid)
+	if hasBase && hasHead {
+		return nil
+	}
+	sources, named, err := fetchSources(ctx, repo, pr, meta)
+	if err != nil {
+		return err
+	}
+	refs := []string{"refs/heads/" + meta.BaseRefName, "refs/pull/" + strconv.Itoa(pr.Number) + "/head"}
+	var failures []string
+	for _, src := range sources {
+		err := repo.Fetch(ctx, src, refs...)
+		if err == nil {
+			if !repo.CommitExists(ctx, meta.BaseRefOid) || !repo.CommitExists(ctx, meta.HeadRefOid) {
+				return fmt.Errorf("commits %s and %s are still missing in %s after fetching from %s", meta.BaseRefOid, meta.HeadRefOid, repo.Dir, src)
+			}
+			return nil
+		}
+		failures = append(failures, fmt.Sprintf("from %s: %v", src, err))
+	}
+	// A checkout with neither commit and no remote for the repository is
+	// most likely of another repository: the caller's mistake. One with a
+	// commit of the PR is the right one, and the fetch failed.
+	if !named && !hasBase && !hasHead {
+		return fmt.Errorf("%w: %s has none of the PR's commits and no remote for github.com/%s/%s, and fetching them failed %s", ErrNotCheckout, repo.Dir, meta.Owner, meta.Repo, strings.Join(failures, "; "))
+	}
+	return fmt.Errorf("fetching the PR's commits into %s failed %s", repo.Dir, strings.Join(failures, "; "))
+}
+
+// fetchSources lists where to fetch pr's commits from, in order: the
+// checkout's remote for github.com/owner/repo, so fetches use the user's
+// transport and credentials; failing that, a remote on another host whose
+// URL ends in owner/repo (an SSH host alias, a proxy), then the public https
+// URL. owner/repo is the PR's key or GitHub's current name (meta), which
+// differ after a rename or transfer; the public URL uses GitHub's. named is
+// false when no remote matched.
+func fetchSources(ctx context.Context, repo git.Repo, pr paths.PR, meta github.Metadata) (sources []string, named bool, err error) {
+	remotes, err := repo.Remotes(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	names := make([]string, 0, len(remotes))
+	for name := range remotes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	public := "https://github.com/" + meta.Owner + "/" + meta.Repo + ".git"
+	matches := func(re *regexp.Regexp, url string) bool {
+		return matchesRepo(re, url, pr.Owner, pr.Repo) || matchesRepo(re, url, meta.Owner, meta.Repo)
+	}
+	for _, name := range names {
+		if matches(githubRemote, remotes[name]) {
+			return []string{name}, true, nil
+		}
+	}
+	for _, name := range names {
+		if matches(anyRemote, remotes[name]) {
+			return []string{name, public}, true, nil
+		}
+	}
+	return []string{public}, false, nil
+}

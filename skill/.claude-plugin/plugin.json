@@ -1,0 +1,5 @@
+{
+  "name": "graphvim",
+  "description": "PR review docs built with the graphvim CLI: an agent writes tabs of validated blocks, a human reviews them in a keyboard-driven page with live GitHub threads.",
+  "author": { "name": "Oudwins" }
+}

@@ -1,0 +1,1007 @@
+/* The review surface. Colours come from @graphvim/ui/theme.css. */
+
+.gv-review {
+	/* Where the line numbers sit, left of every row. */
+	--gv-gutter: 36px;
+	/* Height of the sticky top bar; sticky hunk heads sit under it. */
+	--gv-top: 64px;
+	min-height: 100vh;
+	background: var(--gv-bg);
+	color: var(--gv-fg);
+	font: 14px / 1.55 var(--gv-sans);
+}
+
+.gv-review[data-changed],
+.gv-review[data-stale] {
+	--gv-top: 88px;
+}
+
+.gv-review[data-changed][data-stale] {
+	--gv-top: 112px;
+}
+
+.gv-review * {
+	box-sizing: border-box;
+}
+
+.gv-review a {
+	color: var(--gv-accent);
+}
+
+/* A link whose target was not safe to keep. */
+.gv-review a:not([href]) {
+	color: inherit;
+	text-decoration: underline dotted;
+}
+
+/* Highlighted code: the engine sets both themes' colours on each span. */
+.gv-code span {
+	color: light-dark(var(--shiki-light), var(--shiki-dark));
+}
+
+/* -------------------------------------------------------------- top bar */
+
+.gv-top {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	height: var(--gv-top);
+	background: var(--gv-bg-raised);
+	border-bottom: 1px solid var(--gv-border);
+}
+
+.gv-header-pr {
+	display: flex;
+	gap: 12px;
+	align-items: baseline;
+	height: 32px;
+	padding: 5px 12px 0;
+	white-space: nowrap;
+}
+
+.gv-title {
+	overflow: hidden;
+	min-width: 8ch;
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	text-overflow: ellipsis;
+}
+
+.gv-meta {
+	overflow: hidden;
+	color: var(--gv-muted);
+	font-size: 12.5px;
+	text-overflow: ellipsis;
+}
+
+.gv-header-end {
+	display: flex;
+	gap: 12px;
+	align-items: baseline;
+	margin-left: auto;
+	font-size: 13px;
+}
+
+.gv-header-end button,
+.gv-tabbar button {
+	padding: 1px 8px;
+	border: 1px solid var(--gv-border);
+	border-radius: 4px;
+	background: none;
+	color: var(--gv-fg);
+	font: inherit;
+	cursor: pointer;
+}
+
+.gv-review-state,
+.gv-readonly,
+.gv-connection {
+	color: var(--gv-muted);
+}
+
+.gv-review-state[data-state="APPROVED"],
+.gv-connection[data-state="live"] {
+	color: var(--gv-live);
+}
+
+.gv-review-state[data-state="CHANGES_REQUESTED"] {
+	color: var(--gv-danger);
+}
+
+.gv-header-end .gv-approve {
+	border-color: var(--gv-live);
+	color: var(--gv-live);
+}
+
+.gv-tabbar {
+	display: flex;
+	gap: 2px;
+	height: 31px;
+	padding: 2px 8px;
+	overflow-x: auto;
+}
+
+.gv-tabbar button {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	padding: 2px 10px;
+	border: 0;
+	color: var(--gv-muted);
+	white-space: nowrap;
+}
+
+.gv-tabbar button.is-active {
+	background: var(--gv-cursor);
+	color: var(--gv-fg);
+}
+
+.gv-banner {
+	overflow: hidden;
+	height: 24px;
+	padding: 2px 12px;
+	background: var(--gv-pending);
+	color: #1b1b1b;
+	font-size: 13px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* A tab written for an earlier version of the PR. */
+.gv-stale-label {
+	padding: 0 5px;
+	border: 1px solid var(--gv-pending);
+	border-radius: 3px;
+	color: var(--gv-pending);
+	font-size: 11px;
+	line-height: 15px;
+}
+
+.gv-stale {
+	display: block;
+	overflow: hidden;
+	height: 24px;
+	padding: 2px 12px;
+	border-top: 1px solid var(--gv-border);
+	background: color-mix(in srgb, var(--gv-pending) 16%, var(--gv-bg-raised));
+	color: var(--gv-fg);
+	font-size: 13px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ----------------------------------------------------------------- main */
+
+/* The bottom padding lets the last rows scroll up to the middle. */
+.gv-main {
+	position: relative;
+	padding: 8px 0 50vh var(--gv-gutter);
+}
+
+/* A tab spans main's gutter and its relative line numbers are positioned
+   against it. A hidden tab stays laid out, so showing it again lays nothing
+   out again: it is cut to no height and made transparent, which change no
+   style inside it (display, visibility or content-visibility would, and
+   showing it would then restyle or lay out every row). */
+.gv-tab {
+	position: relative;
+	margin-left: calc(-1 * var(--gv-gutter));
+	padding-left: var(--gv-gutter);
+}
+
+.gv-tab[hidden] {
+	display: block;
+	height: 0;
+	overflow: hidden;
+	opacity: 0;
+}
+
+/* How far a block is indented from the gutter, as a length computed where it
+   is set, so sticky heads can reach back to the gutter. */
+@property --gv-indent {
+	syntax: "<length>";
+	inherits: true;
+	initial-value: 0px;
+}
+
+.gv-main [data-vim-stop] {
+	scroll-margin: calc(var(--gv-top) + 16px) 0 40px;
+}
+
+/* The cursor row and the visual selection. */
+.gv-main [data-cursor] {
+	box-shadow:
+		inset 2px 0 var(--gv-accent),
+		inset 0 0 0 999px var(--gv-cursor);
+}
+
+.gv-main [data-visual] {
+	box-shadow: inset 0 0 0 999px var(--gv-selected);
+}
+
+.gv-main [data-visual][data-cursor] {
+	box-shadow:
+		inset 2px 0 var(--gv-accent),
+		inset 0 0 0 999px var(--gv-selected);
+}
+
+/* Relative line numbers. Positioned against the tab, which spans main's
+   gutter, so nested rows still line up in one gutter. Fold heads keep ::before for their arrow and take
+   ::after. */
+.gv-main [data-vim-stop][data-rel]:not(.gv-foldable > :first-child)::before,
+.gv-main .gv-foldable > [data-vim-stop][data-rel]:first-child::after {
+	content: attr(data-rel);
+	position: absolute;
+	left: 0;
+	width: 28px;
+	color: var(--gv-muted);
+	font: normal 11px / inherit var(--gv-mono);
+	text-align: right;
+	opacity: 0.6;
+	pointer-events: none;
+}
+
+.gv-main
+	[data-vim-stop][data-cursor][data-rel]:not(
+		.gv-foldable > :first-child
+	)::before,
+.gv-main
+	.gv-foldable
+	> [data-vim-stop][data-cursor][data-rel]:first-child::after {
+	color: var(--gv-accent);
+	opacity: 1;
+}
+
+/* ---------------------------------------------------------------- folds */
+
+.gv-foldable > :first-child::before {
+	content: "▾ ";
+	color: var(--gv-muted);
+}
+
+.gv-foldable.is-folded > :first-child::before {
+	content: "▸ ";
+}
+
+.gv-fold-body[hidden] {
+	display: none;
+}
+
+/* ------------------------------------------------------------- markdown */
+
+.gv-md {
+	max-width: 88ch;
+}
+
+.gv-md > *,
+.gv-md li {
+	margin: 0;
+	padding: 2px 16px;
+}
+
+.gv-md.is-plain {
+	white-space: pre-wrap;
+}
+
+.gv-md > ul,
+.gv-md > ol {
+	margin: 4px 0;
+	padding: 0 0 0 20px;
+}
+
+.gv-md li {
+	padding-left: 0;
+}
+
+.gv-md code {
+	padding: 1px 4px;
+	border-radius: 3px;
+	background: var(--gv-bg-raised);
+	font: 12.5px var(--gv-mono);
+}
+
+.gv-md pre {
+	overflow-x: auto;
+	font: 12.5px / 1.5 var(--gv-mono);
+}
+
+.gv-md pre code {
+	padding: 0;
+	background: none;
+}
+
+.gv-md img {
+	max-width: 100%;
+}
+
+.gv-md h1,
+.gv-md h2,
+.gv-md h3 {
+	margin-top: 8px;
+	font-size: 16px;
+}
+
+/* --------------------------------------------------------------- blocks */
+
+.gv-block {
+	margin-bottom: 16px;
+}
+
+.gv-issue {
+	margin: 4px 16px;
+	padding: 4px 10px;
+	border-left: 3px solid var(--gv-danger);
+	background: color-mix(in srgb, var(--gv-danger) 12%, transparent);
+	font-size: 13px;
+}
+
+.gv-issue strong {
+	font: 600 12px var(--gv-mono);
+}
+
+.gv-problem {
+	margin: 4px 0;
+	padding: 3px 16px;
+	color: var(--gv-muted);
+	font: 12px var(--gv-mono);
+}
+
+.gv-problem {
+	border-left: 3px solid var(--gv-pending);
+}
+
+.gv-section {
+	margin-bottom: 24px;
+}
+
+.gv-section-head {
+	padding: 8px 16px;
+}
+
+.gv-section-head h2 {
+	margin: 0 0 2px;
+	font-size: 16px;
+}
+
+/* A section block's head folds: one row, so the fold arrow sits on the
+   title's line and the line number on its row. */
+.gv-foldable > .gv-section-head {
+	display: flex;
+	gap: 6px;
+	align-items: baseline;
+}
+
+.gv-badge {
+	margin-left: 6px;
+	padding: 0 5px;
+	border-radius: 3px;
+	background: var(--gv-pending);
+	color: light-dark(#fff, #1b1b1b);
+	font: 600 11px / 1.6 var(--gv-sans);
+	vertical-align: middle;
+}
+
+.gv-badge.added {
+	background: var(--gv-live);
+}
+
+.gv-badge.deleted {
+	background: var(--gv-danger);
+}
+
+/* ----------------------------------------------------------------- diff */
+
+.gv-diff-head {
+	padding: 2px 16px 6px;
+	color: var(--gv-muted);
+	font: 12px var(--gv-mono);
+}
+
+.gv-file-head {
+	display: flex;
+	gap: 10px;
+	align-items: baseline;
+	margin-top: 12px;
+	padding: 4px 12px;
+	font: 600 13px var(--gv-mono);
+}
+
+.gv-file-head .gv-badge {
+	margin: 0;
+}
+
+.gv-old-path {
+	color: var(--gv-muted);
+	font-weight: normal;
+}
+
+.gv-mode {
+	color: var(--gv-muted);
+	font-weight: normal;
+}
+
+.gv-file-head .gv-context {
+	color: var(--gv-muted);
+	font-weight: normal;
+}
+
+.gv-hunk,
+.gv-excerpt {
+	margin: 8px 0;
+	border-block: 1px solid var(--gv-border);
+}
+
+/* The head stays under the top bar while its lines scroll, like GitHub's
+   file headers. */
+.gv-hunk-head,
+.gv-excerpt-head {
+	position: sticky;
+	top: var(--gv-top);
+	z-index: 1;
+	display: flex;
+	gap: 10px;
+	align-items: baseline;
+	padding: 3px 12px;
+	background: var(--gv-bg-raised);
+	font: 12px var(--gv-mono);
+}
+
+/* Being sticky, the head positions its own line number, so pull it back out
+   to the gutter, over an opaque background so the numbers of the lines
+   scrolling underneath don't show through. */
+.gv-main .gv-foldable > .gv-hunk-head[data-rel]:first-child::after,
+.gv-main .gv-foldable > .gv-excerpt-head[data-rel]:first-child::after {
+	top: 0;
+	bottom: 0;
+	left: calc(-1 * (var(--gv-gutter) + var(--gv-indent)));
+	padding: 3px calc(var(--gv-gutter) + var(--gv-indent) - 28px) 0 0;
+	background: var(--gv-bg);
+	color: color-mix(in srgb, var(--gv-muted) 60%, var(--gv-bg));
+	opacity: 1;
+}
+
+.gv-main .gv-foldable > .gv-hunk-head[data-cursor][data-rel]:first-child::after,
+.gv-main
+	.gv-foldable
+	> .gv-excerpt-head[data-cursor][data-rel]:first-child::after {
+	color: var(--gv-accent);
+}
+
+.gv-hunk-head .gv-context,
+.gv-excerpt-head .gv-context {
+	overflow: hidden;
+	color: var(--gv-muted);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.gv-hunk-head .gv-mark {
+	margin-left: auto;
+	color: var(--gv-live);
+	white-space: nowrap;
+}
+
+.gv-line {
+	display: grid;
+	grid-template-columns: 5ch 5ch 2ch minmax(0, 1fr) auto;
+	font: 12.5px / 1.5 var(--gv-mono);
+}
+
+.gv-line.is-add {
+	background: var(--gv-add);
+}
+
+.gv-line.is-del {
+	background: var(--gv-del);
+}
+
+.gv-ln {
+	padding-right: 1ch;
+	color: var(--gv-muted);
+	text-align: right;
+	opacity: 0.6;
+	user-select: none;
+}
+
+.gv-sign {
+	color: var(--gv-muted);
+	user-select: none;
+}
+
+.gv-code {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.gv-no-newline {
+	padding: 0 1ch;
+	color: var(--gv-muted);
+	font-style: italic;
+	user-select: none;
+}
+
+.gv-line.has-thread .gv-sign::after {
+	content: "●";
+	color: var(--gv-accent);
+}
+
+/* -------------------------------------------------------------- threads */
+
+.gv-thread,
+.gv-editor {
+	margin: 4px 12px 6px 12ch;
+	border: 1px solid var(--gv-border);
+	border-radius: 6px;
+	background: var(--gv-bg-raised);
+	font-size: 13px;
+}
+
+.gv-thread-head {
+	padding: 4px 10px;
+	color: var(--gv-muted);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.gv-comment {
+	padding: 6px 0;
+	border-top: 1px solid var(--gv-border);
+}
+
+.gv-comment.is-pending {
+	box-shadow: inset 2px 0 var(--gv-pending);
+}
+
+.gv-comment-meta {
+	padding: 0 10px;
+	color: var(--gv-muted);
+	font-size: 12px;
+}
+
+.gv-comment-body > *,
+.gv-comment-body li {
+	padding: 0 10px;
+}
+
+.gv-comment-body > :first-child {
+	margin-top: 2px;
+}
+
+.gv-comment-body p {
+	margin: 0 0 4px;
+}
+
+.gv-orphan {
+	padding: 3px 16px;
+	color: var(--gv-muted);
+	font: 12px var(--gv-mono);
+}
+
+.gv-editor {
+	padding: 8px 10px;
+}
+
+.gv-editor.is-floating {
+	position: fixed;
+	top: 72px;
+	inset-inline: 16px;
+	z-index: 4;
+	max-width: 640px;
+	margin: 0 auto;
+	box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
+}
+
+.gv-editor-title {
+	margin-bottom: 4px;
+	color: var(--gv-muted);
+	font-size: 12px;
+}
+
+.gv-editor textarea {
+	display: block;
+	width: 100%;
+	padding: 6px 8px;
+	border: 1px solid var(--gv-border);
+	border-radius: 4px;
+	background: var(--gv-bg);
+	color: var(--gv-fg);
+	font: 13px / 1.5 var(--gv-mono);
+	resize: vertical;
+}
+
+.gv-editor textarea:focus {
+	outline: 1px solid var(--gv-accent);
+}
+
+.gv-editor-note:not(:empty) {
+	margin-top: 4px;
+	color: var(--gv-pending);
+	font-size: 12px;
+}
+
+.gv-comment-body > ul,
+.gv-comment-body > ol {
+	padding-left: 30px;
+}
+
+/* ------------------------------------------------------- shared in blocks */
+
+.gv-badge.removed,
+.gv-badge.high {
+	background: var(--gv-danger);
+}
+
+.gv-badge.low {
+	background: var(--gv-live);
+}
+
+.gv-badge.unchanged {
+	background: var(--gv-border);
+	color: var(--gv-fg);
+}
+
+.gv-section-head .gv-badge {
+	font-size: 11px;
+}
+
+.gv-meta-line {
+	color: var(--gv-muted);
+	font: 12px var(--gv-mono);
+}
+
+.gv-none {
+	padding: 2px 16px;
+	color: var(--gv-muted);
+}
+
+.gv-code-toggle-head {
+	padding: 2px 16px;
+	color: var(--gv-muted);
+	font-size: 13px;
+}
+
+.gv-code-toggle > .gv-fold-body {
+	--gv-indent: 2ch;
+	margin-left: var(--gv-indent);
+}
+
+/* An empty PR description. */
+.gv-description-empty {
+	max-width: 88ch;
+	padding: 2px 16px;
+	color: var(--gv-muted);
+}
+
+/* ------------------------------------------- highlights and findings */
+
+.gv-finding {
+	margin-bottom: 12px;
+}
+
+.gv-finding-head {
+	padding: 4px 16px;
+	font-weight: 600;
+}
+
+.gv-finding-head .gv-badge {
+	margin: 0 4px 0 0;
+}
+
+/* Something the agent saw in the code, for the reviewer to look at. */
+.gv-flag {
+	max-width: 88ch;
+	margin: 2px 16px;
+	border-left: 3px solid var(--gv-pending);
+	background: color-mix(in srgb, var(--gv-pending) 12%, transparent);
+}
+
+.gv-flag .gv-md > *,
+.gv-flag .gv-md li {
+	padding-left: 10px;
+}
+
+/* ------------------------------------------------------------- pseudocode */
+
+.gv-steps {
+	margin: 4px 0 8px;
+}
+
+.gv-step {
+	padding: 1px 16px;
+	font: 13px / 1.6 var(--gv-mono);
+	white-space: pre-wrap;
+}
+
+.gv-why {
+	color: var(--gv-muted);
+}
+
+.gv-pseudocode .gv-file-head {
+	margin-top: 2px;
+	font-weight: normal;
+	font-size: 12.5px;
+}
+
+.gv-pseudocode .gv-file > .gv-fold-body {
+	--gv-indent: 2ch;
+	margin: 2px 0 8px var(--gv-indent);
+}
+
+/* ------------------------------------------------------------ data model */
+
+.gv-fields {
+	margin: 4px 0 8px;
+}
+
+.gv-field {
+	display: grid;
+	grid-template-columns: 2ch minmax(12ch, max-content) minmax(12ch, max-content) 1fr;
+	gap: 2ch;
+	padding: 1px 16px;
+	font: 12.5px / 1.6 var(--gv-mono);
+}
+
+.gv-field.added {
+	background: var(--gv-add);
+}
+
+.gv-field.removed {
+	background: var(--gv-del);
+}
+
+.gv-field.modified .gv-sign {
+	color: var(--gv-pending);
+}
+
+.gv-field-type s {
+	color: var(--gv-muted);
+}
+
+.gv-field-note {
+	color: var(--gv-muted);
+	font-family: var(--gv-sans);
+}
+
+/* ------------------------------------------------------------------ table */
+
+.gv-table-wrap {
+	overflow-x: auto;
+	padding: 4px 16px 8px;
+}
+
+/* Rows are subgrids, so each is one box the cursor can sit on. */
+.gv-table {
+	display: grid;
+	grid-template-columns: repeat(var(--gv-columns), minmax(10ch, auto));
+	width: max-content;
+	/* Cells wrap to fit the page, down to about 16ch a column; past that the
+	   table scrolls. */
+	max-width: max(100%, calc(var(--gv-columns) * 16ch));
+	font-size: 13.5px;
+}
+
+.gv-table-row {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
+	border-bottom: 1px solid var(--gv-border);
+}
+
+.gv-table-head {
+	color: var(--gv-muted);
+	font-weight: 600;
+}
+
+.gv-table-cell {
+	max-width: 60ch;
+	padding: 3px 12px 3px 0;
+}
+
+.gv-table-cell.gv-md > * {
+	padding: 0;
+}
+
+.gv-table-cell p {
+	margin: 0;
+}
+
+/* ---------------------------------------------------------------- graphs */
+
+.gv-node-graph .gv-graph {
+	margin: 4px 0 16px;
+}
+
+/* Stored data and wire formats are the hardest contracts to change. */
+.gv-graph-node:has([data-tier="stored-or-wire"]) rect {
+	stroke-width: 3.5;
+}
+
+.gv-graph-badge[data-tier="stored-or-wire"] {
+	background: var(--gv-accent);
+	color: var(--gv-bg);
+}
+
+.gv-graph-code .gv-code {
+	white-space: inherit;
+}
+
+.gv-detail .gv-section-head h2 {
+	font-family: var(--gv-sans);
+}
+
+.gv-signature {
+	margin: 4px 16px;
+	padding: 8px 12px;
+	border-radius: 6px;
+	background: var(--gv-bg-raised);
+	font: 12.5px / 1.5 var(--gv-mono);
+}
+
+.gv-signature .gv-sig {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.gv-sig.add {
+	background: var(--gv-add);
+}
+
+.gv-sig.del {
+	background: var(--gv-del);
+}
+
+.gv-sig-sign {
+	color: var(--gv-muted);
+}
+
+.gv-sig-sign::after {
+	content: " ";
+}
+
+.gv-type-link,
+.gv-type-shortcut,
+.gv-inspector button {
+	display: inline;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+.gv-type-link {
+	text-decoration: underline dotted;
+	text-underline-offset: 3px;
+}
+
+.gv-type-link:focus-visible,
+.gv-type-shortcut:focus-visible,
+.gv-inspector button:focus-visible {
+	outline: 2px solid var(--gv-accent);
+	outline-offset: 3px;
+}
+
+.gv-type-shortcut {
+	flex: none;
+	margin-left: auto;
+	color: var(--gv-accent);
+	font-size: 11px;
+}
+
+/* An alias's value, shown beside its name. */
+.gv-type-inline,
+.gv-code .gv-type-inline {
+	color: var(--gv-muted);
+}
+
+/* -------------------------------------------------------------- inspector */
+
+/* Beside the page, between the top bar and the status line. */
+.gv-inspector {
+	position: fixed;
+	top: var(--gv-top);
+	right: 0;
+	bottom: 26px;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	width: min(460px, 45vw);
+	background: var(--gv-bg-raised);
+	border-left: 1px solid var(--gv-border);
+	box-shadow: -8px 0 24px rgb(0 0 0 / 0.25);
+}
+
+.gv-review:has(.gv-inspector) .gv-main {
+	margin-right: min(460px, 45vw);
+}
+
+.gv-inspector-head {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 14px;
+	align-items: baseline;
+	padding: 10px 14px;
+	border-bottom: 1px solid var(--gv-border);
+	font-size: 12px;
+}
+
+.gv-inspector-title {
+	flex-basis: 100%;
+	font: 600 13px var(--gv-mono);
+	overflow-wrap: anywhere;
+}
+
+.gv-inspector button,
+.gv-type-source {
+	color: var(--gv-accent);
+}
+
+.gv-inspector-close {
+	margin-left: auto;
+}
+
+/* Rows here are positioned against the panel, so its gutter holds their
+   relative numbers. */
+.gv-inspector-body {
+	position: relative;
+	flex: 1;
+	overflow: auto;
+	padding: 10px 12px 40vh var(--gv-gutter);
+}
+
+.gv-type-hint,
+.gv-type-count {
+	color: var(--gv-muted);
+	font: 11px var(--gv-mono);
+}
+
+.gv-type-definition + .gv-type-definition {
+	margin-top: 16px;
+	padding-top: 10px;
+	border-top: 1px solid var(--gv-border);
+}
+
+.gv-type-definition-head {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	margin-bottom: 6px;
+	font: 600 12.5px var(--gv-mono);
+}
+
+.gv-type-source {
+	overflow-wrap: anywhere;
+	font: 10px / 1.6 var(--gv-mono);
+}
+
+.gv-type-fields,
+.gv-type-alias {
+	font: 12px / 1.8 var(--gv-mono);
+	overflow-wrap: anywhere;
+}
+
+.gv-type-field,
+.gv-type-alias > div {
+	padding-left: 14px;
+}
+
+.gv-type-count {
+	margin-left: 12px;
+}
+
+.gv-type-branch > .gv-fold-body {
+	margin-left: 4px;
+	padding-left: 14px;
+	border-left: 1px solid var(--gv-border);
+}
+
+.gv-type-branch.is-relevant > .gv-fold-body {
+	border-left: 2px solid var(--gv-accent);
+}
+
+.gv-type-recursive {
+	padding-left: 28px;
+	color: var(--gv-muted);
+}

@@ -1,0 +1,549 @@
+import type { SubmitReviewInput } from "@graphvim/protocol";
+import { keysOf, type PaletteAction } from "@graphvim/ui";
+import {
+	type Binding,
+	type Command,
+	type Engine,
+	matchTarget,
+	type Stop,
+} from "@graphvim/vim";
+import { flush } from "solid-js";
+import type { ReviewState } from "./context.ts";
+import type { Mutations } from "./host.ts";
+import { isEscaped } from "./path.ts";
+import {
+	anchorKey,
+	commitOid,
+	ownPending,
+	pickThread,
+} from "./threads/logic.ts";
+import { yankText } from "./yank.ts";
+
+// What a diff or excerpt row says about its line (see `LineRow`).
+export function lineAt(el: Element) {
+	const path = el.getAttribute("data-path");
+	const line = Number(el.getAttribute("data-line"));
+	if (path === null || !line) return undefined;
+	return {
+		path,
+		num: line,
+		side: el.getAttribute("data-side") === "LEFT" ? "LEFT" : "RIGHT",
+		unchanged: el.hasAttribute("data-unchanged"),
+	} as const;
+}
+
+// The surface around the engine that commands drive.
+type Controls = {
+	tabs(): readonly { id: string; title: string }[];
+	activeTab(): number;
+	showTab(index: number): void;
+	toggleHelp(): void;
+	togglePalette(): void;
+	closeOverlays(): boolean;
+	// Re-reads the stops after a DOM change, keeping the cursor on its row
+	// (or the nearest one that is left).
+	rebuild(): void;
+};
+
+const errorText = (err: unknown) =>
+	err instanceof Error ? err.message : String(err);
+
+const reviewEvents: Record<string, SubmitReviewInput["event"]> = {
+	comment: "COMMENT",
+	approve: "APPROVE",
+	changes: "REQUEST_CHANGES",
+};
+
+// The tabs with a key of their own: tab.1 to tab.9.
+const TABS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+const bind = (
+	sequence: string,
+	command: string,
+	group: string,
+	description: string,
+): Binding => ({ sequence, command, group, description });
+
+// The review surface's keys, beside the vim package's defaults. In a
+// description, {key} is the binding's own sequence.
+export const REVIEW_BINDINGS: Binding[] = [
+	bind("]u", "review.nextUnreviewed", "Move", "Next unreviewed hunk"),
+	bind("[u", "review.prevUnreviewed", "Move", "Previous unreviewed hunk"),
+	bind("]c", "review.nextThread", "Move", "Next thread"),
+	bind("[c", "review.prevThread", "Move", "Previous thread"),
+	bind("}", "review.nextBlock", "Move", "Next block (hunk, excerpt, section)"),
+	bind("{", "review.prevBlock", "Move", "Previous block"),
+	bind("]]", "review.nextSection", "Move", "Next file or section"),
+	bind("[[", "review.prevSection", "Move", "Previous file or section"),
+	bind("gt", "tab.next", "Tabs", "Next tab ({n}{key}: tab n)"),
+	bind("gT", "tab.prev", "Tabs", "Previous tab"),
+	bind("za", "review.fold", "Review", "Fold or unfold"),
+	bind("o", "review.fold", "Review", "Fold or unfold"),
+	bind("Enter", "review.fold", "Review", "Fold or unfold"),
+	bind("Ctrl-y", "review.fold", "Review", "Fold or unfold"),
+	bind("zM", "review.foldAll", "Review", "Fold everything"),
+	bind("zR", "review.unfoldAll", "Review", "Unfold everything"),
+	bind("x", "review.toggleReviewed", "Review", "Toggle hunk reviewed"),
+	bind("y", "review.yank", "Review", "Yank path:lines, or the text"),
+	bind("c", "review.comment", "Comments", "Comment on line or selection"),
+	bind("r", "review.reply", "Comments", "Reply to thread"),
+	bind("C", "review.prComment", "Comments", "General comment on the PR"),
+	bind("t", "review.toggleThreads", "Comments", "Expand or collapse threads"),
+	bind("gd", "types.inspect", "Types", "Inspect the contract's types"),
+	bind("gp", "types.pin", "Types", "Pin or unpin the inspector"),
+	bind("gq", "types.close", "Types", "Close the inspector"),
+	bind("Meta-k", "ui.palette", "Other", "Command palette"),
+	bind("Ctrl-k", "ui.palette", "Other", "Command palette"),
+	bind("g?", "ui.help", "Other", "Toggle this help"),
+	bind("gi", "ui.home", "Other", "Go to the inbox"),
+	...TABS.flatMap((n) =>
+		["Meta", "Ctrl"].map((mod) =>
+			bind(`${mod}-${n}`, `tab.${n}`, "Tabs", `Go to tab ${n}`),
+		),
+	),
+	...["Escape", "Ctrl-c"].map(
+		(sequence): Binding => ({
+			sequence,
+			command: "ui.cancel",
+			mode: "any",
+			group: "Other",
+			description: "Cancel; closes help and the palette",
+		}),
+	),
+];
+
+// Defines the review commands, binds them and the ex commands, and returns the
+// palette entries that have no key (tabs and ex commands), the commands the
+// palette leaves out, and an undo.
+export function registerReviewCommands(
+	engine: Engine,
+	review: ReviewState,
+	controls: Controls,
+) {
+	const { host } = review;
+	const undo: (() => void)[] = [];
+	const flash = (text: string) => engine.flash(text);
+
+	const mutate = (
+		run: (mutations: Mutations) => Promise<unknown> | undefined,
+	) => {
+		const mutations = host.mutations;
+		if (!mutations)
+			return flash("Read-only: this page has no server to post to");
+		run(mutations)?.catch((err: unknown) => flash(errorText(err)));
+	};
+	const oid = () => commitOid(host.snapshot().pr, host.live());
+
+	// The threads a row is about: the one it is in, or those under its line.
+	const threadsAt = (stop: Stop | null) => {
+		const el = stop?.el.closest("[data-thread]");
+		const id = el?.getAttribute("data-thread");
+		if (id) {
+			const thread = review.thread(id);
+			return thread ? [thread] : [];
+		}
+		const line = stop && lineAt(stop.el);
+		return line ? review.threadsAt(line.side, line.num, line.path) : [];
+	};
+
+	const jumpTo = (token: string, dir: 1 | -1, count: number) => {
+		const match = engine.findStop(
+			engine.cursor(),
+			dir,
+			(stop) => matchTarget(stop, token),
+			Math.max(1, count),
+		);
+		if (match) engine.setCursor(match);
+		return match !== null;
+	};
+	const jump =
+		(token: string, dir: 1 | -1, none: string): Command =>
+		({ count }) => {
+			if (!jumpTo(token, dir, count)) flash(none);
+		};
+
+	const foldOf = (el: Element | undefined) => el?.closest("[data-fold]");
+	const setFold = (fold: Element, folded: boolean) => {
+		const key = fold.getAttribute("data-fold");
+		if (key) review.setFolded(key, folded);
+	};
+	const headOf = (fold: Element) => {
+		const head = fold.firstElementChild;
+		return head instanceof HTMLElement ? head : null;
+	};
+	// Folding hides the rows below the head, so the cursor goes to the head
+	// first.
+	const fold = (target: Element, folded: boolean) => {
+		if (folded && target.contains(engine.cursor()?.el ?? null))
+			engine.setCursor(headOf(target), { scroll: false });
+		setFold(target, folded);
+		flush();
+		controls.rebuild();
+	};
+
+	const toggleReviewed: Command = ({ stop }) => {
+		const el = stop?.el.closest(".gv-hunk");
+		const hunk = review.hunk(el?.getAttribute("data-hunk") ?? "");
+		const target = foldOf(el?.firstElementChild ?? undefined);
+		if (!hunk || !target) return flash("Not on a hunk");
+		const on = !review.isReviewed(hunk);
+		review.setReviewed(hunk, on);
+		// Marks every copy of the hunk, but only folds the one under the cursor.
+		fold(target, on);
+		if (on) jumpTo("kind:hunk-head", 1, 1);
+	};
+
+	const foldAll = (folded: boolean) => {
+		const folds = [...engine.root.querySelectorAll("[data-fold]")];
+		const cursor = engine.cursor()?.el ?? null;
+		// The outermost fold around the cursor keeps it.
+		const outer = folds.find((el) => el.contains(cursor));
+		if (folded && outer) engine.setCursor(headOf(outer), { scroll: false });
+		for (const el of folds) setFold(el, folded);
+		flush();
+		controls.rebuild();
+	};
+
+	// GitHub anchors a comment to diff lines within one hunk.
+	const comment: Command = ({ selection }) =>
+		mutate((mutations) => {
+			// Threads between the selected diff lines are skipped.
+			const rows = selection.filter(
+				(stop) => !stop.el.closest("[data-thread]"),
+			);
+			const lines = rows.flatMap((stop) => {
+				const line = lineAt(stop.el);
+				return line && !line.unchanged && stop.key
+					? [{ ...line, key: stop.key, stop }]
+					: [];
+			});
+			const first = lines[0];
+			const last = lines.at(-1);
+			if (!first || !last || lines.length !== rows.length)
+				return void flash("Comments go on diff lines");
+			if (
+				new Set(lines.map((line) => line.stop.el.closest(".gv-hunk"))).size > 1
+			)
+				return void flash("A comment's lines must be in one hunk");
+			if (isEscaped(last.path))
+				return void flash(
+					`No comments on ${last.path}: its name is shown escaped, not as GitHub knows it`,
+				);
+			const range = lines.length > 1 ? `${first.num}-${last.num}` : last.num;
+			engine.clearVisual();
+			engine.setCursor(last.stop, { scroll: false });
+			review.openEditor({
+				at: last.key,
+				draft: `comment:${anchorKey(last.side, last.num, last.path)}`,
+				title: `Comment on ${last.path}:${range}`,
+				placeholder:
+					"Markdown; paste images. ⌘↵ adds to your pending review, Esc closes.",
+				submit: (body) =>
+					mutations.addThread({
+						commitOid: oid(),
+						path: last.path,
+						line: last.num,
+						side: last.side,
+						startLine: lines.length > 1 ? first.num : null,
+						startSide: lines.length > 1 ? first.side : null,
+						body,
+					}),
+			});
+			return undefined;
+		});
+
+	const reply: Command = ({ stop }) =>
+		mutate((mutations) => {
+			const thread = pickThread(threadsAt(stop));
+			const at =
+				stop?.el.closest("[data-anchor]")?.getAttribute("data-anchor") ??
+				stop?.key;
+			if (!thread || !at) return void flash("No thread on this line");
+			review.openEditor({
+				at,
+				draft: `reply:${thread.id}`,
+				title: `Reply to ${thread.comments.nodes[0]?.author?.login ?? "thread"}`,
+				placeholder:
+					"Markdown; paste images. ⌘↵ adds to your pending review, Esc closes.",
+				submit: (body) =>
+					mutations.addReply(thread.id, { commitOid: oid(), body }),
+			});
+			return undefined;
+		});
+
+	const prComment: Command = () =>
+		mutate((mutations) => {
+			review.openEditor({
+				at: null,
+				draft: "general",
+				title: `Comment on #${host.snapshot().pr.number}`,
+				placeholder: "Markdown; paste images. ⌘↵ posts to the PR, Esc closes.",
+				submit: async (body) => {
+					await mutations.addComment({ body });
+					flash("Comment posted");
+				},
+			});
+			return undefined;
+		});
+
+	// The contract a row is about: a graph node or its details, when it
+	// references types. Rows of the inspector itself are not.
+	const contractAt = (stop: Stop | null) => {
+		if (!stop || stop.el.closest(".gv-inspector")) return undefined;
+		const el =
+			stop.el.closest("[data-types-node]") ??
+			stop.el.querySelector("[data-types-node]");
+		const block = el?.getAttribute("data-types-block");
+		const node = el?.getAttribute("data-types-node");
+		return block && node ? { block, node } : undefined;
+	};
+	const inInspector = () =>
+		Boolean(engine.cursor()?.el.closest(".gv-inspector"));
+	const closeInspector = () => {
+		if (inInspector()) engine.jumpBack();
+		review.closeInspector();
+		flush();
+		controls.rebuild();
+	};
+	// Esc leaves the inspector, then closes it unless pinned.
+	const cancelInspector = () => {
+		if (!review.inspected()) return false;
+		if (inInspector() && review.pinned()) engine.jumpBack();
+		else if (review.pinned()) return false;
+		else closeInspector();
+		return true;
+	};
+	// A pinned inspector follows the contract under the cursor.
+	undo.push(
+		engine.on("cursor", () => {
+			const open = review.inspected();
+			if (!open || !review.pinned()) return;
+			const target = contractAt(engine.cursor());
+			if (target && (target.block !== open.block || target.node !== open.node))
+				review.inspect(target);
+		}),
+	);
+
+	const toggleThreads: Command = ({ stop }) => {
+		const threads = threadsAt(stop);
+		if (!threads.length) return flash("No thread on this line");
+		for (const thread of threads) review.toggleThread(thread.id);
+		flush();
+		controls.rebuild();
+	};
+
+	const yank: Command = ({ selection }) => {
+		const { text, code } = yankText(
+			selection.map((stop) => {
+				const line = lineAt(stop.el);
+				return {
+					line: line && { path: line.path, num: line.num },
+					text:
+						(stop.el.querySelector(".gv-code") ?? stop.el).textContent ?? "",
+				};
+			}),
+		);
+		engine.clearVisual();
+		navigator.clipboard.writeText(text).then(
+			() =>
+				flash(
+					code
+						? `Yanked ${text}`
+						: `Yanked ${selection.length} line${selection.length === 1 ? "" : "s"}`,
+				),
+			() => flash("Could not write to the clipboard"),
+		);
+	};
+
+	const submitReview = (event: string | undefined, body: readonly string[]) =>
+		mutate((mutations) => {
+			const name = reviewEvents[event ?? "comment"];
+			if (!name)
+				return void flash("Usage: :submit [comment|approve|changes] [body]");
+			return mutations
+				.submitReview({ commitOid: oid(), event: name, body: body.join(" ") })
+				.then(() =>
+					flash("Review submitting in the background, safe to close"),
+				);
+		});
+
+	const exCommands: Record<string, Command> = {
+		resolve: ({ stop }) =>
+			mutate((mutations) => {
+				const thread = pickThread(threadsAt(stop));
+				if (!thread) return void flash("No thread on this line");
+				return mutations.resolveThread(thread.id, {
+					resolved: !thread.isResolved,
+				});
+			}),
+		delete: ({ stop }) =>
+			mutate((mutations) => {
+				const mine = ownPending(
+					pickThread(threadsAt(stop)),
+					host.live()?.viewer ?? "",
+				);
+				if (!mine)
+					return void flash("No pending comment of yours on this line");
+				return mutations.deleteComment(mine.id);
+			}),
+		submit: ({ args }) => submitReview(args[0], args.slice(1)),
+		approve: ({ args }) => submitReview("approve", args),
+		download: () =>
+			host.download ? host.download() : flash("Nothing to download here"),
+	};
+	for (const [name, run] of Object.entries(exCommands))
+		undo.push(engine.defineExCommand(name, run));
+
+	const commands: Record<string, Command> = {
+		"review.nextUnreviewed": jump(
+			"group:unreviewed",
+			1,
+			"No unreviewed hunk below",
+		),
+		"review.prevUnreviewed": jump(
+			"group:unreviewed",
+			-1,
+			"No unreviewed hunk above",
+		),
+		"review.nextThread": jump("group:thread", 1, "No thread below"),
+		"review.prevThread": jump("group:thread", -1, "No thread above"),
+		"review.nextBlock": jump("group:block", 1, "Last block"),
+		"review.prevBlock": jump("group:block", -1, "First block"),
+		"review.nextSection": jump("group:section", 1, "Last section"),
+		"review.prevSection": jump("group:section", -1, "First section"),
+		"review.toggleReviewed": toggleReviewed,
+		"review.fold": ({ stop }) => {
+			const target = foldOf(stop?.el);
+			if (target) fold(target, !target.hasAttribute("data-folded"));
+		},
+		"review.foldAll": () => foldAll(true),
+		"review.unfoldAll": () => foldAll(false),
+		"review.comment": comment,
+		"review.reply": reply,
+		"review.prComment": prComment,
+		"review.toggleThreads": toggleThreads,
+		"review.yank": yank,
+		"tab.next": ({ count }) => {
+			const tabs = controls.tabs().length;
+			controls.showTab(count ? count - 1 : (controls.activeTab() + 1) % tabs);
+		},
+		"tab.prev": () => {
+			const tabs = controls.tabs().length;
+			controls.showTab((controls.activeTab() - 1 + tabs) % tabs);
+		},
+		...Object.fromEntries(
+			TABS.map((n): [string, Command] => [
+				`tab.${n}`,
+				() => controls.showTab(n - 1),
+			]),
+		),
+		"ui.palette": () => controls.togglePalette(),
+		"ui.help": () => controls.toggleHelp(),
+		"ui.home": () => host.home?.(),
+		"ui.cancel": ({ engine }) => {
+			if (!controls.closeOverlays() && !cancelInspector())
+				engine.execute("cancel");
+		},
+		"types.inspect": ({ stop }) => {
+			const target = contractAt(stop);
+			if (!target) return flash("No referenced types here");
+			review.inspect(target);
+			flush();
+			controls.rebuild();
+			const head = engine.root.querySelector(".gv-inspector [data-vim-stop]");
+			if (head instanceof HTMLElement)
+				engine.setCursor(head, { pushJump: true });
+		},
+		"types.pin": () => {
+			const on = !review.pinned();
+			review.setPinned(on);
+			flash(
+				on ? "Inspector pinned: it follows the cursor" : "Inspector unpinned",
+			);
+		},
+		"types.close": () =>
+			review.inspected() ? closeInspector() : flash("No type inspector open"),
+	};
+	for (const [id, run] of Object.entries(commands))
+		undo.push(engine.defineCommand(id, run));
+
+	// gi only where there is a home page to go to.
+	const bindings = (host.keys?.groups.review ?? REVIEW_BINDINGS).filter(
+		(binding) => host.home || binding.command !== "ui.home",
+	);
+	for (const binding of bindings) undo.push(engine.bind(binding));
+
+	// A palette row for an ex command opens the command line with its full
+	// name, so a write to GitHub runs only once Enter confirms it there.
+	const exAction = (
+		name: string,
+		label: string,
+		usage = "",
+		run = () =>
+			engine.openPrompt(
+				":",
+				(line) => engine.runLine(line),
+				usage ? `${name} ` : name,
+			),
+	): PaletteAction => ({
+		id: `ex.${name}`,
+		label,
+		keys: [`:${name}${usage}`],
+		group: "Comments",
+		run,
+	});
+	const palette = (): PaletteAction[] => [
+		...controls.tabs().map((tab, i) => ({
+			// Shares the id of its bindings, so the palette lists tabs once.
+			id: `tab.${i + 1}`,
+			label: `Go to tab: ${tab.title}`,
+			keys: keysOf(engine, `tab.${i + 1}`),
+			group: "Tabs",
+			run: () => controls.showTab(i),
+		})),
+		exAction("resolve", "Comments: Resolve or unresolve thread"),
+		exAction("delete", "Comments: Delete your pending comment"),
+		exAction(
+			"submit",
+			"Comments: Submit pending review",
+			" [comment|approve|changes] [body]",
+		),
+		exAction(
+			"approve",
+			"Comments: Approve the PR (with pending comments)",
+			" [body]",
+		),
+		...(host.download
+			? [
+					exAction("download", "Other: Download as one file", "", () =>
+						engine.runLine("download"),
+					),
+				]
+			: []),
+	];
+
+	return {
+		palette,
+		// The commands that write, left out of the palette on a page with nothing
+		// to post to. Their keys and ex commands still answer that the page is
+		// read-only, and the help still lists them. And the keys of tabs the
+		// document does not have.
+		omit: () => [
+			...(host.mutations
+				? []
+				: [
+						"review.comment",
+						"review.reply",
+						"review.prComment",
+						"ex.resolve",
+						"ex.delete",
+						"ex.submit",
+						"ex.approve",
+					]),
+			...TABS.filter((n) => n > controls.tabs().length).map((n) => `tab.${n}`),
+		],
+		dispose: () => {
+			for (const fn of undo) fn();
+		},
+	};
+}

@@ -1,35 +1,182 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.4.5/schema.json",
-  "vcs": {
-    "enabled": false,
-    "clientKind": "git",
-    "useIgnoreFile": false
-  },
-  "files": {
-    "ignoreUnknown": false,
-    "includes": [
-      "**/src/**/*",
-      "**/.vscode/**/*",
-      "**/index.html",
-      "**/vite.config.ts",
-      "!**/src/routeTree.gen.ts",
-      "!**/src/styles.css"
-    ]
-  },
-  "formatter": {
-    "enabled": true,
-    "indentStyle": "tab"
-  },
-  "assist": { "actions": { "source": { "organizeImports": "on" } } },
-  "linter": {
-    "enabled": true,
-    "rules": {
-      "recommended": true
-    }
-  },
-  "javascript": {
-    "formatter": {
-      "quoteStyle": "double"
-    }
-  }
+	"$schema": "https://biomejs.dev/schemas/2.4.5/schema.json",
+	"vcs": {
+		"enabled": false,
+		"clientKind": "git",
+		"useIgnoreFile": false
+	},
+	"files": {
+		"ignoreUnknown": false,
+		"includes": [
+			"**/src/**/*",
+			"**/.vscode/**/*",
+			"**/index.html",
+			"**/vite.config.ts",
+			"**/e2e/**/*",
+			"checks/**",
+			"!**/src/routeTree.gen.ts",
+			"!**/*.gen.ts",
+			"!**/assets/dist",
+			"!**/storybook-static",
+			"!**/src/styles.css"
+		]
+	},
+	"formatter": {
+		"enabled": true,
+		"indentStyle": "tab"
+	},
+	"assist": { "actions": { "source": { "organizeImports": "on" } } },
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"recommended": true,
+			"suspicious": {
+				"noImportCycles": "error"
+			}
+		}
+	},
+	"javascript": {
+		"formatter": {
+			"quoteStyle": "double"
+		}
+	},
+	"overrides": [
+		{
+			"includes": [
+				"packages/review/src/blocks/*.ts",
+				"packages/review/src/blocks/*.tsx",
+				"!packages/review/src/blocks/*.test.*",
+				"!packages/review/src/blocks/index.ts"
+			],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"./*.tsx",
+											"./index.ts",
+											"!./diagram.tsx",
+											"!./list.tsx",
+											"!./parts.tsx",
+											"!./signature.tsx"
+										],
+										"message": "Files in blocks/ import no block view (a file named with a capital letter) and not the view registry, so a view stays removable as one file. Shared code goes in a lowercase helper listed in this group."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": [
+				"packages/engines/src/**",
+				"!packages/engines/src/core/highlight.ts",
+				"!packages/engines/src/core/markdown.ts",
+				"!packages/engines/src/core/layout.ts"
+			],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["shiki", "shiki/**"],
+										"message": "Shiki is imported only in core/highlight.ts."
+									},
+									{
+										"group": ["marked", "marked/**"],
+										"message": "marked is imported only in core/markdown.ts."
+									},
+									{
+										"group": ["elkjs", "elkjs/**"],
+										"message": "ELK is imported only in core/layout.ts."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["packages/engines/src/core/highlight.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["marked", "marked/**"],
+										"message": "marked is imported only in core/markdown.ts."
+									},
+									{
+										"group": ["elkjs", "elkjs/**"],
+										"message": "ELK is imported only in core/layout.ts."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["packages/engines/src/core/markdown.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["shiki", "shiki/**"],
+										"message": "Shiki is imported only in core/highlight.ts."
+									},
+									{
+										"group": ["elkjs", "elkjs/**"],
+										"message": "ELK is imported only in core/layout.ts."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["packages/engines/src/core/layout.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["shiki", "shiki/**"],
+										"message": "Shiki is imported only in core/highlight.ts."
+									},
+									{
+										"group": ["marked", "marked/**"],
+										"message": "marked is imported only in core/markdown.ts."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		}
+	]
 }
