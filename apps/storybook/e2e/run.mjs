@@ -2838,6 +2838,38 @@ check(
 	},
 );
 
+check("chat: ⌘K and the page's ⌘ keys work from the composer", async () => {
+	await page.open("chat--default");
+	await page.keys("gc");
+	await page.waitFor(
+		`document.activeElement?.classList.contains("gv-chat-input")`,
+	);
+	await page.keys("<M-k>");
+	ok(await exists(".gv-palette"), "⌘K opens the palette");
+	await page.keys("<Escape>");
+	await page.keys("<C-l>");
+	await page.keys("<C-k>");
+	ok(await exists(".gv-palette"), "Ctrl-k too");
+	await page.keys("<Escape>");
+	await page.keys("<C-l>");
+	await page.waitFor(
+		`document.activeElement?.classList.contains("gv-chat-input")`,
+	);
+	await page.keys("<M-2>");
+	eq(await activeTab(), "Meta-2Review", "⌘2 goes to the second tab");
+	ok((await focused()) !== "textarea.gv-chat-input", "and leaves the composer");
+	await page.keys("gC");
+	await page.waitFor(
+		`document.activeElement?.classList.contains("gv-chat-input")`,
+	);
+	await page.keys("<M-k>");
+	ok(
+		await exists(".gv-chat[data-mode=panel]"),
+		"from full screen, back to the panel",
+	);
+	ok(await exists(".gv-palette"), "with the palette open");
+});
+
 check("chat: go opens the folds around a cited line", async () => {
 	await page.open("chat--default");
 	await page.keys("<M-2>");

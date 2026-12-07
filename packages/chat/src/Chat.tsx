@@ -348,6 +348,23 @@ export function Chat(props: {
 			return send();
 		}
 		const key = keyFromEvent(ev);
+		// The page's ⌘ keys (⌘ never types text) and its palette work from
+		// the composer too: they leave it, and full screen, then act.
+		const engine = props.engine;
+		const page = engine
+			?.keymap()
+			.find(
+				(b) =>
+					b.sequence === key &&
+					!b.command.startsWith("chat.") &&
+					(key.startsWith("Meta-") || b.command === "ui.palette"),
+			);
+		if (engine && page) {
+			ev.preventDefault();
+			toPage();
+			flush();
+			return engine.execute(page.command);
+		}
 		const binding = bindings().find(
 			(b) => COMPOSER.has(b.command) && b.sequence === key,
 		);
