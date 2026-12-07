@@ -91,10 +91,9 @@ describe("the keys", () => {
 describe("the file rules", () => {
 	it("are the built-in one with no config file", async () => {
 		const { files } = await config;
-		expect(files.error).toBe("");
-		expect(files.forRepo({ owner: "o", repo: "r", number: 1 }).layers).toEqual(
-			[],
-		);
+		const rules = files.forRepo({ owner: "o", repo: "r", number: 1 });
+		expect(rules.error).toBe("");
+		expect(rules.layers).toEqual([]);
 	});
 
 	it("take the README's example, beside keys", () => {
@@ -108,7 +107,10 @@ describe("the file rules", () => {
 			path: "config.json",
 			config: JSON.parse(section.slice(start, section.indexOf("```\n", start))),
 		};
-		expect(configureFiles(answer).error).toBe("");
+		expect(
+			configureFiles(answer).forRepo({ owner: "o", repo: "r", number: 1 })
+				.error,
+		).toBe("");
 		expect(
 			configureKeys(DEFAULT_KEYS, PAGES, answer, ["keys", "files", "repos"])
 				.error,

@@ -66,7 +66,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../api/client.ts", () => api);
 vi.mock("@graphvim/review", () => ({
-	configureFiles: () => ({ forRepo: () => undefined, error: "" }),
+	configureFiles: () => ({ forRepo: () => undefined }),
 	Review: () => <div data-review />,
 	REVIEW_BINDINGS: [],
 }));

@@ -25,10 +25,12 @@ describe("the built-in rule", () => {
 
 	it("is all there is with no file, or one that cannot be read", () => {
 		expect(configureFiles({ path }).forRepo(key("a", "b")).layers).toEqual([]);
-		const unread = configureFiles({ path, error: "permission denied" });
+		const unread = configureFiles({ path, error: "permission denied" }).forRepo(
+			key("a", "b"),
+		);
 		// The read error is the keys' to report.
 		expect(unread.error).toBe("");
-		expect(unread.forRepo(key("a", "b")).resolve("a.test.ts")).toEqual(fold);
+		expect(unread.resolve("a.test.ts")).toEqual(fold);
 	});
 });
 
@@ -117,7 +119,7 @@ describe("the config file's rules", () => {
 
 describe("a wrong file rule", () => {
 	it("is named with every other, and leaves only the built-in rule", () => {
-		const files = configureFiles({
+		const rules = configureFiles({
 			path,
 			config: {
 				files: [
@@ -133,8 +135,8 @@ describe("a wrong file rule", () => {
 					"acme/api": [],
 				},
 			},
-		});
-		expect(files.error).toBe(
+		}).forRepo(key("acme", "web"));
+		expect(rules.error).toBe(
 			`${path}: files[1].match "(?<=a": not a regular expression (Invalid regular expression: /(?<=a/: Unterminated group); ` +
 				"files[2].bottom: not a setting of a rule (match, fold, reviewed are); " +
 				"files[3]: not a rule (an object with match); " +
@@ -145,18 +147,27 @@ describe("a wrong file rule", () => {
 				'repos["acme/api"]: not an object with files. ' +
 				"Every file rule is the default.",
 		);
-		const rules = files.forRepo(key("acme", "web"));
-		expect(rules.error).toBe(files.error);
 		expect(rules.resolve("a.lock")).toEqual(none);
 		expect(rules.resolve("a.test.ts")).toEqual(fold);
 	});
 
 	it("includes settings of the wrong type", () => {
-		expect(configureFiles({ path, config: { files: {} } }).error).toBe(
+		const error = (config: unknown) =>
+			configureFiles({ path, config }).forRepo(key("a", "b")).error;
+		expect(error({ files: {} })).toBe(
 			`${path}: files: not a list of rules. Every file rule is the default.`,
 		);
-		expect(configureFiles({ path, config: { repos: [] } }).error).toBe(
+		expect(error({ files: null })).toBe(
+			`${path}: files: not a list of rules. Every file rule is the default.`,
+		);
+		expect(error({ repos: [] })).toBe(
 			`${path}: repos: not an object of owner/repo keys. Every file rule is the default.`,
+		);
+		expect(error({ repos: null })).toBe(
+			`${path}: repos: not an object of owner/repo keys. Every file rule is the default.`,
+		);
+		expect(error({ repos: { "a/b": { files: null } } })).toBe(
+			`${path}: repos["a/b"].files: not a list of rules. Every file rule is the default.`,
 		);
 	});
 });

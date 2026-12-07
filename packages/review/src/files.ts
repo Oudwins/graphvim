@@ -109,14 +109,13 @@ function checkRules(list: unknown, at: string, errors: string[]) {
 	});
 }
 
-// The config file's "files" and "repos" settings, and why they were not
-// used ("" when they were, or there is no file). `forRepo` gives a PR's
-// rules; with any entry wrong every PR gets only the built-in rule. A file
-// that cannot be read or is not an object is the keys' to report.
+// The config file's "files" and "repos" settings: `forRepo` gives a PR's
+// rules, with why the file's were not used. With any entry wrong every PR
+// gets only the built-in rule. A file that cannot be read or is not an
+// object is the keys' to report.
 export function configureFiles(answer: ConfigAnswer) {
 	const none = (error: string) => ({
-		forRepo: () => fileRules([], error),
-		error,
+		forRepo: (_: PrKey) => fileRules([], error),
 	});
 	const config = answer.config;
 	if (answer.error || !isRecord(config)) return none("");
@@ -124,7 +123,8 @@ export function configureFiles(answer: ConfigAnswer) {
 	const errors: string[] = [];
 	const global =
 		"files" in config ? checkRules(config.files, "files", errors) : [];
-	const repos = config.repos ?? {};
+	// A setting left out is empty; one set to null is wrong.
+	const repos = "repos" in config ? config.repos : {};
 	// Owner → its "owner/*" rules, and "owner/repo" → that repository's.
 	const owners = new Map<string, readonly FileRule[]>();
 	const ones = new Map<string, readonly FileRule[]>();
@@ -150,7 +150,11 @@ export function configureFiles(answer: ConfigAnswer) {
 			for (const key of Object.keys(section))
 				if (key !== "files")
 					errors.push(`${at}.${key}: not a setting of a repository (files is)`);
-			const rules = checkRules(section.files ?? [], `${at}.files`, errors);
+			const rules = checkRules(
+				"files" in section ? section.files : [],
+				`${at}.files`,
+				errors,
+			);
 			if (repo === "*") owners.set(owner, rules);
 			else ones.set(`${owner}/${repo}`, rules);
 		}
@@ -167,6 +171,5 @@ export function configureFiles(answer: ConfigAnswer) {
 				ones.get(`${owner}/${key.repo.toLowerCase()}`) ?? [],
 			]);
 		},
-		error: "",
 	};
 }
