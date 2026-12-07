@@ -2665,7 +2665,7 @@ check(
 		);
 		eq(
 			(await text(".gv-chat-cites button")).trim(),
-			"src/server/upload.ts:20 ↗",
+			"upload.ts:20 ↗",
 			"the citation",
 		);
 		ok(
@@ -2788,6 +2788,53 @@ check(
 		ok((await focused()) !== "textarea.gv-chat-input", "with the page focused");
 		await page.keys("j");
 		eq(await index(), before + 1, "the page's keys work again");
+	},
+);
+
+check(
+	"chat: in full screen the tab bar stays, and gC, gt and the tab keys leave it",
+	async () => {
+		await page.open("chat--default");
+		await page.keys("gC");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		ok(
+			await js(
+				`document.querySelector(".gv-tabbar").getBoundingClientRect().bottom <= document.querySelector(".gv-chat").getBoundingClientRect().top + 1`,
+			),
+			"the tab bar shows above the chat",
+		);
+		await js(`document.activeElement.blur()`);
+		await page.keys("gC");
+		ok(await exists(".gv-chat[data-mode=panel]"), "gC goes back to the panel");
+		await page.keys("gC");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		await js(`document.activeElement.blur()`);
+		eq(await activeTab(), "Meta-1Description", "on the first tab");
+		await page.keys("gt");
+		ok(await exists(".gv-chat[data-mode=panel]"), "gt leaves full screen");
+		eq(await activeTab(), "Meta-2Review", "and shows the next tab");
+		await page.keys("gC");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		await js(`document.activeElement.blur()`);
+		await page.keys("<M-1>");
+		eq(await activeTab(), "Meta-1Description", "a tab key shows that tab");
+		ok(await exists(".gv-chat[data-mode=panel]"), "out of full screen");
+		await page.keys("gC");
+		await page.click(".gv-tabbar button:nth-child(2)");
+		ok(
+			await exists(".gv-chat[data-mode=panel]"),
+			"a click on a tab leaves it too",
+		);
+		await page.keys("gC");
+		await js(`document.activeElement.blur()`);
+		await page.keys("gc");
+		ok(!(await exists(".gv-chat")), "gc closes the chat");
 	},
 );
 

@@ -147,9 +147,30 @@ html.gv-chat-open .gv-prompt {
 	gap: 0.5rem;
 }
 .gv-chat-cites button {
+	padding: 0;
+	border: 0;
+	background: none;
 	color: var(--gv-accent);
 	font-family: var(--gv-mono);
 	font-size: 12px;
+	text-align: left;
+	cursor: pointer;
+}
+.gv-chat-cites button:hover {
+	text-decoration: underline;
+}
+/* An answer never widens the panel: wide tables and code scroll. */
+.gv-chat-turn {
+	min-width: 0;
+}
+.gv-chat-text {
+	overflow-wrap: anywhere;
+}
+.gv-chat-text table,
+.gv-chat-text pre {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
 }
 .gv-chat-wait {
 	color: var(--gv-muted);

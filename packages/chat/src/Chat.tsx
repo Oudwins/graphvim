@@ -7,7 +7,12 @@ import {
 	ReviewProvider,
 	visibleTabs,
 } from "@graphvim/review";
-import { type Binding, type Engine, keyFromEvent } from "@graphvim/vim";
+import {
+	type Binding,
+	type Engine,
+	keyFromEvent,
+	parseSequence,
+} from "@graphvim/vim";
 import { For, Show } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, flush } from "solid-js";
 import type { ChatHost } from "./host.ts";
@@ -55,26 +60,83 @@ export function Chat(props: {
 		document.documentElement.classList.toggle("gv-chat-open", m === "panel");
 		return () => document.documentElement.classList.remove("gv-chat-open");
 	});
-	// Full screen hides the page, so its keys are held back; a key typed
-	// outside the composer goes to it, and Escape goes back to the page.
+	// Full screen covers the page below its top bar, so its tabs stay in
+	// sight. The page's keys are held back, but for the chat's and the
+	// tabs', which leave full screen (a tab key, or a click on a tab, then
+	// shows that tab); any other key typed outside the composer goes to
+	// it, and Escape goes back to the page.
+	const [top, setTop] = createSignal(0);
 	createEffect(
 		() => ({ full: mode() === "full", engine: props.engine }),
 		({ full, engine }) => {
 			if (!full || !engine) return;
+			setTop(
+				document.querySelector(".gv-top")?.getBoundingClientRect().bottom ?? 0,
+			);
 			engine.unmount();
+			const keys = engine
+				.keymap()
+				.filter((b) =>
+					/^(chat\.(open|full)|tab\.(next|prev|\d))$/.test(b.command),
+				)
+				.map((b) => ({
+					command: b.command,
+					tokens: parseSequence(b.sequence),
+				}));
+			let pending: string[] = [];
+			const leave = (command: string) => {
+				setMode(command === "chat.open" ? "closed" : "panel");
+				composer?.blur();
+				// The page's engine is mounted again by now.
+				flush();
+				if (command.startsWith("tab.")) engine.execute(command);
+			};
 			const onKey = (ev: KeyboardEvent) => {
 				if (ev.target instanceof HTMLTextAreaElement) return;
 				if (ev.target instanceof HTMLIFrameElement) return;
+				if (["Shift", "Control", "Alt", "Meta"].includes(ev.key)) return;
 				if (ev.key === "Escape") {
 					ev.preventDefault();
+					pending = [];
 					return toPage();
 				}
+				const typed = [...pending, keyFromEvent(ev)];
+				const same = (tokens: string[]) =>
+					tokens.length === typed.length &&
+					tokens.every((t, i) => t === typed[i]);
+				const match = keys.find((k) => same(k.tokens));
+				if (match) {
+					ev.preventDefault();
+					pending = [];
+					return leave(match.command);
+				}
+				if (
+					keys.some(
+						(k) =>
+							k.tokens.length > typed.length &&
+							typed.every((t, i) => t === k.tokens[i]),
+					)
+				) {
+					ev.preventDefault();
+					pending = typed;
+					return;
+				}
+				pending = [];
 				if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey)
 					composer?.focus();
 			};
+			const onClick = (ev: MouseEvent) => {
+				if (
+					ev.target instanceof Element &&
+					ev.target.closest(".gv-tabbar button")
+				)
+					setMode("panel");
+			};
 			window.addEventListener("keydown", onKey);
+			window.addEventListener("click", onClick, true);
 			return () => {
 				window.removeEventListener("keydown", onKey);
+				window.removeEventListener("click", onClick, true);
 				engine.mount();
 			};
 		},
@@ -329,7 +391,12 @@ export function Chat(props: {
 
 	return (
 		<Show when={mode() !== "closed"}>
-			<aside class="gv-chat" data-mode={mode()} aria-label="Agent chat">
+			<aside
+				class="gv-chat"
+				data-mode={mode()}
+				aria-label="Agent chat"
+				style={mode() === "full" ? { top: `${top()}px` } : undefined}
+			>
 				<header class="gv-chat-head">
 					<Picker host={props.host} />
 					<Show when={busy(view())}>
@@ -607,8 +674,12 @@ function ItemView(props: {
 				<div class="gv-chat-cites">
 					<For each={item().refs ?? []}>
 						{(cite) => (
-							<button type="button" onClick={() => props.onCite(cite)}>
-								{cite.path}:{cite.lines[0]}
+							<button
+								type="button"
+								title={cite.path}
+								onClick={() => props.onCite(cite)}
+							>
+								{cite.path.split("/").at(-1)}:{cite.lines[0]}
 								{cite.lines[1] !== cite.lines[0] ? `-${cite.lines[1]}` : ""} ↗
 							</button>
 						)}
