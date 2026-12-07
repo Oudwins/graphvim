@@ -123,6 +123,9 @@ export function configureKeys(
 	defaults: Readonly<Record<string, readonly Binding[]>>,
 	pages: readonly (readonly string[])[],
 	answer: ConfigAnswer,
+	// The settings the file may have, "keys" among them; the others are
+	// read elsewhere.
+	settings: readonly string[] = ["keys"],
 ): Keymap {
 	const fallback = (why: string) => ({
 		groups: defaults,
@@ -135,8 +138,10 @@ export function configureKeys(
 
 	const errors: string[] = [];
 	for (const name of Object.keys(config))
-		if (name !== "keys")
-			errors.push(`${quote(name)}: not a setting (the one setting is "keys")`);
+		if (!settings.includes(name))
+			errors.push(
+				`${quote(name)}: not a setting (${settings.map((s) => quote(s)).join(", ")} are)`,
+			);
 	const keys = config.keys ?? {};
 	if (!isRecord(keys)) return fallback("keys: not an object of groups");
 

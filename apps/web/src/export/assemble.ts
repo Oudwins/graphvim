@@ -1,11 +1,15 @@
 import type { EngineTable } from "@graphvim/engines";
 import type { Live, Snapshot } from "@graphvim/protocol";
+import type { FileRule } from "@graphvim/review";
 
 // What an exported page reads at start.
 export type ExportData = {
 	snapshot: Snapshot;
 	live: Live | null;
 	table: EngineTable;
+	// The config file's rules for the PR's files, so the file folds and
+	// counts reviewed hunks as the page did.
+	files: readonly (readonly FileRule[])[];
 };
 
 export const dataId = "graphvim-data";

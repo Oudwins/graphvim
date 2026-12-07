@@ -81,7 +81,7 @@ Every key on the inbox and on a PR's page can be changed in `$XDG_CONFIG_HOME/gr
 - `keys` has one object per group: `vim` (the vim package's motions, search, visual mode and command line, on a PR's page), `review` (the rest of a PR's page), `graph` (on a node of a graph, where these come before the page's other keys) and `inbox` (the inbox, which has its own list, so its `move.first` is set under `inbox`, apart from the PR page's under `vim`). Inside a group, a command id maps to its keys. They replace the command's defaults, `[]` unbinds it, and a command left out keeps its defaults.
 - Keys are written as the help (`g?`) shows them: characters as typed (`gg`, `G`, `]]`, `{`), the named keys `Enter`, `Escape`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft` and `ArrowRight`, and the modifiers `Ctrl-`, `Alt-`, `Shift-` and `Meta-` (⌘), in that order: `Ctrl-d`, `Meta-k`, `Ctrl-Shift-ArrowDown`. Shift goes only with a named key, since a shifted character is its own key (`G`, `?`). A key cannot start with a digit from 1 to 9, which starts a count; counts (`5j`) are not keys.
 - The page runs a key as soon as it matches one, so a key that is the start of another's (`g` alone while `gg` exists) would leave the longer one untypable. Such a file is refused, naming both: give the longer ones other keys first. A key taken by another command on the same page is refused too, except a `graph` key, which applies only on a graph node (as `j` and `Enter` do by default). On a PR's page, `review`'s `ui.cancel` has the same keys as `vim`'s `cancel` and wins; it closes the help, the palette or the type inspector, else runs `cancel`.
-- A file that is not JSON, has another setting than `keys`, an unknown group or command id, a key no key press can make, or one of the clashes above is not used at all: the page runs every default and says why in a box above the status line (the file, each wrong entry and the reason) until its `×` closes it.
+- A file that is not JSON, has a setting other than `keys`, `files` and `repos` (see [Folded files](#folded-files)), an unknown group or command id, a key no key press can make, or one of the clashes above has none of its keys used: the page runs every default key and says why in a box above the status line (the file, each wrong entry and the reason) until its `×` closes it.
 - The help, the palette, the tab bar, the messages and tooltips show the keys in use; a command with none shows no key. An exported file has no daemon and always uses the defaults.
 - Not keys here: the `:` commands (`:snooze`, `:close`), counts, and the keys inside the command line, the snooze list, the palette and a comment editor (`Tab`, `Enter`, `Escape`, arrows, `Ctrl-n`, `Ctrl-p`, ⌘↵).
 
@@ -176,6 +176,29 @@ Every key on the inbox and on a PR's page can be changed in `$XDG_CONFIG_HOME/gr
 | `inbox` | `inbox.palette` | Command palette | `Meta-k` `Ctrl-k` |
 | `inbox` | `inbox.help` | Toggle this help | `g?` `?` |
 | `inbox` | `inbox.cancel` | Cancel; closes help, ends visual mode, then clears the filter | `Escape` `Ctrl-c` |
+
+## Folded files
+
+On a PR's page, test files start folded: `foo.test.ts`, `foo_test.go`, `test_foo.py`, and anything under `__tests__/`, `test/`, `tests/` or `spec/`. The same config file can fold other files, and count their hunks as reviewed, for every repository or for some:
+
+```json
+{
+  "files": [
+    { "match": "(^|/)pnpm-lock\\.yaml$|\\.lock$", "reviewed": true },
+    { "match": "\\.gen\\.(ts|go)$" }
+  ],
+  "repos": {
+    "oudwins/*": { "files": [{ "match": "(^|/)tests?/", "fold": false }] },
+    "oudwins/graphvim": { "files": [{ "match": "^apps/web/src/prototype/" }] }
+  }
+}
+```
+
+- A rule's `match` is a JavaScript regular expression, tested on the file's path from the repository's root. A file it matches starts folded, unless the rule has `"fold": false`. With `"reviewed": true` (or `false`) its hunks count as reviewed (or not) until you mark them with `x`; your mark wins and is kept like any other.
+- `repos` holds rules for one repository (`owner/repo`) or for every repository of an owner (`owner/*`), in any letter case, as the PR's page address names it (`/pr/owner/repo/7`).
+- The rules apply in order: the built-in one for test files, then `files`, then the owner's, then the repository's. Every rule that matches a file sets `fold` (to `true` unless it says `false`) and, when it has one, `reviewed`: the last matching rule decides `fold`, and the last one with `reviewed` decides that. `{ "match": "", "fold": false }` matches every file, so it undoes every rule before it, the built-in one too.
+- Folding is where a file starts: `za` still folds and unfolds it, and that is kept. A downloaded review folds and counts files as the page did.
+- A wrong rule (a `match` that is not a regular expression, an unknown setting, a key of `repos` that is not `owner/repo` or `owner/*`) leaves only the built-in rule, and the page says why in the box above the status line.
 
 ## How it is put together
 

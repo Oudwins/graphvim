@@ -3,7 +3,6 @@ import { createMemo } from "solid-js";
 import { Foldable } from "../code/Foldable.tsx";
 import { HunkView } from "../code/Hunk.tsx";
 import { useReview } from "../context.ts";
-import { isTest } from "../state.ts";
 import { OrphanThreads } from "../threads/Thread.tsx";
 import type { BlockProps } from "./types.ts";
 
@@ -18,7 +17,8 @@ const statusLabels = {
 
 // Hunks in the order the block lists them, under a head per run of hunks from
 // one file, then a row per file that changed without hunks (binary, renamed
-// only, mode changes, empty files). Test files start folded, as do reviewed
+// only, mode changes, empty files). Files the config's rules fold (test files
+// by default) start folded, as do reviewed
 // hunks and the block's `folded` hunks. Threads whose line is not in the diff
 // are listed at the end.
 export function DiffView(props: BlockProps<"diff">) {
@@ -69,7 +69,7 @@ export function DiffView(props: BlockProps<"diff">) {
 					return (
 						<Foldable
 							id={`${props.id}/${run().path}:${run().hunks[0]}`}
-							folded={isTest(run().path)}
+							folded={review.fileRule(run().path).fold}
 							class="gv-file"
 							head={
 								<div

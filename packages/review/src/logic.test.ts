@@ -8,7 +8,7 @@ import type {
 } from "@graphvim/protocol";
 import { describe, expect, it } from "vitest";
 import { sliceOf } from "./code/slice.ts";
-import { isTest, progress, visibleBlocks, visibleTabs } from "./state.ts";
+import { progress, visibleBlocks, visibleTabs } from "./state.ts";
 import {
 	anchorThreads,
 	commitOid,
@@ -322,24 +322,11 @@ describe("threads", () => {
 });
 
 describe("reviewed", () => {
-	it("counts reviewed hunks by id", () => {
-		expect(progress([hunk, deletion], new Set([deletion.id]))).toEqual({
+	it("counts the hunks that are reviewed", () => {
+		expect(progress([hunk, deletion], (h) => h.id === deletion.id)).toEqual({
 			done: 1,
 			total: 2,
 		});
-	});
-
-	it("recognises test files", () => {
-		for (const path of [
-			"a.test.ts",
-			"x/a_test.go",
-			"test_a.py",
-			"src/__tests__/a.ts",
-			"spec/a.rb",
-		])
-			expect(isTest(path)).toBe(true);
-		for (const path of ["src/a.ts", "src/latest.ts", "contest/a.ts"])
-			expect(isTest(path)).toBe(false);
 	});
 });
 

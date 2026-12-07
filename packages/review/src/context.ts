@@ -10,6 +10,7 @@ import {
 } from "solid-js";
 import type { BlockProps, BlockViews } from "./blocks/types.ts";
 import { sourceKey } from "./code/slice.ts";
+import { fileRules } from "./files.ts";
 import type { Host } from "./host.ts";
 import { visibleTabs } from "./state.ts";
 import { anchorKey, anchorThreads, isCollapsed } from "./threads/logic.ts";
@@ -51,15 +52,16 @@ export function createReviewState(host: Host, views: BlockViews) {
 		anchorThreads(host.live()?.threads ?? [], docHunks()),
 	);
 
-	const [reviewed, setReviewed] = createSignal<ReadonlySet<string>>(
-		new Set(host.storage.get("reviewed") ?? []),
+	const rules = host.files ?? fileRules([]);
+	const [reviewed, setReviewed] = createSignal(
+		host.storage.get("reviewed") ?? {},
 	);
 	const [folds, setFolds] = createSignal(host.storage.get("folds") ?? {});
 	const [zooms, setZooms] = createSignal(host.storage.get("zooms") ?? {});
 	// Another browser tab on the same PR marks hunks and folds too; its marks
 	// show here as it makes them.
 	const unsubscribe = host.storage.onChange?.(() => {
-		setReviewed(new Set(host.storage.get("reviewed") ?? []));
+		setReviewed(host.storage.get("reviewed") ?? {});
 		setFolds(host.storage.get("folds") ?? {});
 	});
 	if (unsubscribe) onCleanup(unsubscribe);
@@ -114,14 +116,17 @@ export function createReviewState(host: Host, views: BlockViews) {
 		orphans: () => anchored().orphans,
 		thread: (id: string) => host.live()?.threads.find((t) => t.id === id),
 
-		isReviewed: (hunk: Hunk) => reviewed().has(hunk.id),
-		reviewedIds: reviewed,
+		// What the config file's rules make of a file: whether it starts
+		// folded, and whether its hunks count as reviewed until marked.
+		fileRule: (path: string) => rules.resolve(path),
+		// The user's mark, else the file's rule.
+		isReviewed: (hunk: Hunk) =>
+			reviewed()[hunk.id] ?? rules.resolve(hunk.path).reviewed,
 		setReviewed(hunk: Hunk, on: boolean) {
 			// Built on what was stored, which holds another tab's marks too.
-			const stored = new Set(host.storage.get("reviewed") ?? []);
-			const next = toggleIn(stored, hunk.id, on);
+			const next = { ...host.storage.get("reviewed"), [hunk.id]: on };
 			setReviewed(next);
-			host.storage.set("reviewed", [...next]);
+			host.storage.set("reviewed", next);
 		},
 
 		isFolded: (key: string, initial: boolean) => folds()[key] ?? initial,

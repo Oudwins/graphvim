@@ -2,6 +2,12 @@ export { Blocks } from "./blocks/list.tsx";
 export { Problem } from "./code/Foldable.tsx";
 export { CodeView, ExcerptView, HunkView, RefsView } from "./code/Hunk.tsx";
 export { Markdown } from "./code/Markdown.tsx";
+export {
+	configureFiles,
+	type FileRule,
+	type FileRules,
+	fileRules,
+} from "./files.ts";
 export type {
 	ConnectionState,
 	Engines,

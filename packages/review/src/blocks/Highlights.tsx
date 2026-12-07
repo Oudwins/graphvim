@@ -3,14 +3,14 @@ import { createMemo } from "solid-js";
 import { CodeView } from "../code/Hunk.tsx";
 import { Markdown } from "../code/Markdown.tsx";
 import { useReview } from "../context.ts";
-import { isTest } from "../state.ts";
 import { byConcern } from "./logic.ts";
 import { Summary } from "./parts.tsx";
 import type { BlockProps } from "./types.ts";
 
 // The code to read when not reading the whole PR, under one section per
 // concern (all of them, so an empty one says so). Changed code shows as diff
-// lines that take comments; test files start folded, as do excerpts.
+// lines that take comments; files the config's rules fold (test files by
+// default) start folded, as do excerpts.
 export function HighlightsView(props: BlockProps<"highlights">) {
 	const review = useReview();
 	const concerns = createMemo(() => byConcern(props.block.items));
@@ -66,7 +66,9 @@ export function HighlightsView(props: BlockProps<"highlights">) {
 													folded={
 														code.hunk === undefined
 															? undefined
-															: isTest(review.hunk(code.hunk)?.path ?? "")
+															: review.fileRule(
+																	review.hunk(code.hunk)?.path ?? "",
+																).fold
 													}
 												/>
 											)}

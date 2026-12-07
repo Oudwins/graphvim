@@ -16,18 +16,20 @@ describe("storage", () => {
 	});
 
 	it("does not read the state of one generation of a PR under another", () => {
-		createPrStorage({ key, generation: "g1" }).storage.set("reviewed", ["h1"]);
+		createPrStorage({ key, generation: "g1" }).storage.set("reviewed", {
+			h1: true,
+		});
 		const next = createPrStorage({ key, generation: "g2" }).storage;
 		expect(next.get("reviewed")).toBeUndefined();
-		next.set("reviewed", ["h2"]);
-		expect(next.get("reviewed")).toEqual(["h2"]);
+		next.set("reviewed", { h2: true });
+		expect(next.get("reviewed")).toEqual({ h2: true });
 	});
 
 	it("follows the PR to a new generation, says so, and drops the old ones", () => {
 		const other = { key: { ...key, number: 8 }, generation: "g1" };
-		createPrStorage(other).storage.set("reviewed", ["h1"]);
+		createPrStorage(other).storage.set("reviewed", { h1: true });
 		const one = createPrStorage({ key, generation: "g1" });
-		one.storage.set("reviewed", ["h1", "h2"]);
+		one.storage.set("reviewed", { h1: true, h2: true });
 		const listener = vi.fn();
 		one.storage.onChange?.(listener);
 		one.follow({ key, generation: "g1" });
@@ -35,18 +37,20 @@ describe("storage", () => {
 		one.follow({ key, generation: "g2" });
 		expect(listener).toHaveBeenCalledTimes(1);
 		expect(one.storage.get("reviewed")).toBeUndefined();
-		one.storage.set("reviewed", ["h3"]);
+		one.storage.set("reviewed", { h3: true });
 		expect(localStorage.getItem("graphvim:o/r#7@g1")).toBeNull();
 		expect(
 			createPrStorage({ key, generation: "g2" }).storage.get("reviewed"),
-		).toEqual(["h3"]);
+		).toEqual({ h3: true });
 		// Another PR's state, and its generation, are left alone.
-		expect(createPrStorage(other).storage.get("reviewed")).toEqual(["h1"]);
+		expect(createPrStorage(other).storage.get("reviewed")).toEqual({
+			h1: true,
+		});
 	});
 
 	it("keeps one generation's state in memory apart from another's without a backing store", () => {
 		const one = createPrStorage({ key, generation: "g1" }, null);
-		one.storage.set("reviewed", ["h1"]);
+		one.storage.set("reviewed", { h1: true });
 		one.follow({ key, generation: "g2" });
 		expect(one.storage.get("reviewed")).toBeUndefined();
 	});
@@ -69,16 +73,16 @@ describe("storage", () => {
 
 	it("keeps the state of a PR as one JSON object", () => {
 		const storage = createStorage("k");
-		storage.set("reviewed", ["a", "b"]);
+		storage.set("reviewed", { a: true, b: true });
 		storage.set("tab", "notes");
 		storage.set("zooms", { g: 1.5 });
 		expect(JSON.parse(localStorage.getItem("k") ?? "")).toEqual({
-			reviewed: ["a", "b"],
+			reviewed: { a: true, b: true },
 			tab: "notes",
 			zooms: { g: 1.5 },
 		});
 		const again = createStorage("k");
-		expect(again.get("reviewed")).toEqual(["a", "b"]);
+		expect(again.get("reviewed")).toEqual({ a: true, b: true });
 		expect(again.get("tab")).toBe("notes");
 		expect(again.get("folds")).toBeUndefined();
 	});
@@ -102,13 +106,13 @@ describe("storage", () => {
 	it("writes only its own name over what another tab stored since", () => {
 		const one = createStorage("k");
 		const two = createStorage("k");
-		one.set("reviewed", ["h1"]);
+		one.set("reviewed", { h1: true });
 		two.set("tab", "notes");
-		expect(two.get("reviewed")).toEqual(["h1"]);
-		two.set("reviewed", ["h1", "h2"]);
+		expect(two.get("reviewed")).toEqual({ h1: true });
+		two.set("reviewed", { h1: true, h2: true });
 		one.set("folds", { f: true });
 		expect(JSON.parse(localStorage.getItem("k") ?? "")).toEqual({
-			reviewed: ["h1", "h2"],
+			reviewed: { h1: true, h2: true },
 			tab: "notes",
 			folds: { f: true },
 		});
@@ -126,8 +130,8 @@ describe("storage", () => {
 			},
 		};
 		const storage = createStorage("k", backing);
-		storage.set("reviewed", ["h1"]);
-		expect(storage.get("reviewed")).toEqual(["h1"]);
+		storage.set("reviewed", { h1: true });
+		expect(storage.get("reviewed")).toEqual({ h1: true });
 		expect(storage.get("tab")).toBe("stored");
 	});
 

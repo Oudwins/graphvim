@@ -54,11 +54,14 @@ in
         {
           keys.review."review.toggleReviewed" = [ "X" ];
           keys.inbox."inbox.help" = [ "g?" ];
+          files = [ { match = "\\.lock$"; reviewed = true; } ];
+          repos."acme/*".files = [ { match = "^vendor/"; } ];
         }
       '';
       description = ''
         The config file, written to $XDG_CONFIG_HOME/graphvim/config.json
-        when not empty. keys sets the pages' keys (see the README).
+        when not empty. keys sets the pages' keys, files and repos the files
+        a PR's page starts folded (see the README).
       '';
     };
   };

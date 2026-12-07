@@ -260,7 +260,7 @@ describe("Review", () => {
 		expect(
 			cursor(root)?.closest("[data-hunk]")?.getAttribute("data-hunk"),
 		).toBe("h2");
-		expect(values.reviewed).toEqual(["h1"]);
+		expect(values.reviewed).toEqual({ h1: true });
 		await press("[", "u");
 		expect(
 			cursor(root)?.closest("[data-hunk]")?.getAttribute("data-hunk"),
@@ -350,12 +350,12 @@ describe("Review", () => {
 		const status = () =>
 			root.querySelector(".gv-statusline-right")?.textContent;
 		// The other tab marks h2 before this page has heard of it.
-		values.reviewed = ["h2"];
+		values.reviewed = { h2: true };
 		await press("]", "u", "x");
-		expect(values.reviewed).toEqual(["h2", "h1"]);
+		expect(values.reviewed).toEqual({ h2: true, h1: true });
 		expect(status()).toBe("2/2 reviewed");
 
-		values.reviewed = [];
+		values.reviewed = {};
 		changed();
 		await settle();
 		expect(status()).toBe("0/2 reviewed");
@@ -393,7 +393,7 @@ describe("Review", () => {
 		expect(cursor(root)?.getAttribute("data-hunk")).toBe("h1");
 		expect(cursor(root)?.classList).toContain("gv-line");
 		// The other tab marks h1 reviewed, which folds it here.
-		values.reviewed = ["h1"];
+		values.reviewed = { h1: true };
 		changed();
 		await settle();
 		expect(cursor(root)?.classList).toContain("gv-hunk-head");
@@ -430,7 +430,7 @@ describe("Review", () => {
 		await settle();
 		await press("]", "u", "j", "V", "j");
 		expect(root.querySelectorAll("[data-visual]")).toHaveLength(2);
-		values.reviewed = ["h1"];
+		values.reviewed = { h1: true };
 		changed();
 		await settle();
 		expect(root.querySelectorAll("[data-visual]")).toHaveLength(0);
@@ -693,7 +693,7 @@ describe("Review", () => {
 		textarea.value = "half a thought";
 		textarea.dispatchEvent(new Event("input", { bubbles: true }));
 		// Another browser tab marks h1 reviewed, which folds it here.
-		values.reviewed = ["h1"];
+		values.reviewed = { h1: true };
 		changed();
 		await settle();
 		expect(textarea.closest("[hidden]")).not.toBeNull();
@@ -1200,7 +1200,7 @@ describe("the config file's keys", () => {
 		await press("]", "u", "x");
 		expect(values.reviewed).toBeUndefined();
 		await press("X");
-		expect(values.reviewed).toEqual(["h1"]);
+		expect(values.reviewed).toEqual({ h1: true });
 		const first = root.querySelector(".gv-main [data-vim-stop]");
 		await press("j", "g", "g");
 		expect(cursor(root)).not.toBe(first);

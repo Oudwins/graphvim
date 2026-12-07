@@ -56,6 +56,7 @@ vi.mock("../api/client.ts", () => ({
 vi.mock("../host/events.ts", () => ({ connectEvents: () => () => {} }));
 vi.mock("../host/engines.ts", () => ({ liveEngines: () => ({}) }));
 vi.mock("@graphvim/review", () => ({
+	configureFiles: () => ({ forRepo: () => undefined }),
 	REVIEW_BINDINGS: [],
 	Review: (props: { host: Host }) => (
 		<>

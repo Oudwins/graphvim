@@ -9,6 +9,7 @@ import type {
 	SubmitReviewInput,
 } from "@graphvim/protocol";
 import type { Keymap } from "@graphvim/vim";
+import type { FileRules } from "./files.ts";
 
 // Markdown, highlighting, graph layout and signature diffs, computed outside
 // the surface (a worker when live, a precomputed table in an exported file).
@@ -57,10 +58,11 @@ export type Mutations = {
 
 // Per-PR UI state the surface keeps between visits.
 export type UiState = {
-	// Ids of the hunks marked reviewed. The server keeps a hunk's id while its
+	// Hunk id → reviewed, for hunks the user marked; any other hunk follows
+	// its file's rule (see files.ts). The server keeps a hunk's id while its
 	// content stays the same and never reuses one, so a mark lasts until the
 	// hunk changes.
-	reviewed: string[];
+	reviewed: Record<string, boolean>;
 	// Fold key → folded, for folds the user changed.
 	folds: Record<string, boolean>;
 	// Active tab id.
@@ -109,4 +111,7 @@ export type Host = {
 	// The keys from the config file, by group (vim, review, graph), and why
 	// they were not used. Absent: every key is the default (an exported file).
 	keys?: Keymap;
+	// The config file's rules for this PR's files. Absent: only the built-in
+	// one, which folds test files.
+	files?: FileRules;
 };

@@ -41,6 +41,7 @@ vi.mock("../export/download.ts", () => ({
 	},
 }));
 vi.mock("@graphvim/review", () => ({
+	configureFiles: () => ({ forRepo: () => undefined }),
 	REVIEW_BINDINGS: [],
 	Review: (props: { host: Host }) => (
 		<>

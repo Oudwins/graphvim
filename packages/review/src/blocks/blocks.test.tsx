@@ -2,6 +2,7 @@ import type { Block, Hunk, Snapshot } from "@graphvim/protocol";
 import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { fileRules } from "../files.ts";
 import type { Engines, Host, Storage, UiState } from "../host.ts";
 import { Review } from "../Review.tsx";
 
@@ -680,6 +681,44 @@ describe("diff", () => {
 		await press("Enter");
 		expect(folded(line("h3"))).toBe(false);
 		expect(values.folds?.["one/diff/src/a.test.ts:h3"]).toBe(false);
+	});
+
+	it("folds files and counts hunks reviewed by the config file's rules, under the user's marks", async () => {
+		const files = fileRules([
+			[
+				{ match: "^src/b\\.ts$", reviewed: true },
+				{ match: "\\.test\\.ts$", fold: false },
+			],
+		]);
+		const diff: Block[] = [
+			{
+				id: "diff",
+				type: "diff",
+				hunks: ["h1", "h2", "h3"],
+				folded: [],
+				files: [],
+			},
+		];
+		const { root } = mount(diff, "", {}, {}, { files });
+		await settle();
+		const line = (id: string) =>
+			root.querySelector(`.gv-line[data-hunk="${id}"]`);
+		expect(folded(line("h1"))).toBe(false);
+		expect(folded(line("h2"))).toBe(true);
+		expect(folded(line("h3"))).toBe(false);
+		expect(root.querySelector(".gv-diff-head")?.textContent).toBe(
+			"1/3 hunks reviewed",
+		);
+		expect(root.querySelector(".gv-statusline-right")?.textContent).toBe(
+			"1/3 reviewed",
+		);
+
+		// The user unmarked it: their mark wins over the rule.
+		const marked = mount(diff, "", {}, { reviewed: { h2: false } }, { files });
+		await settle();
+		expect(marked.root.querySelector(".gv-diff-head")?.textContent).toBe(
+			"0/3 hunks reviewed",
+		);
 	});
 
 	it("names each hunk by its range under its file's head, not by the path again", async () => {
