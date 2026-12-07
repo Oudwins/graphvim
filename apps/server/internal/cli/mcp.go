@@ -203,6 +203,22 @@ func (a *app) daemon(method, path, token string, body any) (string, bool) {
 	return string(pretty), false
 }
 
+// withSchema is a tab or block the agent wrote as the CLI takes its file:
+// with the "$schema" key that file needs, which is for editors and not
+// for the agent to know. Anything that is not an object goes as it is,
+// for the CLI to refuse.
+func withSchema(raw json.RawMessage, schema api.FileSchema) string {
+	var v map[string]json.RawMessage
+	if json.Unmarshal(raw, &v) != nil || v == nil {
+		return string(raw)
+	}
+	if _, ok := v["$schema"]; !ok {
+		v["$schema"], _ = json.Marshal(schema.ID)
+	}
+	out, _ := json.Marshal(v)
+	return string(out)
+}
+
 // args decodes a tool's arguments into v, failing the call when they do
 // not fit.
 func args[T any](in json.RawMessage, run func(T) (string, bool)) (string, bool) {
@@ -315,7 +331,7 @@ var mcpTools = []mcpTool{
 			return args(in, func(v struct {
 				Tab json.RawMessage `json:"tab"`
 			}) (string, bool) {
-				return a.cli(string(v.Tab), "tab", "put", pr, "-")
+				return a.cli(withSchema(v.Tab, api.TabSchema), "tab", "put", pr, "-")
 			})
 		},
 	},
@@ -343,7 +359,7 @@ var mcpTools = []mcpTool{
 				if v.Position != nil {
 					cmd = append(cmd, "--position", strconv.Itoa(*v.Position))
 				}
-				return a.cli(string(v.Block), cmd...)
+				return a.cli(withSchema(v.Block, api.BlockSchema), cmd...)
 			})
 		},
 	},

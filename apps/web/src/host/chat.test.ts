@@ -10,7 +10,7 @@ vi.mock("../api/client.ts", () => ({
 	interrupt: async (...args: unknown[]) =>
 		void calls.push(["interrupt", ...args]),
 	setAgent: async (...args: unknown[]) => void calls.push(["agent", ...args]),
-	putTab: async (...args: unknown[]) => void calls.push(["tab", ...args]),
+	pin: async (...args: unknown[]) => void calls.push(["tab", ...args]),
 }));
 const { createLiveChatHost } = await import("./chat.ts");
 

@@ -7,7 +7,7 @@ import type {
 	Config,
 	Health,
 	Inbox,
-	PutTabInput,
+	PinInput,
 	ResolveThreadInput,
 	Snapshot,
 	SnoozeInput,
@@ -134,10 +134,11 @@ export const attach = async (pr: PrRef, file: File) => {
 	return url;
 };
 
-// Doc writes: a tab put as the CLI puts it (gP), and a version of a tab's
-// history put back (undo, redo). The document arrives as a `doc` event.
-export const putTab = (pr: PrRef, tab: string, input: PutTabInput) =>
-	write("PUT", prRoute(pr, "tabs", tab), input);
+// Doc writes: an answer of the chat put as a tab (gP), and a version of a
+// tab's history put back (undo, redo). The document arrives as a `doc`
+// event.
+export const pin = (pr: PrRef, tab: string, input: PinInput) =>
+	write("PUT", prRoute(pr, "chat", "pins", tab), input);
 export const showVersion = (pr: PrRef, tab: string, input: VersionInput) =>
 	write("PUT", prRoute(pr, "tabs", tab, "version"), input);
 

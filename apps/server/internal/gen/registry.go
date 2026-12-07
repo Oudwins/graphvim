@@ -177,6 +177,7 @@ func DefaultRegistry() *Registry {
 	reg.Register("TurnInput", "chat", reflect.TypeOf(api.TurnInput{}), nil)
 	reg.Register("AgentInput", "chat", reflect.TypeOf(api.AgentInput{}), nil)
 	reg.Register("VersionInput", "chat", reflect.TypeOf(api.VersionInput{}), nil)
+	reg.Register("PinInput", "chat", reflect.TypeOf(api.PinInput{}), nil)
 	reg.Register("Agents", "chat", reflect.TypeOf(api.Agents{}), nil)
 
 	reg.RegisterBlocks()

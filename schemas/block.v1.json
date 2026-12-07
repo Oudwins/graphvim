@@ -528,6 +528,38 @@
       ],
       "type": "object"
     },
+    "html": {
+      "additionalProperties": false,
+      "properties": {
+        "$schema": {
+          "const": "https://raw.githubusercontent.com/Oudwins/graphvim/master/schemas/block.v1.json"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "html": {
+          "maxLength": 262144,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "description": "Block id, unique in the doc. Generated when left out.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "const": "html"
+        }
+      },
+      "required": [
+        "$schema",
+        "type",
+        "html"
+      ],
+      "type": "object"
+    },
     "interfaces": {
       "additionalProperties": false,
       "properties": {
@@ -985,6 +1017,9 @@
     },
     {
       "$ref": "#/$defs/highlights"
+    },
+    {
+      "$ref": "#/$defs/html"
     },
     {
       "$ref": "#/$defs/interfaces"

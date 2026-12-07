@@ -215,6 +215,12 @@ func TestChatEndToEnd(t *testing.T) {
 		t.Fatalf("undo left the block:\n%s", stdout)
 	}
 
+	// gP puts an answer's blocks as a tab, ids given by the store.
+	code, body = c.page("PUT", "/api/pr/acme/widgets/7/chat/pins/chat-t1", `{"title":"Pinned","blocks":[{"id":"","type":"prose","markdown":"pinned"}]}`)
+	if code != http.StatusOK || !strings.Contains(body, `"title":"Pinned"`) {
+		t.Fatalf("pin: %d %s", code, body)
+	}
+
 	// Another token, or none, reaches no chat.
 	for _, auth := range []string{"", "Bearer nope"} {
 		if code, _ := c.page("GET", "/api/mcp/context", "", "Authorization", auth); code != http.StatusForbidden {

@@ -24,6 +24,7 @@ func registerChat(mux *http.ServeMux, h *handlers) {
 	mux.HandleFunc("POST "+prPath+"/chat/interrupt", h.chatInterrupt)
 	mux.HandleFunc("PUT "+prPath+"/chat/agent", h.chatAgent)
 	mux.HandleFunc("PUT "+prPath+"/tabs/{tab}/version", h.tabVersion)
+	mux.HandleFunc("PUT "+prPath+"/chat/pins/{tab}", h.pin)
 	// What the agent's graphvim MCP server asks: the PR is the one its
 	// session's token names.
 	mux.HandleFunc("GET /api/mcp/context", h.mcpContext)
@@ -165,6 +166,42 @@ func (h *handlers) tabVersion(w http.ResponseWriter, r *http.Request) {
 	err := decodeStrict(r.Body, &in)
 	h.write(w, r, err, func(s *doc.Store) error {
 		return s.ShowVersion(r.PathValue("tab"), in.Version)
+	})
+}
+
+// PinInput is the body of PUT .../chat/pins/{tab}: an answer of the chat
+// put as a tab (gP). It is the page's write, not a file an editor checks,
+// so it has no "$schema".
+type PinInput struct {
+	Title  string          `json:"title"`
+	Blocks []catalog.Block `json:"blocks"`
+}
+
+// UnmarshalJSON dispatches blocks through the catalog.
+func (in *PinInput) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Title  string            `json:"title"`
+		Blocks []json.RawMessage `json:"blocks"`
+	}
+	if err := catalog.DecodeStrict(data, &raw); err != nil {
+		return err
+	}
+	blocks, issues := catalog.UnmarshalBlocks(raw.Blocks)
+	if len(issues) > 0 {
+		for i := range issues {
+			issues[i].Path = "blocks" + issues[i].Path
+		}
+		return issues
+	}
+	in.Title, in.Blocks = raw.Title, blocks
+	return nil
+}
+
+func (h *handlers) pin(w http.ResponseWriter, r *http.Request) {
+	var in PinInput
+	err := json.NewDecoder(r.Body).Decode(&in)
+	h.write(w, r, err, func(s *doc.Store) error {
+		return s.PutTab(doc.Tab{ID: r.PathValue("tab"), Title: in.Title, Blocks: in.Blocks}, -1)
 	})
 }
 

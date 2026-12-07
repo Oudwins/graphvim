@@ -81,6 +81,11 @@ export type VersionInput = {
   version: number;
 };
 
+export type PinInput = {
+  title: string;
+  blocks: Block[];
+};
+
 export type Agents = {
   harnesses: string[];
   error?: string;
