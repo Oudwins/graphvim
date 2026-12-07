@@ -7,7 +7,7 @@ import { type ExportStatus, exportReview } from "../export/download.ts";
 import { liveEngines } from "./engines.ts";
 import { connectEvents } from "./events.ts";
 import { imageMarkdown } from "./markdown.ts";
-import { applyDoc } from "./snapshot.ts";
+import { applyDoc, keepSame } from "./snapshot.ts";
 import { createPrStorage } from "./storage.ts";
 
 // The host for one PR against the daemon: the snapshot fetched by the route,
@@ -65,7 +65,7 @@ export function createLiveHost(
 				fetching = false;
 				failed = 0;
 				for (const take of withdraw.splice(0)) take?.();
-				setSnapshot(next);
+				setSnapshot((current) => keepSame(current, next));
 				follow(next.pr);
 				if (open) setConnection("live");
 			},

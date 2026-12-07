@@ -872,15 +872,17 @@ export function Inbox(props: { host: InboxHost }) {
 						</Show>
 					}
 				>
-					<For each={shown()}>
+					{/* Keyed by id, not by object: every read brings new objects,
+					    and its rows are updated in place, not built again. */}
+					<For each={shown()} keyed={(section) => section.id}>
 						{(section, i) => (
 							<>
 								<Show when={i()}>
 									<Blank />
 								</Show>
 								<SectionView
-									section={section}
-									folded={isFolded(section.id)}
+									section={section()}
+									folded={isFolded(section().id)}
 									filter={filter()}
 									viewer={viewer()}
 									now={now()}
@@ -1029,10 +1031,10 @@ function SectionView(props: {
 						/>
 					}
 				>
-					<For each={props.section.prs}>
+					<For each={props.section.prs} keyed={prKey}>
 						{(pr) => (
 							<Row
-								pr={pr}
+								pr={pr()}
 								section={id()}
 								viewer={props.viewer}
 								now={props.now}

@@ -142,6 +142,16 @@ describe("the live host's refetch", () => {
 		expect(title()).toBe("fetched");
 	});
 
+	it("keeps the current parts a fetched document has unchanged", async () => {
+		const { host, title } = setup();
+		handlers.base({ diff: "new" });
+		requests[0]?.resolve(structuredClone(titled("fetched")));
+		await settle();
+		expect(title()).toBe("fetched");
+		expect(host.snapshot().tabs).toBe(snapshot.tabs);
+		expect(host.snapshot().hunks).toBe(snapshot.hunks);
+	});
+
 	it("does not let a refetch asked before a doc event overwrite it, and asks again", async () => {
 		const { title } = setup();
 		handlers.base({ diff: "new" });

@@ -34,14 +34,21 @@ type Inspected = { block: string; node: string; type?: string };
 // from the caller, so the views can render nested blocks through this state
 // without importing their own registry.
 export function createReviewState(host: Host, views: BlockViews) {
+	// The snapshot's parts, each read through a memo of its own: a new
+	// snapshot that keeps a part's object (the host keeps unchanged ones)
+	// re-runs nothing built from that part, so its views keep their elements.
+	const docHunks = createMemo(() => host.snapshot().hunks);
+	const docFiles = createMemo(() => host.snapshot().files);
+	const docTabs = createMemo(() => host.snapshot().tabs);
+	const docIssues = createMemo(() => host.snapshot().issues);
 	const hunks = createMemo(
-		() => new Map(host.snapshot().hunks.map((hunk) => [hunk.id, hunk])),
+		() => new Map(docHunks().map((hunk) => [hunk.id, hunk])),
 	);
 	const files = createMemo(
-		() => new Map(host.snapshot().files.map((file) => [file.path, file])),
+		() => new Map(docFiles().map((file) => [file.path, file])),
 	);
 	const anchored = createMemo(() =>
-		anchorThreads(host.live()?.threads ?? [], host.snapshot().hunks),
+		anchorThreads(host.live()?.threads ?? [], docHunks()),
 	);
 
 	const [reviewed, setReviewed] = createSignal<ReadonlySet<string>>(
@@ -73,7 +80,9 @@ export function createReviewState(host: Host, views: BlockViews) {
 	const [tab, setTab] = createSignal(
 		() => host.storage.get("tab") ?? host.snapshot().tabs[0]?.id ?? "",
 	);
-	const tabs = createMemo(() => visibleTabs(host.snapshot()));
+	const tabs = createMemo(() =>
+		visibleTabs({ tabs: docTabs(), issues: docIssues() }),
+	);
 	// The tab shown: the chosen one, or the first when that one is gone or
 	// hidden.
 	const activeIndex = createMemo(() =>

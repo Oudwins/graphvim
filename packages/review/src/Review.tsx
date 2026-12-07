@@ -8,7 +8,7 @@ import {
 	Prompt,
 	Statusline,
 } from "@graphvim/ui";
-import { createEngine } from "@graphvim/vim";
+import { createEngine, type Engine } from "@graphvim/vim";
 import { For, type JSX, Show } from "@solidjs/web";
 import {
 	createEffect,
@@ -59,10 +59,15 @@ const reviewLabels = {
 
 // The review surface for one PR: header, tabs, the active tab's blocks,
 // status line, command line, palette and help, driven by the vim engine.
-export function Review(props: { host: Host }) {
+// `onEngine` gets the engine once it is mounted, for keys and commands of a
+// caller's own (the agent chat prototype); what it returns runs on unmount.
+export function Review(props: {
+	host: Host;
+	onEngine?: (engine: Engine) => (() => void) | undefined;
+}) {
 	return (
 		<ReviewProvider host={props.host}>
-			<Surface />
+			<Surface onEngine={props.onEngine} />
 		</ReviewProvider>
 	);
 }
@@ -74,7 +79,9 @@ export function ReviewProvider(props: { host: Host; children: JSX.Element }) {
 	return <ReviewContext value={review}>{props.children}</ReviewContext>;
 }
 
-function Surface() {
+function Surface(props: {
+	onEngine?: (engine: Engine) => (() => void) | undefined;
+}) {
 	const review = useReview();
 	const host = review.host;
 	const [help, setHelp] = createSignal(false);
@@ -315,7 +322,9 @@ function Surface() {
 		engine.mount();
 		enterTab();
 		prerender();
+		const offEngine = props.onEngine?.(engine);
 		return () => {
+			offEngine?.();
 			clearTimeout(pending);
 			commands.dispose();
 			for (const fn of undo) fn?.();

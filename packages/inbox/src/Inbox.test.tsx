@@ -355,6 +355,23 @@ describe("refreshes", () => {
 		expect(at()).toBe(key(a[2] as InboxPR));
 	});
 
+	it("update the rows in place: a read of new objects keeps every line's element", async () => {
+		const { answer, root } = await mount(base());
+		const before = [...root.querySelectorAll(".gv-inbox-buf > *")];
+		const next: InboxData = structuredClone({
+			...base(),
+			fetchedAt: "2026-12-03T14:01:00Z",
+		});
+		const first = next.groups[0]?.prs[0];
+		if (first) first.title = "Renamed";
+		answer(next);
+		await press("R");
+		const after = [...root.querySelectorAll(".gv-inbox-buf > *")];
+		expect(after).toHaveLength(before.length);
+		expect(after.every((el, i) => el === before[i])).toBe(true);
+		expect(root.querySelector(".ln.pr .ttl")?.textContent).toBe("Renamed");
+	});
+
 	it("put the cursor on the nearest row when its PR left", async () => {
 		const { answer } = await mount(base());
 		await press("j");

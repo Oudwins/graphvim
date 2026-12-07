@@ -1,5 +1,6 @@
 import type { Snapshot } from "@graphvim/protocol";
 import { Review } from "@graphvim/review";
+import type { Engine } from "@graphvim/vim";
 import { Show } from "@solidjs/web";
 import {
 	createFileRoute,
@@ -12,6 +13,11 @@ import * as api from "../../../../api/client.ts";
 import { Page } from "../../../../components/Page.tsx";
 import type { ExportStatus } from "../../../../export/download.ts";
 import { createLiveHost } from "../../../../host/live.ts";
+import {
+	AgentChatPrototype,
+	createOverlay,
+	validateVariantSearch,
+} from "../../../../prototype/agent-chat/index.tsx";
 
 export const Route = createFileRoute("/pr/$owner/$repo/$number")({
 	// The page builds its host from a document it reads once per visit and
@@ -19,6 +25,8 @@ export const Route = createFileRoute("/pr/$owner/$repo/$number")({
 	// a visit in progress never reloads it behind the host's back. The route
 	// has no loader: the frame shows at once, whatever the daemon takes.
 	remountDeps: ({ params }) => params,
+	// PROTOTYPE: ?variant=A..D shows an agent chat (dev builds only).
+	validateSearch: validateVariantSearch,
 	component: PrPage,
 });
 
@@ -116,6 +124,13 @@ function PrView(props: { initial: Snapshot }) {
 		};
 	});
 
+	// PROTOTYPE: the agent chat variants, on the page's engine.
+	const search = Route.useSearch();
+	const navigateSearch = Route.useNavigate();
+	const [engine, setEngine] = createSignal<Engine>();
+	// The agent's draft tabs laid over the document (dev builds only).
+	const proto = import.meta.env.DEV ? createOverlay(host) : undefined;
+
 	createEffect(
 		() => host.snapshot().pr,
 		(pr) => {
@@ -125,7 +140,21 @@ function PrView(props: { initial: Snapshot }) {
 
 	return (
 		<>
-			<Review host={host} />
+			<Review
+				host={proto?.host ?? host}
+				onEngine={(e) => {
+					setEngine(() => e);
+					return () => setEngine(undefined);
+				}}
+			/>
+			<Show when={import.meta.env.DEV}>
+				<AgentChatPrototype
+					variant={search().variant}
+					overlay={proto}
+					engine={engine()}
+					onVariant={(variant) => navigateSearch({ search: { variant } })}
+				/>
+			</Show>
 			<Show when={exporting()}>
 				<div class="fixed right-4 bottom-10 z-10 flex items-start gap-3 rounded border border-[var(--gv-border)] bg-[var(--gv-bg-raised)] px-3 py-2 text-sm shadow">
 					<output>{exporting()}</output>
