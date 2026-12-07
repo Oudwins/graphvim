@@ -18,7 +18,8 @@ export type {
 } from "./host.ts";
 export { REVIEW_BINDINGS } from "./keys.ts";
 export { Review, ReviewProvider } from "./Review.tsx";
-export { progress, visibleTabs } from "./state.ts";
+export { changedBlocks, progress, visibleTabs } from "./state.ts";
 export { CommentEditor } from "./threads/Editor.tsx";
 export { commitOid } from "./threads/logic.ts";
 export { ThreadView } from "./threads/Thread.tsx";
+export { cursorContext } from "./where.ts";

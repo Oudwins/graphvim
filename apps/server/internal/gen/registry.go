@@ -5,6 +5,7 @@ import (
 
 	z "github.com/Oudwins/zog"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/agents"
 	"github.com/Oudwins/graphvim/apps/server/internal/api"
 	"github.com/Oudwins/graphvim/apps/server/internal/catalog"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/all"
@@ -86,6 +87,24 @@ var (
 	})
 )
 
+// Schemas for the agent chat's enums.
+var (
+	chatEventSchema = z.Struct(z.Shape{
+		"type":   z.String().OneOf([]string{agents.EventChat, agents.EventTurnStarted, agents.EventItemStarted, agents.EventItemDelta, agents.EventItemUpdated, agents.EventItemCompleted, agents.EventTurnEnded}),
+		"status": z.String().OneOf([]string{"", agents.TurnCompleted, agents.TurnInterrupted, agents.TurnFailed}),
+	})
+	chatStateSchema = z.Struct(z.Shape{
+		"status": z.String().OneOf([]string{agents.StatusIdle, agents.StatusRunning, agents.StatusFailed}),
+	})
+	chatItemSchema = z.Struct(z.Shape{
+		"kind":   z.String().OneOf([]string{agents.KindText, agents.KindReasoning, agents.KindPlan, agents.KindTool, agents.KindBlocks, agents.KindCite}),
+		"status": z.String().OneOf([]string{"", agents.ToolPending, agents.ToolInProgress, agents.ToolCompleted, agents.ToolFailed}),
+	})
+	citeSchema = z.Struct(z.Shape{
+		"side": z.String().OneOf(diffSide),
+	})
+)
+
 // DefaultRegistry is every type written to packages/protocol/src. Add a
 // type with one Register call; a new group name adds a new <group>.gen.ts.
 func DefaultRegistry() *Registry {
@@ -101,6 +120,8 @@ func DefaultRegistry() *Registry {
 	reg.Register("Doc", "doc", reflect.TypeOf(doc.Doc{}), nil)
 	reg.Register("Snapshot", "doc", reflect.TypeOf(doc.Snapshot{}), nil)
 	reg.Register("SnapshotIssue", "doc", reflect.TypeOf(doc.SnapshotIssue{}), nil)
+	reg.Register("TabHistory", "doc", reflect.TypeOf(doc.TabHistory{}), nil)
+	reg.Register("TabVersion", "doc", reflect.TypeOf(doc.TabVersion{}), nil)
 
 	reg.Register("Ref", "blocks", reflect.TypeOf(catalog.Ref{}), catalog.RefSchema())
 	reg.Register("Code", "blocks", reflect.TypeOf(catalog.Code{}), catalog.CodeSchema())
@@ -143,6 +164,20 @@ func DefaultRegistry() *Registry {
 	reg.Register("Snooze", "inbox", reflect.TypeOf(inbox.Snooze{}), snoozeSchema)
 	reg.Register("Woke", "inbox", reflect.TypeOf(inbox.Woke{}), wokeSchema)
 	reg.Register("SnoozeInput", "inbox", reflect.TypeOf(inbox.SnoozeInput{}), snoozeSchema)
+
+	// The agent chat: GET .../chat/events streams ChatEvents; the bodies of
+	// its routes; GET /api/agents.
+	reg.Register("ChatEvent", "chat", reflect.TypeOf(agents.Event{}), chatEventSchema)
+	reg.Register("ChatState", "chat", reflect.TypeOf(agents.ChatState{}), chatStateSchema)
+	reg.Register("ChatItem", "chat", reflect.TypeOf(agents.Item{}), chatItemSchema)
+	reg.Register("ChatModel", "chat", reflect.TypeOf(agents.Model{}), nil)
+	reg.Register("PlanStep", "chat", reflect.TypeOf(agents.PlanStep{}), nil)
+	reg.Register("TurnContext", "chat", reflect.TypeOf(agents.TurnContext{}), nil)
+	reg.Register("Cite", "chat", reflect.TypeOf(agents.Cite{}), citeSchema)
+	reg.Register("TurnInput", "chat", reflect.TypeOf(api.TurnInput{}), nil)
+	reg.Register("AgentInput", "chat", reflect.TypeOf(api.AgentInput{}), nil)
+	reg.Register("VersionInput", "chat", reflect.TypeOf(api.VersionInput{}), nil)
+	reg.Register("Agents", "chat", reflect.TypeOf(api.Agents{}), nil)
 
 	reg.RegisterBlocks()
 	return reg

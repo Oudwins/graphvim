@@ -2,7 +2,7 @@
 // Source: api types from apps/server.
 
 import type { Block } from "./blocks.gen";
-import type { File, Hunk, PrKey, SnapshotIssue, SnapshotPr, Tab } from "./doc.gen";
+import type { File, Hunk, PrKey, SnapshotIssue, SnapshotPr, Tab, TabHistory } from "./doc.gen";
 
 export type Live = {
   viewer: string;
@@ -131,6 +131,7 @@ export type DocEvent = {
   sources: { [key: string]: string[] };
   issues: SnapshotIssue[];
   stale: boolean;
+  history?: { [key: string]: TabHistory };
 };
 
 export type BaseEvent = {

@@ -71,6 +71,8 @@ export function createReviewState(host: Host, views: BlockViews) {
 	const [notes, setNotes] = createSignal<Readonly<Record<string, string>>>({});
 	const [inspected, setInspected] = createSignal<Inspected | null>(null);
 	const [pinned, setPinned] = createSignal(false);
+	// The tab shown as it was before its last change (gb), if any.
+	const [comparing, setComparing] = createSignal<string | null>(null);
 	// The editor that takes focus when it mounts, and the selection it gets:
 	// one being opened, or one that had focus when an update re-rendered it.
 	// Any other editor mounting (re-rendered by a new document) leaves focus
@@ -215,6 +217,10 @@ export function createReviewState(host: Host, views: BlockViews) {
 		closeInspector: () => setInspected(null),
 		pinned,
 		setPinned,
+
+		history: (tab: string) => host.snapshot().history?.[tab],
+		comparing,
+		setComparing,
 	};
 }
 

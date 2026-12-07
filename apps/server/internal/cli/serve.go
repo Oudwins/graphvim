@@ -8,11 +8,13 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/agents"
 	"github.com/Oudwins/graphvim/apps/server/internal/api"
 	"github.com/Oudwins/graphvim/apps/server/internal/assets"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
@@ -24,9 +26,9 @@ import (
 )
 
 // newHandler builds the daemon's whole HTTP handler for a listener on port.
-func newHandler(port string, w *watch.Manager, stores *prs.Stores, in *inbox.Service) http.Handler {
+func newHandler(port string, w *watch.Manager, stores *prs.Stores, in *inbox.Service, ag *agents.Manager) http.Handler {
 	mux := http.NewServeMux()
-	deps := api.Deps{Watch: w, Registry: stores, PRs: stores, Inbox: in, Version: Version}
+	deps := api.Deps{Watch: w, Registry: stores, PRs: stores, Inbox: in, Agents: ag, Version: Version}
 	api.Register(mux, deps)
 	w.AfterRefresh = api.RefreshBase(deps)
 	stores.Announce = api.Announce(deps)
@@ -61,7 +63,9 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 		// address need the port bound.
 		port = strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 		addr := net.JoinHostPort(host, port)
-		srv := &http.Server{Handler: newHandler(port, w, stores, in), ReadHeaderTimeout: 10 * time.Second}
+		ag := newAgents(root, addr, stores)
+		defer ag.Close()
+		srv := &http.Server{Handler: newHandler(port, w, stores, in, ag), ReadHeaderTimeout: 10 * time.Second}
 		in.Prefetch()
 		go w.Poll(ctx)
 		go func() {
@@ -76,5 +80,34 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 			return err
 		}
 		return nil
+	}
+}
+
+// newAgents is the daemon's chat manager: each PR's chat beside its doc,
+// the harnesses the config file names, the agent working in the PR's
+// review worktree, and this binary's `mcp` command as the agent's graphvim
+// tools, reaching the daemon on addr.
+func newAgents(root, addr string, stores *prs.Stores) *agents.Manager {
+	return &agents.Manager{
+		Dir:        func(pr paths.PR) string { return paths.PRDir(root, pr) },
+		Config:     func() (agents.Config, error) { return agents.LoadConfig(paths.Config()) },
+		NewHarness: func(name string, h agents.HarnessConfig) agents.Harness { return newHarness(name, h) },
+		Workdir:    stores.Worktree,
+		MCP: func(pr paths.PR, token string) agents.MCPServer {
+			exe, err := os.Executable()
+			if err != nil {
+				exe = "graphvim"
+			}
+			return agents.MCPServer{
+				Name:    "graphvim",
+				Command: exe,
+				Args:    []string{"mcp"},
+				Env: map[string]string{
+					"GRAPHVIM_ADDR":       addr,
+					"GRAPHVIM_PR":         fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number),
+					"GRAPHVIM_CHAT_TOKEN": token,
+				},
+			}
+		},
 	}
 }

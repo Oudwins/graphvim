@@ -155,6 +155,7 @@ export function createLiveHost(
 					throw new Error(`${file.name}: only images can be attached`);
 				return imageMarkdown(file.name, await api.attach(pr, file));
 			},
+			showVersion: (tab, version) => api.showVersion(pr, tab, { version }),
 		},
 		download: () => {
 			exportReview(host, liveEngines(), onExport);

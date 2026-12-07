@@ -12,6 +12,7 @@ import (
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/findings"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/graph"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/highlights"
+	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/html"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/interfaces"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/prose"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/pseudocode"

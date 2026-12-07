@@ -1,0 +1,26 @@
+{
+	"name": "@graphvim/chat",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./chat.css": "./src/chat.css"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@graphvim/protocol": "workspace:*",
+		"@graphvim/review": "workspace:*",
+		"@graphvim/ui": "workspace:*",
+		"@graphvim/vim": "workspace:*",
+		"@solidjs/web": "^2.0.3",
+		"solid-js": "^2.0.3"
+	},
+	"devDependencies": {
+		"@solidjs/vite-plugin": "^3.0.1",
+		"typescript": "^6.0.2",
+		"vite": "^8.0.0"
+	}
+}

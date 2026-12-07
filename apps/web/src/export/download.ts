@@ -44,7 +44,8 @@ export async function exportReview(
 		// The document and threads as they are now: an update that arrives
 		// while the tabs render is left out, so the file holds only what was
 		// rendered.
-		const snapshot = host.snapshot();
+		// The tabs' history stays on this machine: the file holds the tabs.
+		const { history: _, ...snapshot } = host.snapshot();
 		const live = host.live();
 		const { table, late } = await prerender(
 			{ ...host, snapshot: () => snapshot, live: () => live },

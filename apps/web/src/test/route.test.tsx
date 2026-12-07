@@ -15,6 +15,11 @@ import { snapshot } from "./fixtures.ts";
 let version = 0;
 let spelling: { owner: string; repo: string } | undefined;
 const streams: unknown[] = [];
+// The chat has its own stream and tests (packages/chat, host/chat.ts).
+vi.mock("../host/chat.ts", () => ({
+	createLiveChatHost: () => ({ host: {}, connect: () => () => {} }),
+}));
+vi.mock("@graphvim/chat", () => ({ Chat: () => null, CHAT_BINDINGS: [] }));
 vi.mock("../api/client.ts", () => ({
 	config: async () => ({ path: "/home/rin/.config/graphvim/config.json" }),
 	prs: async () => [],

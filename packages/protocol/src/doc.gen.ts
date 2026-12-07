@@ -98,6 +98,7 @@ export type Snapshot = {
   sources: { [key: string]: string[] };
   issues: SnapshotIssue[];
   stale: boolean;
+  history?: { [key: string]: TabHistory };
 };
 
 export type SnapshotIssue = {
@@ -105,4 +106,13 @@ export type SnapshotIssue = {
   block: string;
   path: string;
   message: string;
+};
+
+export type TabHistory = {
+  versions: TabVersion[];
+  shown: number;
+};
+
+export type TabVersion = {
+  tab?: Tab;
 };

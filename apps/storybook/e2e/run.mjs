@@ -2514,11 +2514,454 @@ check(
 	},
 );
 
+// The html block: the author's markup in a sandboxed frame.
+
+// Asks the fixture's script inside the frame what the sandbox let it do;
+// with grow, it first adds 300 px of content.
+const probe = (grow = false) =>
+	js(`new Promise((resolve) => {
+		const frame = document.querySelector(".gv-html iframe");
+		const on = (event) => {
+			if (event.source !== frame.contentWindow || !event.data?.probe) return;
+			removeEventListener("message", on);
+			resolve(event.data.probe);
+		};
+		addEventListener("message", on);
+		frame.contentWindow.postMessage({ probe: true, grow: ${grow} }, "*");
+	})`);
+const frameHeight = () =>
+	js(
+		`document.querySelector(".gv-html iframe").getBoundingClientRect().height`,
+	);
+
+check(
+	"html block: no network, no page, no storage; the page's theme",
+	async () => {
+		await page.open("blocks-html--default");
+		eq(
+			await js(
+				`document.querySelector(".gv-html iframe").getAttribute("sandbox")`,
+			),
+			"allow-scripts",
+			"sandbox",
+		);
+		const light = await probe();
+		eq(light.fetch, "blocked", "fetch");
+		eq(light.parent, "blocked", "parent.document");
+		eq(light.storage, "blocked", "localStorage");
+		eq(light.scheme, "light", "light scheme");
+		eq(light.background, "rgb(59, 91, 219)", "--gv-accent in light");
+		await js(`document.documentElement.dataset.theme = "dark"`);
+		await wait(100);
+		const dark = await probe();
+		eq(dark.scheme, "dark", "dark scheme after the switch");
+		eq(dark.background, "rgb(122, 162, 247)", "--gv-accent in dark");
+	},
+);
+
+check(
+	"html block: the frame follows its content's height, up to 70% of the window",
+	async () => {
+		await page.open("blocks-html--default");
+		await wait(200);
+		const before = await frameHeight();
+		ok(before > 120 && before < 260, `fits the chart: ${before}`);
+		await probe(true);
+		await wait(200);
+		const after = await frameHeight();
+		ok(
+			Math.abs(after - before - 300) < 4,
+			`grew by 300 px: ${before} -> ${after}`,
+		);
+		await page.open("blocks-html--fixed-height");
+		await wait(200);
+		eq(await frameHeight(), 300, "the height it asks for");
+	},
+);
+
+check(
+	"html block: Enter on its head focuses the frame, Escape gives the keys back",
+	async () => {
+		await page.open("blocks-html--default");
+		eq(await at(), "story/delays:head", "cursor on the head");
+		await page.keys("<Enter>");
+		eq(await focused(), "iframe.gv-html-frame", "the frame has focus");
+		eq(
+			await message(),
+			"HTML: Esc to leave",
+			"the status line says how to leave",
+		);
+		await page.keys("g?");
+		ok(!(await exists(".gv-help")), "g? goes to the frame, not the page");
+		await page.keys("<Escape>");
+		ok((await focused()) !== "iframe.gv-html-frame", "the frame lost focus");
+		eq(await at(), "story/delays:head", "cursor back on the head");
+		await page.keys("g?");
+		ok(await exists(".gv-help"), "g? reaches the page again");
+	},
+);
+
+// The agent chat, with a scripted agent (fixtures/chat.ts).
+
+const chatSent = () => js("window.graphvimChat.sent");
+const chatAnswered = (n) =>
+	page.waitFor(
+		`document.querySelectorAll(".gv-chat-turn[data-status=completed], .gv-chat-turn[data-status=failed], .gv-chat-turn[data-status=interrupted]").length >= ${n}`,
+		5000,
+	);
+const cursorLine = () =>
+	js(`(() => {
+		const el = document.querySelector(".gv-main [data-cursor]");
+		return el && { path: el.getAttribute("data-path"), line: Number(el.getAttribute("data-line")) };
+	})()`);
+
+check(
+	"chat: gc opens it on the composer, a message carries the cursor's place, the answer streams in with its tool, blocks and citation",
+	async () => {
+		await page.open("chat--default");
+		await page.keys("<M-2>");
+		await page.keys("4j");
+		const line = await cursorLine();
+		ok(line?.path, `the cursor is on a diff line: ${JSON.stringify(line)}`);
+		ok(!(await exists(".gv-chat")), "closed at first");
+		await page.keys("gc");
+		ok(await exists(".gv-chat[data-mode=panel]"), "gc opens the panel");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		await page.type("does it retry on 429? table cite");
+		await page.keys("<Enter>");
+		eq(
+			await js(`document.querySelector(".gv-chat-input").value`),
+			"",
+			"Enter sends and clears",
+		);
+		await chatAnswered(1);
+		const [sent] = await chatSent();
+		eq(sent.text, "does it retry on 429? table cite", "the text");
+		eq(
+			[sent.context.tab, sent.context.path, sent.context.lines],
+			["review", line.path, [line.line, line.line]],
+			"the cursor's tab and line",
+		);
+		eq(
+			await text(".gv-chat-you"),
+			"does it retry on 429? table cite",
+			"the message",
+		);
+		eq(
+			(await text(".gv-chat-tool summary")).trim(),
+			"▸ Read src/server/upload.ts",
+			"the tool row",
+		);
+		ok((await text(".gv-chat-text")).includes("429"), "the answer's text");
+		ok(
+			await exists(".gv-chat-text strong"),
+			"rendered as markdown once complete",
+		);
+		ok(
+			await exists(".gv-chat-blocks .gv-block[data-block=table]"),
+			"the table block, through the review's view",
+		);
+		eq(
+			(await text(".gv-chat-cites button")).trim(),
+			"src/server/upload.ts:20 ↗",
+			"the citation",
+		);
+		ok(
+			await js(
+				`document.querySelector(".gv-review").getBoundingClientRect().right <= document.querySelector(".gv-chat").getBoundingClientRect().left + 1`,
+			),
+			"the page makes room for the panel",
+		);
+	},
+);
+
+check(
+	"chat: Esc and Ctrl-h go back to the page, Ctrl-l comes back, go jumps to the cited line, gc closes it",
+	async () => {
+		await page.open("chat--default");
+		await page.keys("<M-2>gc");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		await page.type("cite it");
+		await page.keys("<Enter>");
+		await chatAnswered(1);
+		await page.keys("<Escape>");
+		ok(
+			(await focused()) !== "textarea.gv-chat-input",
+			"Esc leaves the composer",
+		);
+		ok(await exists(".gv-chat"), "the panel stays open");
+		const before = await index();
+		await page.keys("j");
+		eq(await index(), before + 1, "j moves the page's cursor");
+		await page.keys("<C-l>");
+		eq(
+			await focused(),
+			"textarea.gv-chat-input",
+			"Ctrl-l focuses the composer",
+		);
+		await page.keys("<C-h>");
+		ok((await focused()) !== "textarea.gv-chat-input", "Ctrl-h leaves it");
+		await page.keys("go");
+		eq(
+			await cursorLine(),
+			{ path: "src/server/upload.ts", line: 20 },
+			"go jumps to the cited line",
+		);
+		eq(await message(), "src/server/upload.ts:20", "and says where");
+		await page.keys("gc");
+		ok(!(await exists(".gv-chat")), "gc closes the panel");
+		await page.keys("<C-l>");
+		ok(
+			(await focused()) !== "textarea.gv-chat-input",
+			"Ctrl-l does nothing while closed",
+		);
+	},
+);
+
+check(
+	"chat: Ctrl-c stops a turn, a failed turn says why, the harness picker changes the agent",
+	async () => {
+		await page.open("chat--default");
+		await page.keys("gc");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		await page.type("slow one");
+		await page.keys("<Enter>");
+		await page.waitFor(`document.querySelector(".gv-chat-stop")`);
+		ok(await exists(".gv-chat-working"), "says it is working");
+		await page.keys("<C-c>");
+		await chatAnswered(1);
+		eq(await text(".gv-chat-stopped"), "stopped", "the turn is marked stopped");
+		ok(!(await exists(".gv-chat-stop")), "no stop button once stopped");
+		await page.type("this will fail");
+		await page.keys("<Enter>");
+		await chatAnswered(2);
+		ok(
+			(await text(".gv-chat-failed")).includes(
+				"claude-agent-acp exited: not signed in",
+			),
+			"the harness's error",
+		);
+		await js(`(() => {
+			const select = document.querySelector(".gv-chat-picker select");
+			select.value = "codex";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+		})()`);
+		await wait(50);
+		eq(
+			await js(`document.querySelector(".gv-chat-picker select").value`),
+			"codex",
+			"the harness",
+		);
+		ok(
+			await exists(`.gv-chat-picker select[aria-label=Model]`),
+			"the model picker",
+		);
+	},
+);
+
+check(
+	"chat: gC is the whole page and holds the page's keys back; Esc goes back",
+	async () => {
+		await page.open("chat--default");
+		const before = await index();
+		await page.keys("gC");
+		ok(await exists(".gv-chat[data-mode=full]"), "full screen");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		await js(`document.activeElement.blur()`);
+		await page.keys("j");
+		eq(await index(), before, "j does not move the hidden page");
+		eq(
+			await focused(),
+			"textarea.gv-chat-input",
+			"a key typed goes to the composer",
+		);
+		await page.keys("<Escape>");
+		ok(await exists(".gv-chat[data-mode=panel]"), "Esc goes back to the panel");
+		ok((await focused()) !== "textarea.gv-chat-input", "with the page focused");
+		await page.keys("j");
+		eq(await index(), before + 1, "the page's keys work again");
+	},
+);
+
+check("chat: go opens the folds around a cited line", async () => {
+	await page.open("chat--default");
+	await page.keys("<M-2>");
+	ok(
+		await exists(
+			'[data-fold="review/diff/src/server/limits.test.ts:h7"][data-folded]',
+		),
+		"the test file starts folded",
+	);
+	await page.keys("gc");
+	await page.waitFor(
+		`document.activeElement?.classList.contains("gv-chat-input")`,
+	);
+	await page.type("where does the test file check the wait?");
+	await page.keys("<Enter>");
+	await chatAnswered(1);
+	await page.keys("<Escape>");
+	const from = await at();
+	await page.keys("go");
+	eq(
+		await cursorLine(),
+		{ path: "src/server/limits.test.ts", line: 7 },
+		"the cursor is on the cited line",
+	);
+	ok(
+		!(await exists(
+			'[data-fold="review/diff/src/server/limits.test.ts:h7"][data-folded]',
+		)),
+		"its fold opened",
+	);
+	await page.keys("<C-o>");
+	eq(await at(), from, "Ctrl-o goes back to where the jump started");
+});
+
+check("chat: @ completes a file and sends it as a mention", async () => {
+	await page.open("chat--default");
+	await page.keys("gc");
+	await page.waitFor(
+		`document.activeElement?.classList.contains("gv-chat-input")`,
+	);
+	await page.type("what calls @limi");
+	ok(await exists(".gv-chat-mentions button"), "the list opens");
+	eq(
+		await js(
+			`document.querySelector(".gv-chat-mentions button[aria-current] span").textContent`,
+		),
+		"src/server/limits.ts",
+		"the first match",
+	);
+	await page.keys("<Tab>");
+	eq(
+		await js(`document.querySelector(".gv-chat-input").value`),
+		"what calls @src/server/limits.ts ",
+		"Tab picks it",
+	);
+	ok(!(await exists(".gv-chat-mentions")), "the list closes");
+	await page.keys("<Enter>");
+	await chatAnswered(1);
+	eq(
+		(await chatSent())[0].context.mentions,
+		["src/server/limits.ts"],
+		"sent as a mention",
+	);
+});
+
+check("chat: gP pins the newest answer as a tab", async () => {
+	await page.open("chat--answered");
+	await page.keys("gP");
+	await wait(50);
+	const [tab] = await js("window.graphvimChat.pinned");
+	eq(
+		[tab.title, tab.blocks.map((b) => [b.type, b.id])],
+		["what does this PR change?", [["graph", ""]]],
+		"its blocks, with no id, so the tab's write gives new ones",
+	);
+	ok((await message()).startsWith("Pinned as the tab"), "says so");
+	await page.keys("gc");
+	ok(
+		await exists(".gv-chat-blocks .gv-block[data-block=graph]"),
+		"a replayed answer shows its graph",
+	);
+});
+
+check(
+	"tab history: u, Ctrl-r and gb step through an agent's changes",
+	async () => {
+		await page.open("review--history");
+		eq(
+			(await text(".gv-history span")).replace(/\s+/g, " "),
+			"Change 2 of 2 · 1 block changed",
+			"the bar",
+		);
+		eq(
+			await js(
+				`[...document.querySelectorAll(".gv-tab:not([hidden]) .gv-block[data-changed]")].map((b) => b.getAttribute("data-block-id"))`,
+			),
+			["how"],
+			"the changed block is marked",
+		);
+		await page.keys("gb");
+		ok(
+			(await text(".gv-history span")).startsWith("Before change 2"),
+			"gb shows the version before",
+		);
+		eq(
+			await count(".gv-tab:not([hidden]) .gv-block[data-block=section]"),
+			0,
+			"without the section",
+		);
+		await page.keys("gb");
+		await page.keys("u");
+		await wait(50);
+		await page.settle();
+		ok(
+			(await text(".gv-history span")).startsWith("Change 1 of 2"),
+			"u undoes a change",
+		);
+		eq(
+			await count(".gv-tab:not([hidden]) .gv-block[data-block=section]"),
+			0,
+			"the section is gone",
+		);
+		await page.keys("u");
+		await wait(50);
+		await page.settle();
+		ok(
+			(await text(".gv-history span")).includes("before the first change"),
+			"and the first",
+		);
+		await page.keys("u");
+		eq(await message(), "Nothing to undo on this tab", "no further");
+		await page.keys("<C-r><C-r>");
+		await wait(50);
+		await page.settle();
+		ok(
+			(await text(".gv-history span")).startsWith("Change 2 of 2"),
+			"Ctrl-r redoes them",
+		);
+		eq(
+			await count(".gv-tab:not([hidden]) .gv-block[data-block=section]"),
+			1,
+			"the section is back",
+		);
+	},
+);
+
+check(
+	"html block: a key the frame was not given is not pressed on the page",
+	async () => {
+		await page.open("blocks-html--default");
+		await js(
+			`document.querySelector(".gv-html iframe").contentWindow.postMessage({ probe: true, key: "Ctrl-k" }, "*")`,
+		);
+		await wait(200);
+		ok(
+			!(await exists(".gv-palette")),
+			"Ctrl-k from the frame does not open the palette",
+		);
+		await page.keys("<C-k>");
+		ok(await exists(".gv-palette"), "Ctrl-k typed on the page does");
+	},
+);
+
 const server = await serve(root, 6121);
 const browser = await launch(9221);
 let failed = 0;
 try {
+	// E2E_ONLY=text runs only the checks whose name holds it.
+	const only = process.env.E2E_ONLY;
 	for (const [i, { name, run }] of checks.entries()) {
+		if (only && !name.includes(only)) continue;
 		page = await openPage(browser.cdp, base);
 		try {
 			await run();

@@ -1,0 +1,23 @@
+import type { Block, TurnContext } from "@graphvim/protocol";
+import type { ChatView } from "./reducer.ts";
+
+// Everything the chat needs from outside itself, for one PR's chat. The
+// accessors are expected to be reactive.
+export type ChatHost = {
+	// The chat, folded from the daemon's events.
+	view(): ChatView;
+	// The harnesses the config names, the default first.
+	harnesses(): readonly string[];
+	// Whether the chat's event stream is open.
+	connection(): "connecting" | "live" | "offline";
+	// Each resolves once the daemon took it; what follows arrives in view.
+	send(text: string, context: TurnContext): Promise<void>;
+	interrupt(): Promise<void>;
+	setAgent(harness: string, model: string): Promise<void>;
+	// Puts blocks as a new tab of the review document (gP).
+	pin(tab: {
+		id: string;
+		title: string;
+		blocks: readonly Block[];
+	}): Promise<void>;
+};

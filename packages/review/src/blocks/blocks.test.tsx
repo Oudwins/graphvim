@@ -392,6 +392,87 @@ describe("table", () => {
 	});
 });
 
+describe("html", () => {
+	const block: Block = {
+		id: "h",
+		type: "html",
+		title: "Delays",
+		html: '<p id="x">x</p>',
+	};
+	const frameOf = (root: Element) => {
+		const frame = root.querySelector<HTMLIFrameElement>(".gv-html iframe");
+		if (!frame) throw new Error("no frame");
+		return frame;
+	};
+	const post = (source: unknown, data: unknown) =>
+		window.dispatchEvent(
+			new MessageEvent("message", { data, source } as MessageEventInit),
+		);
+
+	it("sandboxes the markup with scripts only, behind a CSP that comes first", async () => {
+		const { root } = mount([block]);
+		await settle();
+		const frame = frameOf(root);
+		expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+		expect(frame.getAttribute("tabindex")).toBe("-1");
+		const doc = frame.getAttribute("srcdoc") ?? "";
+		expect(doc).toMatch(
+			/^<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">/,
+		);
+		expect(doc).toContain('<style id="gv-theme">:root {');
+		expect(doc).toContain("color-scheme: ");
+		// The bootstrap runs before the author's markup.
+		expect(doc.indexOf("<script>")).toBeLessThan(doc.indexOf('<p id="x">'));
+		expect(doc.endsWith('<body><p id="x">x</p></body></html>')).toBe(true);
+	});
+
+	it("takes the height its own frame reports, clamped, and ignores other senders", async () => {
+		const { root } = mount([block]);
+		await settle();
+		const frame = frameOf(root);
+		post(frame.contentWindow, { gv: "height", value: 200 });
+		flush();
+		expect(frame.style.height).toBe("200px");
+		post(window, { gv: "height", value: 300 });
+		post(null, { gv: "height", value: 300 });
+		flush();
+		expect(frame.style.height).toBe("200px");
+		post(frame.contentWindow, { gv: "height", value: 10 });
+		flush();
+		expect(frame.style.height).toBe("80px");
+		post(frame.contentWindow, { gv: "height", value: 100_000 });
+		flush();
+		expect(frame.style.height).toBe(
+			`${Math.round(window.innerHeight * 0.7)}px`,
+		);
+	});
+
+	it("keeps the height the block asks for", async () => {
+		const { root } = mount([{ ...block, height: 240 }]);
+		await settle();
+		const frame = frameOf(root);
+		post(frame.contentWindow, { gv: "height", value: 500 });
+		flush();
+		expect(frame.style.height).toBe("240px");
+	});
+
+	it("focuses the frame with Enter on its head and gives keys back on Escape", async () => {
+		const { root } = mount([block]);
+		await settle();
+		const head = root.querySelector(".gv-html-head");
+		expect(head?.getAttribute("data-vim-stop")).toBe("block-head");
+		// The first stop of the tab is the html block's head.
+		expect(cursor(root)).toBe(head);
+		await press("Enter");
+		const frame = frameOf(root);
+		expect(document.activeElement).toBe(frame);
+		post(frame.contentWindow, { gv: "key", key: "Escape" });
+		await settle();
+		expect(document.activeElement).not.toBe(frame);
+		expect(cursor(root)).toBe(head);
+	});
+});
+
 describe("entities", () => {
 	it("lists fields with change marks and previous types", async () => {
 		const { root } = mount([

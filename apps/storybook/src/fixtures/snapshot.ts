@@ -568,3 +568,27 @@ export const heavySnapshot: Snapshot = {
 		},
 	],
 };
+
+// The overview after two changes by the agent: the intro rewritten, then the
+// section added. Its history holds the three versions, the last one shown.
+const overviewTab = tabs[0];
+export const historySnapshot: Snapshot = {
+	...tabbedSnapshot,
+	history: overviewTab && {
+		overview: {
+			versions: [
+				{
+					tab: {
+						...overviewTab,
+						blocks: [
+							{ id: "intro", type: "prose", markdown: "Uploads are limited." },
+						],
+					},
+				},
+				{ tab: { ...overviewTab, blocks: overviewTab.blocks.slice(0, 1) } },
+				{ tab: overviewTab },
+			],
+			shown: 2,
+		},
+	},
+};

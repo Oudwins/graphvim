@@ -1,0 +1,639 @@
+import type { Block, ChatItem, Cite } from "@graphvim/protocol";
+import {
+	Blocks,
+	cursorContext,
+	type Host,
+	Markdown,
+	ReviewProvider,
+	visibleTabs,
+} from "@graphvim/review";
+import { type Binding, type Engine, keyFromEvent } from "@graphvim/vim";
+import { For, Show } from "@solidjs/web";
+import { createEffect, createMemo, createSignal, flush } from "solid-js";
+import type { ChatHost } from "./host.ts";
+import { CHAT_BINDINGS, COMPOSER } from "./keys.ts";
+import { busy, newest, type Turn } from "./reducer.ts";
+
+type Mode = "closed" | "panel" | "full";
+
+const errorText = (err: unknown) =>
+	err instanceof Error ? err.message : String(err);
+
+// The PR page's agent chat: a panel docked on the right (gc), or the whole
+// page (gC), over the page's engine. `page` is the review's host: answers
+// render with the review's own block views, and the PR's files, hunks and
+// tabs are what @ mentions.
+export function Chat(props: {
+	host: ChatHost;
+	page: Host;
+	engine?: Engine;
+	// The chat group's keys from the config file; absent: the defaults.
+	bindings?: readonly Binding[];
+}) {
+	const [mode, setMode] = createSignal<Mode>("closed");
+	const [draft, setDraft] = createSignal("");
+	const [note, setNote] = createSignal("");
+	let composer: HTMLTextAreaElement | undefined;
+	let log: HTMLDivElement | undefined;
+	const bindings = () => props.bindings ?? CHAT_BINDINGS;
+	const view = () => props.host.view();
+
+	const focusComposer = () => requestAnimationFrame(() => composer?.focus());
+	const toPage = () => {
+		composer?.blur();
+		if (mode() === "full") setMode("panel");
+	};
+	const open = (next: Mode) => {
+		setMode(next);
+		if (next !== "closed") focusComposer();
+	};
+
+	// The page makes room for the panel.
+	createEffect(mode, (m) => {
+		document.documentElement.classList.toggle("gv-chat-open", m === "panel");
+		return () => document.documentElement.classList.remove("gv-chat-open");
+	});
+	// Full screen hides the page, so its keys are held back; a key typed
+	// outside the composer goes to it, and Escape goes back to the page.
+	createEffect(
+		() => ({ full: mode() === "full", engine: props.engine }),
+		({ full, engine }) => {
+			if (!full || !engine) return;
+			engine.unmount();
+			const onKey = (ev: KeyboardEvent) => {
+				if (ev.target instanceof HTMLTextAreaElement) return;
+				if (ev.target instanceof HTMLIFrameElement) return;
+				if (ev.key === "Escape") {
+					ev.preventDefault();
+					return toPage();
+				}
+				if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey)
+					composer?.focus();
+			};
+			window.addEventListener("keydown", onKey);
+			return () => {
+				window.removeEventListener("keydown", onKey);
+				engine.mount();
+			};
+		},
+	);
+
+	// The page's chat keys.
+	let cite = -1;
+	createEffect(
+		() => ({ engine: props.engine, bindings: bindings() }),
+		({ engine, bindings }) => {
+			if (!engine) return;
+			const commands: Record<string, () => void> = {
+				"chat.open": () => open(mode() === "closed" ? "panel" : "closed"),
+				"chat.full": () => open(mode() === "full" ? "panel" : "full"),
+				"chat.focusRight": () => focusComposer(),
+				"chat.jumpCite": () => {
+					const cites = newest(view())?.cites ?? [];
+					if (!cites.length)
+						return engine.flash("The newest answer cites no line");
+					cite = (cite + 1) % cites.length;
+					const target = cites[cite];
+					if (target) jump(engine, target);
+				},
+				"chat.pin": () => pin(engine),
+			};
+			const undo = Object.entries(commands).map(([id, run]) =>
+				engine.defineCommand(id, run),
+			);
+			for (const binding of bindings) {
+				if (COMPOSER.has(binding.command)) continue;
+				undo.push(
+					engine.bind(
+						binding.command === "chat.focusRight"
+							? { ...binding, when: () => mode() !== "closed" }
+							: binding,
+					),
+				);
+			}
+			return () => {
+				for (const fn of undo) fn();
+			};
+		},
+	);
+
+	// Moves the page's cursor to a cited line: on the tab shown, else on the
+	// Review tab, which holds every hunk.
+	const jump = (engine: Engine, target: Cite) => {
+		const cited = (el: Element) =>
+			el.getAttribute("data-path") === target.path &&
+			Number(el.getAttribute("data-line")) === target.lines[0] &&
+			(el.getAttribute("data-side") === "LEFT") === (target.side === "LEFT");
+		const find = () => engine.stops().find((stop) => cited(stop.el));
+		const at = `${target.path}:${target.lines[0]}`;
+		// A folded file or hunk keeps its rows on the page, hidden: the folds
+		// around the cited one open, the outermost first.
+		const unfold = () => {
+			const row = [
+				...engine.root.querySelectorAll(
+					".gv-tab:not([hidden]) [data-path][data-line]",
+				),
+			].find(cited);
+			const folds: Element[] = [];
+			for (
+				let fold = row?.closest("[data-folded]");
+				fold;
+				fold = fold.parentElement?.closest("[data-folded]")
+			)
+				folds.unshift(fold);
+			for (const fold of folds) {
+				const head = fold.querySelector("[data-vim-stop]");
+				if (!(head instanceof HTMLElement)) continue;
+				engine.setCursor(head, { scroll: false });
+				engine.execute("review.fold");
+				flush();
+				engine.rebuild();
+			}
+		};
+		// Ctrl-o comes back to where the jump started, not to a fold it
+		// opened on the way; a jump to another tab leaves nothing to come
+		// back to, as the engine's jumps stay within a tab.
+		const from = engine.cursor();
+		const tab = engine.scope();
+		const go = () => {
+			if (!find()) unfold();
+			const stop = find();
+			if (!stop) return false;
+			if (mode() === "full") setMode("panel");
+			composer?.blur();
+			if (from && from.el !== stop.el && engine.scope() === tab)
+				engine.jumpPush(from);
+			engine.setCursor(stop);
+			stop.el.scrollIntoView({ block: "center" });
+			engine.flash(at);
+			return true;
+		};
+		if (go()) return;
+		const review = visibleTabs(props.page.snapshot()).findIndex(
+			(tab) => tab.id === "review",
+		);
+		if (review < 0 || review > 8 || engine.scope() === "review")
+			return engine.flash(`${at} is not on the page`);
+		engine.execute(`tab.${review + 1}`);
+		flush();
+		requestAnimationFrame(() => {
+			engine.rebuild();
+			if (!go()) engine.flash(`${at} is not on the page`);
+		});
+	};
+
+	// The newest answer as a tab: its blocks, else its text as prose.
+	const pin = (engine: Engine) => {
+		const answer = newest(view());
+		if (!answer) return engine.flash("No answer to pin yet");
+		const prose: Block = { id: "", type: "prose", markdown: answer.text };
+		// Ids were given per show call, so they may clash with each other or
+		// with the document's: the tab's write gives new ones.
+		const blocks = withoutIds(answer.blocks.length ? answer.blocks : [prose]);
+		const title = answer.turn.text.trim().slice(0, 40) || "From the chat";
+		props.host
+			.pin({ id: `chat-${answer.turn.id}`, title, blocks })
+			.then(() => engine.flash(`Pinned as the tab “${title}”`))
+			.catch((err: unknown) => engine.flash(errorText(err)));
+	};
+
+	const send = () => {
+		const text = draft().trim();
+		if (!text) return;
+		const context = props.engine ? cursorContext(props.engine) : {};
+		const mentions = mentionsIn(text, candidates());
+		if (mentions.length) context.mentions = mentions;
+		setNote("");
+		setDraft("");
+		props.host.send(text, context).catch((err: unknown) => {
+			setDraft(text);
+			setNote(errorText(err));
+		});
+	};
+	const stop = () =>
+		props.host.interrupt().catch((err: unknown) => setNote(errorText(err)));
+
+	// @ mentions: the PR's files, hunks and tabs.
+	const candidates = createMemo(() => {
+		const snap = props.page.snapshot();
+		return [
+			...snap.files.map((f) => ({ name: f.path, hint: "file" })),
+			...snap.hunks.map((h) => ({ name: h.id, hint: `${h.path} ${h.header}` })),
+			...snap.tabs.map((t) => ({ name: t.id, hint: `tab ${t.title}` })),
+		];
+	});
+	const [mention, setMention] = createSignal<{ query: string; at: number }>();
+	const [pick, setPick] = createSignal(0);
+	const matches = createMemo(() => {
+		const m = mention();
+		if (!m) return [];
+		const q = m.query.toLowerCase();
+		return candidates()
+			.filter((c) => c.name.toLowerCase().includes(q))
+			.slice(0, 8);
+	});
+	const readMention = (el: HTMLTextAreaElement) => {
+		const before = el.value.slice(0, el.selectionStart);
+		const m = /(^|\s)@([^\s@]*)$/.exec(before);
+		setMention(
+			m
+				? { query: m[2] ?? "", at: before.length - (m[2]?.length ?? 0) }
+				: undefined,
+		);
+		setPick(0);
+	};
+	const choose = (name: string) => {
+		const m = mention();
+		if (!m || !composer) return;
+		const value = composer.value;
+		const end = m.at + m.query.length;
+		const next = `${value.slice(0, m.at)}${name} ${value.slice(end)}`;
+		setDraft(next);
+		composer.value = next;
+		const caret = m.at + name.length + 1;
+		composer.setSelectionRange(caret, caret);
+		setMention(undefined);
+	};
+
+	const onKey = (ev: KeyboardEvent) => {
+		const list = matches();
+		if (list.length) {
+			const step =
+				ev.key === "ArrowDown" || (ev.ctrlKey && ev.key === "n")
+					? 1
+					: ev.key === "ArrowUp" || (ev.ctrlKey && ev.key === "p")
+						? -1
+						: 0;
+			if (step) {
+				ev.preventDefault();
+				return setPick((pick() + step + list.length) % list.length);
+			}
+			if (ev.key === "Tab" || ev.key === "Enter") {
+				ev.preventDefault();
+				const chosen = list[pick()];
+				if (chosen) choose(chosen.name);
+				return;
+			}
+			if (ev.key === "Escape") {
+				ev.preventDefault();
+				return setMention(undefined);
+			}
+		}
+		if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+			ev.preventDefault();
+			return send();
+		}
+		const key = keyFromEvent(ev);
+		const binding = bindings().find(
+			(b) => COMPOSER.has(b.command) && b.sequence === key,
+		);
+		if (!binding) return;
+		if (binding.command === "chat.stop") {
+			if (!busy(view())) return;
+			ev.preventDefault();
+			return void stop();
+		}
+		ev.preventDefault();
+		toPage();
+	};
+
+	const key = (command: string) =>
+		bindings().find((b) => b.command === command)?.sequence ?? "";
+
+	// Follows new output while the log is scrolled to its end.
+	let pinned = true;
+	createEffect(
+		() => view().seq,
+		() => {
+			if (log && pinned) log.scrollTop = log.scrollHeight;
+		},
+	);
+
+	// Answers render with the review's views; the excerpts they show bring
+	// their lines along.
+	const sources = createMemo(() =>
+		Object.assign(
+			{},
+			...view().turns.flatMap((t) => t.items.map((i) => i.sources ?? {})),
+		),
+	);
+	const blockHost: Host = {
+		...props.page,
+		snapshot: () => {
+			const snap = props.page.snapshot();
+			return { ...snap, sources: { ...snap.sources, ...sources() } };
+		},
+	};
+
+	return (
+		<Show when={mode() !== "closed"}>
+			<aside class="gv-chat" data-mode={mode()} aria-label="Agent chat">
+				<header class="gv-chat-head">
+					<Picker host={props.host} />
+					<Show when={busy(view())}>
+						<span class="gv-chat-working">● working</span>
+					</Show>
+					<Show when={props.host.connection() !== "live"}>
+						<span class="gv-chat-offline">○ {props.host.connection()}</span>
+					</Show>
+					<span class="gv-chat-tools">
+						<button
+							type="button"
+							title={`Full screen (${key("chat.full")})`}
+							onClick={() => open(mode() === "full" ? "panel" : "full")}
+						>
+							{mode() === "full" ? "⇥" : "⤢"}
+						</button>
+						<button
+							type="button"
+							aria-label="Close"
+							title={`Close (${key("chat.open")})`}
+							onClick={() => setMode("closed")}
+						>
+							×
+						</button>
+					</span>
+				</header>
+				<ReviewProvider host={blockHost}>
+					<div
+						class="gv-chat-log"
+						role="log"
+						ref={(el) => {
+							log = el;
+						}}
+						onScroll={(ev) => {
+							const el = ev.currentTarget;
+							pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+						}}
+					>
+						<Show
+							when={view().turns.length}
+							fallback={
+								<p class="gv-chat-empty">
+									Ask about the PR or the line under the cursor, ask for a tab
+									of the review, or for a diagram. Enter sends,{" "}
+									{key("chat.leave")} goes back to the page.
+								</p>
+							}
+						>
+							<For each={view().turns}>
+								{(turn) => (
+									<TurnView
+										turn={turn}
+										onCite={(c) => props.engine && jump(props.engine, c)}
+									/>
+								)}
+							</For>
+						</Show>
+						<Show when={view().chat.session && !view().chat.workdir}>
+							<p class="gv-chat-note">
+								No checkout of this PR: the agent reads it through graphvim's
+								tools only. graphvim prepare --repo gives it the code.
+							</p>
+						</Show>
+					</div>
+				</ReviewProvider>
+				<div class="gv-chat-compose">
+					<Show when={matches().length}>
+						<div class="gv-chat-mentions">
+							<For each={matches()}>
+								{(c, i) => (
+									<button
+										type="button"
+										tabindex={-1}
+										aria-current={i() === pick() ? "true" : undefined}
+										onMouseDown={(ev) => {
+											ev.preventDefault();
+											choose(c.name);
+										}}
+									>
+										<span>{c.name}</span>
+										<small>{c.hint}</small>
+									</button>
+								)}
+							</For>
+						</div>
+					</Show>
+					<textarea
+						class="gv-chat-input"
+						rows={mode() === "full" ? 3 : 2}
+						placeholder="Ask the agent… (@ mentions a file, hunk or tab)"
+						value={draft()}
+						ref={(el) => {
+							composer = el;
+						}}
+						onInput={(ev) => {
+							setDraft(ev.currentTarget.value);
+							readMention(ev.currentTarget);
+						}}
+						onKeyDown={onKey}
+						onBlur={() => setMention(undefined)}
+					/>
+					<div class="gv-chat-hint">
+						<span>
+							↵ send · ⇧↵ newline · <kbd>{key("chat.leave")}</kbd> page
+							<Show when={busy(view())}>
+								{" "}
+								· <kbd>{key("chat.stop")}</kbd> stop
+							</Show>
+						</span>
+						<Show when={busy(view())}>
+							<button type="button" class="gv-chat-stop" onClick={stop}>
+								■ Stop
+							</button>
+						</Show>
+					</div>
+					<Show when={note()}>
+						<output class="gv-chat-error">{note()}</output>
+					</Show>
+				</div>
+			</aside>
+		</Show>
+	);
+}
+
+// The harness and model the chat runs. A harness change starts a new agent,
+// which is told the conversation so far; not while one is answering.
+function Picker(props: { host: ChatHost }) {
+	const chat = () => props.host.view().chat;
+	const [error, setError] = createSignal("");
+	const set = (harness: string, model: string) =>
+		props.host.setAgent(harness, model).then(
+			() => setError(""),
+			(err: unknown) => setError(errorText(err)),
+		);
+	return (
+		<span class="gv-chat-picker">
+			<select
+				aria-label="Harness"
+				disabled={busy(props.host.view())}
+				value={chat().harness}
+				onChange={(ev) => set(ev.currentTarget.value, "")}
+			>
+				<For each={props.host.harnesses()}>
+					{(name) => <option value={name}>{name}</option>}
+				</For>
+			</select>
+			<Show when={chat().models?.length}>
+				<select
+					aria-label="Model"
+					value={chat().model ?? ""}
+					onChange={(ev) => set(chat().harness, ev.currentTarget.value)}
+				>
+					<Show when={!chat().model}>
+						<option value="" disabled>
+							default
+						</option>
+					</Show>
+					<For each={chat().models ?? []}>
+						{(m) => <option value={m.id}>{m.name || m.id}</option>}
+					</For>
+				</select>
+			</Show>
+			<Show when={error()}>
+				<span class="gv-chat-error" title={error()}>
+					!
+				</span>
+			</Show>
+		</span>
+	);
+}
+
+function TurnView(props: { turn: Turn; onCite: (cite: Cite) => void }) {
+	return (
+		<section class="gv-chat-turn" data-status={props.turn.status}>
+			<div class="gv-chat-you">{props.turn.text}</div>
+			<For each={props.turn.items}>
+				{(item) => (
+					<ItemView
+						item={item}
+						streaming={props.turn.streaming.has(item.id)}
+						turn={props.turn.id}
+						onCite={props.onCite}
+					/>
+				)}
+			</For>
+			<Show when={props.turn.status === "waiting"}>
+				<div class="gv-chat-wait">◌ …</div>
+			</Show>
+			<Show when={props.turn.status === "failed"}>
+				<div class="gv-chat-failed">
+					{props.turn.error || "The agent failed."} Send again to retry.
+				</div>
+			</Show>
+			<Show when={props.turn.status === "interrupted"}>
+				<div class="gv-chat-stopped">stopped</div>
+			</Show>
+		</section>
+	);
+}
+
+function ItemView(props: {
+	item: ChatItem;
+	streaming: boolean;
+	turn: string;
+	onCite: (cite: Cite) => void;
+}) {
+	const item = () => props.item;
+	return (
+		<>
+			<Show when={item().kind === "text"}>
+				<Show
+					when={!props.streaming}
+					fallback={<div class="gv-chat-text is-streaming">{item().text}</div>}
+				>
+					<Markdown
+						text={item().text ?? ""}
+						rows={false}
+						class="gv-chat-text"
+					/>
+				</Show>
+			</Show>
+			<Show when={item().kind === "reasoning"}>
+				<details class="gv-chat-reasoning">
+					<summary>thinking</summary>
+					<div>{item().text}</div>
+				</details>
+			</Show>
+			<Show when={item().kind === "tool"}>
+				<details class="gv-chat-tool" data-status={item().status}>
+					<summary>
+						▸ {toolTitle(item())}
+						<Show when={item().status === "failed"}> · failed</Show>
+						<Show
+							when={
+								item().status === "in_progress" || item().status === "pending"
+							}
+						>
+							{" "}
+							…
+						</Show>
+					</summary>
+					<Show when={item().input}>
+						<pre>{item().input}</pre>
+					</Show>
+					<Show when={item().output}>
+						<pre>{item().output}</pre>
+					</Show>
+				</details>
+			</Show>
+			<Show when={item().kind === "plan"}>
+				<ul class="gv-chat-plan">
+					<For each={item().steps ?? []}>
+						{(step) => (
+							<li data-status={step.status}>
+								{step.status === "completed" ? "☑" : "☐"} {step.content}
+							</li>
+						)}
+					</For>
+				</ul>
+			</Show>
+			<Show when={item().kind === "blocks"}>
+				<div class="gv-chat-blocks">
+					<Blocks
+						blocks={item().blocks ?? []}
+						id={`chat/${props.turn}/${item().id}`}
+					/>
+				</div>
+			</Show>
+			<Show when={item().kind === "cite"}>
+				<div class="gv-chat-cites">
+					<For each={item().refs ?? []}>
+						{(cite) => (
+							<button type="button" onClick={() => props.onCite(cite)}>
+								{cite.path}:{cite.lines[0]}
+								{cite.lines[1] !== cite.lines[0] ? `-${cite.lines[1]}` : ""} ↗
+							</button>
+						)}
+					</For>
+				</div>
+			</Show>
+		</>
+	);
+}
+
+// The candidates the text mentions, as @name.
+export const mentionsIn = (
+	text: string,
+	candidates: readonly { name: string }[],
+) => {
+	const names = new Set(candidates.map((c) => c.name));
+	return [
+		...new Set(
+			[...text.matchAll(/(?:^|\s)@([^\s@]+)/g)].map((m) => m[1] ?? ""),
+		),
+	].filter((name) => names.has(name));
+};
+
+// A tool call's title as the harness gave it, with an MCP tool's
+// mcp__server__tool name written as "server tool".
+const toolTitle = (item: ChatItem) =>
+	(item.title || item.tool || "").replace(/^mcp__([^_]+)__/, "$1 ");
+
+// Copies of blocks with every id cleared, nested ones too.
+const withoutIds = (blocks: readonly Block[]): Block[] =>
+	blocks.map((block) =>
+		block.type === "section"
+			? { ...block, id: "", blocks: withoutIds(block.blocks) }
+			: { ...block, id: "" },
+	);

@@ -1,0 +1,183 @@
+import { type ChatHost, emptyChat, reduce } from "@graphvim/chat";
+import type {
+	ChatEvent,
+	ChatItem,
+	ChatState,
+	TurnContext,
+} from "@graphvim/protocol";
+import { createSignal } from "solid-js";
+
+type Step = Omit<ChatEvent, "seq" | "at" | "turn">;
+
+// What the scripted agent answers. Every message gets a tool call, then
+// streamed text; "table" adds blocks, "cite" a citation of the 429 branch,
+// "fail" ends the turn failed and "slow" waits until stopped.
+const answer = (text: string): Step[] => {
+	const steps: Step[] = [
+		{
+			type: "item.started",
+			item: {
+				id: "read",
+				kind: "tool",
+				tool: "read",
+				title: "Read src/server/upload.ts",
+				status: "in_progress",
+			},
+		},
+		{
+			type: "item.completed",
+			item: {
+				id: "read",
+				kind: "tool",
+				tool: "read",
+				title: "Read src/server/upload.ts",
+				status: "completed",
+				input: '{"path":"src/server/upload.ts"}',
+				output: "upload.post(...)",
+			},
+		},
+		{ type: "item.started", item: { id: "a", kind: "text" } },
+		{ type: "item.delta", itemId: "a", text: "Yes: a full bucket " },
+		{
+			type: "item.delta",
+			itemId: "a",
+			text: "answers **429** with `Retry-After`.",
+		},
+		{
+			type: "item.completed",
+			item: {
+				id: "a",
+				kind: "text",
+				text: "Yes: a full bucket answers **429** with `Retry-After`.",
+			},
+		},
+	];
+	if (text.includes("table"))
+		steps.push({
+			type: "item.completed",
+			item: {
+				id: "blocks",
+				kind: "blocks",
+				blocks: [
+					{
+						id: "codes",
+						type: "table",
+						columns: ["Status", "When"],
+						rows: [
+							["401", "no user"],
+							["429", "the bucket is empty"],
+						],
+					},
+				],
+			},
+		});
+	if (text.includes("test file"))
+		steps.push({
+			type: "item.completed",
+			item: {
+				id: "cite-test",
+				kind: "cite",
+				refs: [
+					{ path: "src/server/limits.test.ts", side: "RIGHT", lines: [7, 7] },
+				],
+			},
+		});
+	else if (text.includes("cite"))
+		steps.push({
+			type: "item.completed",
+			item: {
+				id: "cite",
+				kind: "cite",
+				refs: [
+					{ path: "src/server/upload.ts", side: "RIGHT", lines: [20, 20] },
+				],
+			},
+		});
+	if (text.includes("fail"))
+		steps.push({
+			type: "turn.ended",
+			status: "failed",
+			error: "claude-agent-acp exited: not signed in",
+		});
+	else if (!text.includes("slow"))
+		steps.push({ type: "turn.ended", status: "completed" });
+	return steps;
+};
+
+// A chat host whose agent is the script above, run in memory: the events
+// arrive as the daemon would send them, 40 ms apart. What the page sends
+// is kept on window.graphvimChat for the e2e checks.
+export function createFixtureChat(
+	options: { history?: { text: string; items: ChatItem[] }[] } = {},
+): ChatHost {
+	let seq = 0;
+	let turns = 0;
+	let chat: ChatState = {
+		harness: "claude",
+		status: "idle",
+		models: [
+			{ id: "sonnet", name: "Sonnet" },
+			{ id: "opus", name: "Opus" },
+		],
+	};
+	const event = (e: Omit<ChatEvent, "seq" | "at">): ChatEvent => ({
+		...e,
+		seq: ++seq,
+		at: new Date().toISOString(),
+	});
+	// The chat so far, as a reload replays it, folded before the story
+	// renders.
+	const replay = [event({ type: "chat.updated", chat })];
+	for (const past of options.history ?? []) {
+		const turn = `past${++turns}`;
+		replay.push(
+			event({ type: "turn.started", turn, text: past.text, context: {} }),
+			...past.items.map((item) =>
+				event({ type: "item.completed", turn, item }),
+			),
+			event({ type: "turn.ended", turn, status: "completed" }),
+		);
+	}
+	const [view, setView] = createSignal(replay.reduce(reduce, emptyChat));
+	const push = (e: Omit<ChatEvent, "seq" | "at">) =>
+		setView((v) => reduce(v, event(e)));
+	const state = (change: Partial<ChatState>) => {
+		chat = { ...chat, ...change };
+		push({ type: "chat.updated", chat });
+	};
+	const sent: { text: string; context: TurnContext }[] = [];
+	const pinned: unknown[] = [];
+	Object.assign(window, { graphvimChat: { sent, pinned } });
+	let running: string | undefined;
+	return {
+		view,
+		harnesses: () => ["claude", "codex", "cursor"],
+		connection: () => "live",
+		send: async (text, context) => {
+			sent.push({ text, context });
+			const turn = `t${++turns}`;
+			running = turn;
+			push({ type: "turn.started", turn, text, context });
+			state({ status: "running" });
+			for (const step of answer(text)) {
+				await new Promise((resolve) => setTimeout(resolve, 40));
+				if (running !== turn) return;
+				push({ ...step, turn });
+			}
+			if (!text.includes("slow")) {
+				running = undefined;
+				state({ status: text.includes("fail") ? "failed" : "idle" });
+			}
+		},
+		interrupt: async () => {
+			const turn = running;
+			running = undefined;
+			if (turn) push({ type: "turn.ended", turn, status: "interrupted" });
+			state({ status: "idle" });
+		},
+		setAgent: async (harness, model) => state({ harness, model }),
+		pin: async (tab) => {
+			pinned.push(tab);
+		},
+	};
+}

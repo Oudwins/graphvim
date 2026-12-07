@@ -2,14 +2,19 @@ import type {
 	AddCommentInput,
 	AddReplyInput,
 	AddThreadInput,
+	AgentInput,
+	Agents,
 	Config,
 	Health,
 	Inbox,
+	PutTabInput,
 	ResolveThreadInput,
 	Snapshot,
 	SnoozeInput,
 	SubmitReviewInput,
+	TurnInput,
 	ValidationError,
+	VersionInput,
 } from "@graphvim/protocol";
 
 // A PR's coordinates, as in every /api/pr/... route.
@@ -128,3 +133,21 @@ export const attach = async (pr: PrRef, file: File) => {
 	const { url }: { url: string } = await res.json();
 	return url;
 };
+
+// Doc writes: a tab put as the CLI puts it (gP), and a version of a tab's
+// history put back (undo, redo). The document arrives as a `doc` event.
+export const putTab = (pr: PrRef, tab: string, input: PutTabInput) =>
+	write("PUT", prRoute(pr, "tabs", tab), input);
+export const showVersion = (pr: PrRef, tab: string, input: VersionInput) =>
+	write("PUT", prRoute(pr, "tabs", tab, "version"), input);
+
+// The agent chat: the harnesses the config names, the chat's event stream,
+// and its writes, which answer at once (what follows comes as events).
+export const agents = () => get<Agents>("/api/agents");
+export const chatEventsUrl = (pr: PrRef) => prRoute(pr, "chat", "events");
+export const sendTurn = (pr: PrRef, input: TurnInput) =>
+	write("POST", prRoute(pr, "chat", "turns"), input);
+export const interrupt = (pr: PrRef) =>
+	write("POST", prRoute(pr, "chat", "interrupt"), {});
+export const setAgent = (pr: PrRef, input: AgentInput) =>
+	write("PUT", prRoute(pr, "chat", "agent"), input);

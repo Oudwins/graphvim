@@ -64,6 +64,11 @@ const api = vi.hoisted(() => ({
 	doc: vi.fn(() => new Promise(() => {})),
 	warm: vi.fn(async () => {}),
 }));
+// The chat has its own stream and tests (packages/chat, host/chat.ts).
+vi.mock("../host/chat.ts", () => ({
+	createLiveChatHost: () => ({ host: {}, connect: () => () => {} }),
+}));
+vi.mock("@graphvim/chat", () => ({ Chat: () => null, CHAT_BINDINGS: [] }));
 vi.mock("../api/client.ts", () => api);
 vi.mock("@graphvim/review", () => ({
 	configureFiles: () => ({ forRepo: () => undefined }),

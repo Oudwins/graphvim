@@ -28,7 +28,7 @@ import {
 } from "./context.ts";
 import type { Host } from "./host.ts";
 import { lineAt, registerReviewCommands } from "./keys.ts";
-import { hasNode, progress } from "./state.ts";
+import { changedBlocks, hasNode, progress } from "./state.ts";
 import { CommentEditor } from "./threads/Editor.tsx";
 import { pendingCount, prChanged } from "./threads/logic.ts";
 
@@ -60,7 +60,7 @@ const reviewLabels = {
 // The review surface for one PR: header, tabs, the active tab's blocks,
 // status line, command line, palette and help, driven by the vim engine.
 // `onEngine` gets the engine once it is mounted, for keys and commands of a
-// caller's own (the agent chat prototype); what it returns runs on unmount.
+// caller's own (the agent chat); what it returns runs on unmount.
 export function Review(props: {
 	host: Host;
 	onEngine?: (engine: Engine) => (() => void) | undefined;
@@ -368,6 +368,13 @@ function Surface(props: {
 			engine.execute("review.fold");
 	};
 
+	// A tab is shown as it is, or as it was before its last change (gb).
+	const shownBlocks = (tab: Tab) => {
+		const history = review.history(tab.id);
+		if (review.comparing() !== tab.id || !history) return tab.blocks;
+		return history.versions[history.shown - 1]?.tab?.blocks ?? [];
+	};
+
 	const floating = () => {
 		const state = review.editor();
 		return state?.at === null ? state : undefined;
@@ -429,7 +436,14 @@ function Surface(props: {
 							aria-hidden={tab === active() ? undefined : "true"}
 							data-vim-ignore={tab === active() ? undefined : ""}
 						>
-							<Blocks blocks={tab.blocks} id={tab.id} />
+							<Show when={tab === active()}>
+								<HistoryBar engine={engine} tab={tab.id} />
+							</Show>
+							<Blocks
+								blocks={shownBlocks(tab)}
+								id={tab.id}
+								changed={changedBlocks(review.history(tab.id))}
+							/>
 						</div>
 					)}
 				</For>
@@ -565,5 +579,44 @@ function Header(props: { review: ReviewState; onApprove(): void }) {
 				</div>
 			</Show>
 		</header>
+	);
+}
+
+// Over a tab with earlier versions (an agent or `graphvim tab put` changed
+// it): which change it shows, how many blocks that change made, and the
+// keys to step through them.
+function HistoryBar(props: { engine: Engine; tab: string }) {
+	const review = useReview();
+	const history = () => review.history(props.tab);
+	const key = (command: string) => keysOf(props.engine, command)[0] ?? "";
+	return (
+		<Show when={(history()?.versions.length ?? 0) > 1 ? history() : undefined}>
+			{(h) => (
+				<output class="gv-history">
+					<Show
+						when={review.comparing() === props.tab}
+						fallback={
+							<>
+								<span>
+									Change {h().shown} of {h().versions.length - 1}
+									{h().shown > 0
+										? ` · ${changedBlocks(h()).size} block${changedBlocks(h()).size === 1 ? "" : "s"} changed`
+										: " · before the first change"}
+								</span>
+								<span class="gv-history-keys">
+									<kbd>{key("tab.undo")}</kbd> undo <kbd>{key("tab.redo")}</kbd>{" "}
+									redo <kbd>{key("tab.compare")}</kbd> before/after
+								</span>
+							</>
+						}
+					>
+						<span>Before change {h().shown}, read-only</span>
+						<span class="gv-history-keys">
+							<kbd>{key("tab.compare")}</kbd> back
+						</span>
+					</Show>
+				</output>
+			)}
+		</Show>
 	);
 }

@@ -3,5 +3,6 @@
 
 export * from "./api.gen";
 export * from "./blocks.gen";
+export * from "./chat.gen";
 export * from "./doc.gen";
 export * from "./inbox.gen";

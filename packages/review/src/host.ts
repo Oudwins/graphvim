@@ -54,6 +54,9 @@ export type Mutations = {
 	// Uploads a pasted or dropped file; resolves to the markdown to insert
 	// (`![name](url)` for an image).
 	attach(file: File): Promise<string>;
+	// Puts a version of a tab's history back (undo, redo); the document
+	// arrives through `snapshot`.
+	showVersion(tab: string, version: number): Promise<void>;
 };
 
 // Per-PR UI state the surface keeps between visits.

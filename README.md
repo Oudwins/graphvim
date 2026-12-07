@@ -73,6 +73,27 @@ A block file's is `https://raw.githubusercontent.com/Oudwins/graphvim/master/sch
 
 In the page, `g?` lists the keys, `gi` goes back to the inbox and `⌘K` opens the command palette. A tab, once shown, stays rendered while hidden, and the others are rendered half a second after the page settles, so switching tabs renders nothing again. A `:` command runs only by its full name (`Tab` completes it); a prefix such as `:a` runs nothing and names the commands it starts. Top-level PR comments are posted but not shown: the page shows review threads. While a comment is being posted its editor says "Posting…" and takes no input, pasted or dropped images included, also when an update re-creates it. A refusal from GitHub shows in the comment's editor with the text kept, or, when that editor is not on screen, in the status line until another message replaces it, and in the editor once its place is back. `Download` saves the review as one HTML file that opens offline, read-only (remote images in the description stay remote and do not load); its message closes with Escape or its `×`, and "Saved …" goes by itself. Reviewed marks and folds are kept per PR in the browser and followed by every tab open on it; nothing else follows another tab. A comment being written survives its place going out of sight (a fold, a reviewed mark from another tab, a tab hidden by an update) and shows again with its text when the place is back. An editor takes focus only when you open it; an update to the PR never moves focus, and an editor that had it keeps it and its caret. A write keeps what another tab wrote before it; localStorage has no atomic read-and-write, so two tabs writing different names at the same moment can still leave only one of the two.
 
+## Agent chat
+
+Each PR's page has one agent chat. `gc` opens it as a panel on the right with its composer focused, and closes it; `gC` makes it the whole page. `Enter` sends, `Esc` or `Ctrl-h` goes back to the page with the panel open, `Ctrl-l` comes back to the composer, and `Ctrl-c` (or the ■ button) stops the agent. Every message carries where the page's cursor is: the tab, the block, and the diff line or the visual selection (`V`), plus the files, hunks and tabs typed after `@`.
+
+The agent is Claude Code, Codex or Cursor, run by the daemon through ACP ([Agent Client Protocol](https://agentclientprotocol.com)), and picked with the menu in the panel's header with its model. A new harness is told the conversation so far. The agent works in a git worktree of the PR's head in the PR's cache folder (`worktree/`, when the PR was prepared from a checkout), with every permission it asks for granted, and its graphvim tools (`graphvim mcp`): it reads the diff, the document and the threads, answers in the chat with blocks (`show`, the same block types as the tabs, plus `html` in a sandboxed frame) and with lines to jump to (`cite`, then `go` on the page), and writes tabs as `graphvim tab put` does. `gP` makes the newest answer a tab. Every change to a tab is kept: on a changed tab `u` undoes it, `Ctrl-r` redoes it and `gb` shows the tab before it, and the blocks the change made are marked. The chat is kept in the PR's cache folder (`chat.jsonl`) and comes back after a restart; it is never in a downloaded file.
+
+The harnesses are commands in the config file, under `agents`; these are the defaults, as nixpkgs names the adapters (`claude-agent-acp`, `codex-acp`; Cursor's CLI speaks ACP itself). Each must be on the daemon's `PATH` and signed in; with home-manager, `services.graphvim.agentPackages = [ pkgs.claude-agent-acp pkgs.codex-acp ];` puts them there.
+
+```json
+{
+  "agents": {
+    "default": "claude",
+    "harnesses": {
+      "claude": { "command": ["claude-agent-acp"] },
+      "codex": { "command": ["codex-acp"] },
+      "cursor": { "command": ["cursor-agent", "acp"] }
+    }
+  }
+}
+```
+
 ## Keys
 
 Every key on the inbox and on a PR's page can be changed in `$XDG_CONFIG_HOME/graphvim/config.json`, else `~/.config/graphvim/config.json` (on macOS too). With no file every key is the default listed below. The daemon reads the file again whenever a page loads, so an edit applies on the next reload, with no restart. With home-manager, `services.graphvim.settings` writes the file:
@@ -87,12 +108,12 @@ Every key on the inbox and on a PR's page can be changed in `$XDG_CONFIG_HOME/gr
 }
 ```
 
-- `keys` has one object per group: `vim` (the vim package's motions, search, visual mode and command line, on a PR's page), `review` (the rest of a PR's page), `graph` (on a node of a graph, where these come before the page's other keys) and `inbox` (the inbox, which has its own list, so its `move.first` is set under `inbox`, apart from the PR page's under `vim`). Inside a group, a command id maps to its keys. They replace the command's defaults, `[]` unbinds it, and a command left out keeps its defaults.
+- `keys` has one object per group: `vim` (the vim package's motions, search, visual mode and command line, on a PR's page), `review` (the rest of a PR's page), `graph` (on a node of a graph, where these come before the page's other keys), `chat` (the agent chat on a PR's page; `chat.focusLeft`, `chat.leave` and `chat.stop` work in its composer) and `inbox` (the inbox, which has its own list, so its `move.first` is set under `inbox`, apart from the PR page's under `vim`). Inside a group, a command id maps to its keys. They replace the command's defaults, `[]` unbinds it, and a command left out keeps its defaults.
 - Keys are written as the help (`g?`) shows them: characters as typed (`gg`, `G`, `]]`, `{`), the named keys `Enter`, `Escape`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft` and `ArrowRight`, and the modifiers `Ctrl-`, `Alt-`, `Shift-` and `Meta-` (⌘), in that order: `Ctrl-d`, `Meta-k`, `Ctrl-Shift-ArrowDown`. Shift goes only with a named key, since a shifted character is its own key (`G`, `?`). A key cannot start with a digit from 1 to 9, which starts a count; counts (`5j`) are not keys.
 - The page runs a key as soon as it matches one, so a key that is the start of another's (`g` alone while `gg` exists) would leave the longer one untypable. Such a file is refused, naming both: give the longer ones other keys first. A key taken by another command on the same page is refused too, except a `graph` key, which applies only on a graph node (as `j` and `Enter` do by default). On a PR's page, `review`'s `ui.cancel` has the same keys as `vim`'s `cancel` and wins; it closes the help, the palette or the type inspector, else runs `cancel`.
-- A file that is not JSON, has a setting other than `keys`, `files`, `repos` (see [Folded files](#folded-files)) and `inbox` (see [Inbox sections](#inbox-sections)), an unknown group or command id, a key no key press can make, or one of the clashes above has none of its keys used: the page runs every default key and says why in a box above the status line (the file, each wrong entry and the reason) until its `×` closes it.
+- A file that is not JSON, has a setting other than `keys`, `files`, `repos` (see [Folded files](#folded-files)), `inbox` (see [Inbox sections](#inbox-sections)) and `agents` (the agent chat's harnesses, which the daemon reads; see [Agent chat](#agent-chat)), an unknown group or command id, a key no key press can make, or one of the clashes above has none of its keys used: the page runs every default key and says why in a box above the status line (the file, each wrong entry and the reason) until its `×` closes it.
 - The help, the palette, the tab bar, the messages and tooltips show the keys in use; a command with none shows no key. An exported file has no daemon and always uses the defaults.
-- Not keys here: the `:` commands (`:snooze`, `:close`), counts, and the keys inside the command line, the snooze list, the palette and a comment editor (`Tab`, `Enter`, `Escape`, arrows, `Ctrl-n`, `Ctrl-p`, ⌘↵).
+- Not keys here: the `:` commands (`:snooze`, `:close`), counts, and the keys inside the command line, the snooze list, the palette, a comment editor and the chat's composer (`Tab`, `Enter`, `Shift-Enter`, `Escape`, arrows, `Ctrl-n`, `Ctrl-p`, ⌘↵, and `@` for mentions).
 
 | Group | Command | What it does | Default keys |
 |---|---|---|---|
@@ -138,6 +159,9 @@ Every key on the inbox and on a PR's page can be changed in `$XDG_CONFIG_HOME/gr
 | `review` | `ui.palette` | Command palette | `Meta-k` `Ctrl-k` |
 | `review` | `ui.help` | Toggle this help | `g?` |
 | `review` | `ui.home` | Go to the inbox | `gi` |
+| `review` | `tab.undo` | Undo the tab's last change | `u` |
+| `review` | `tab.redo` | Redo a change undone | `Ctrl-r` |
+| `review` | `tab.compare` | Show the tab before its last change, or back | `gb` |
 | `review` | `tab.1` | Go to tab 1 | `Meta-1` `Ctrl-1` |
 | `review` | `tab.2` | Go to tab 2 | `Meta-2` `Ctrl-2` |
 | `review` | `tab.3` | Go to tab 3 | `Meta-3` `Ctrl-3` |
@@ -157,6 +181,14 @@ Every key on the inbox and on a PR's page can be changed in `$XDG_CONFIG_HOME/gr
 | `graph` | `graph.fit` | Fit the whole graph on screen | `=` |
 | `graph` | `graph.actualSize` | Actual size | `0` |
 | `graph` | `graph.activate` | Open the node | `Enter` |
+| `chat` | `chat.open` | Open the agent chat, or close it | `gc` |
+| `chat` | `chat.full` | Full-screen chat, or back | `gC` |
+| `chat` | `chat.focusRight` | Go to the chat's composer | `Ctrl-l` |
+| `chat` | `chat.focusLeft` | In the composer: back to the page | `Ctrl-h` |
+| `chat` | `chat.leave` | In the composer: back to the page | `Escape` |
+| `chat` | `chat.stop` | In the composer: stop the agent | `Ctrl-c` |
+| `chat` | `chat.jumpCite` | Go to the next line the newest answer cites | `go` |
+| `chat` | `chat.pin` | Make the newest answer a tab | `gP` |
 | `inbox` | `move.next` | Next row ({n}j) | `j` `ArrowDown` |
 | `inbox` | `move.prev` | Previous row ({n}k) | `k` `ArrowUp` |
 | `inbox` | `move.first` | First row | `gg` |
@@ -238,7 +270,7 @@ The config file's `inbox` setting chooses the repositories the inbox lists and i
 ## How it is put together
 
 A document is tabs. A tab is a title and an ordered list of blocks. A block type is a schema and guide in the server plus a view in the web, under one name:
-`description`, `prose`, `diff`, `highlights`, `pseudocode`, `graph`, `interfaces`, `entities`, `findings`, `excerpt`, `table`, `section`.
+`description`, `prose`, `diff`, `highlights`, `pseudocode`, `graph`, `interfaces`, `entities`, `findings`, `excerpt`, `table`, `section`, `html` (the author's own markup, in a frame sandboxed to scripts whose document loads nothing from the network and cannot reach the page; it can still navigate itself to another address, which no browser setting can stop).
 
 ```
 apps/server      Go: daemon + CLI. Block schemas (Zog), doc store, GitHub and git access

@@ -129,6 +129,13 @@ var cases = map[string][]blockCase{
 		{name: "child unknown type", json: `{"title":"S","blocks":[{"id":"x","type":"nope"}]}`, path: "blocks[0]", msg: `unknown block type "nope"`},
 		{name: "child unknown field", json: `{"title":"S","blocks":[{"id":"p","type":"prose","markdown":"x","bogus":true}]}`, path: "blocks[0]", msg: `unknown field "bogus"`},
 	},
+	"html": {
+		{name: "valid", json: `{"title":"Delays","html":"<p>x</p>","height":240}`},
+		{name: "without height", json: `{"html":"<p>x</p>"}`},
+		{name: "missing html", json: `{"title":"t"}`, path: "html", msg: "is required"},
+		{name: "height too small", json: `{"html":"<p>x</p>","height":10}`, path: "height", msg: "not between 80 and 2000"},
+		{name: "too long", json: `{"html":"` + strings.Repeat("x", 256*1024+1) + `"}`, path: "html", msg: "at most"},
+	},
 	"table": {
 		{name: "valid", json: `{"columns":["a","b"],"rows":[["1","2"]]}`},
 		{name: "missing columns", json: `{"rows":[["1"]]}`, path: "columns", msg: "is required"},

@@ -1,3 +1,4 @@
+import { CHAT_BINDINGS } from "@graphvim/chat";
 import { GRAPH_BINDINGS } from "@graphvim/graph";
 import { INBOX_BINDINGS } from "@graphvim/inbox";
 import { REVIEW_BINDINGS } from "@graphvim/review";
@@ -9,8 +10,9 @@ export const DEFAULT_KEYS = {
 	vim: defaultBindings(),
 	review: REVIEW_BINDINGS,
 	graph: GRAPH_BINDINGS,
+	chat: CHAT_BINDINGS,
 	inbox: INBOX_BINDINGS,
 };
 
 // The groups that run together on one page: a PR's, and the inbox.
-export const PAGES = [["vim", "review", "graph"], ["inbox"]];
+export const PAGES = [["vim", "review", "graph", "chat"], ["inbox"]];

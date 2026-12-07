@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/agents"
 	"github.com/Oudwins/graphvim/apps/server/internal/git"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/httpd"
@@ -35,6 +36,7 @@ type Deps struct {
 	Registry Registry
 	PRs      *prs.Stores
 	Inbox    *inbox.Service
+	Agents   *agents.Manager
 	Version  string
 }
 
@@ -52,6 +54,7 @@ func Register(mux *http.ServeMux, d Deps) {
 	registerDocs(mux, h)
 	registerInbox(mux, h)
 	registerConfig(mux, h)
+	registerChat(mux, h)
 }
 
 type handlers struct {

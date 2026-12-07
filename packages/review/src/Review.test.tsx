@@ -171,6 +171,7 @@ function mount(values: Partial<UiState> = {}, overrides: Partial<Host> = {}) {
 		},
 		storage,
 		mutations: {
+			showVersion: async () => {},
 			addThread,
 			addReply: () => Promise.resolve(),
 			resolveThread,
@@ -569,6 +570,7 @@ describe("Review", () => {
 			{},
 			{
 				mutations: {
+					showVersion: async () => {},
 					addThread: () => Promise.resolve(),
 					addReply: () => Promise.resolve(),
 					resolveThread: () => Promise.resolve(),
@@ -608,6 +610,7 @@ describe("Review", () => {
 			{
 				snapshot: doc,
 				mutations: {
+					showVersion: async () => {},
 					addThread: () => Promise.resolve(),
 					addReply: () => Promise.resolve(),
 					resolveThread: () => Promise.resolve(),
@@ -814,6 +817,7 @@ describe("Review", () => {
 			{
 				snapshot: doc,
 				mutations: {
+					showVersion: async () => {},
 					addThread: () => Promise.resolve(),
 					addReply: () => Promise.resolve(),
 					resolveThread: () => Promise.resolve(),
@@ -867,6 +871,7 @@ describe("Review", () => {
 			{
 				snapshot: doc,
 				mutations: {
+					showVersion: async () => {},
 					addThread,
 					addReply: () => Promise.resolve(),
 					resolveThread: () => Promise.resolve(),

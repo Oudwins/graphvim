@@ -249,6 +249,10 @@ func (s *Store) Snapshot() (Snapshot, error) {
 	for _, t := range d.Tabs {
 		stale = stale || t.Stale
 	}
+	history, err := s.readHistory()
+	if err != nil {
+		return Snapshot{}, err
+	}
 	snap := Snapshot{
 		Pr:      s.base.Pr.SnapshotPr,
 		Files:   s.base.Files,
@@ -257,6 +261,7 @@ func (s *Store) Snapshot() (Snapshot, error) {
 		Sources: sources,
 		Issues:  issues,
 		Stale:   stale,
+		History: history,
 	}
 	catalog.Normalize(&snap)
 	return snap, nil
@@ -384,10 +389,28 @@ func (s *Store) RemoveBlock(tabID, blockID string) error {
 	})
 }
 
-// update runs fn on the current doc, validates and writes the result. A
-// write is rejected for every issue it creates (see rejects); problems that
-// were already there never block it.
+// update runs fn on the current doc, validates and writes the result,
+// keeping the previous version of each tab it changed in the tabs'
+// history. A write is rejected for every issue it creates (see rejects);
+// problems that were already there never block it.
 func (s *Store) update(fn func(Doc) (Doc, error)) error {
+	return s.updateWith(fn, func(before, after map[string][]byte) error {
+		h, err := s.readHistory()
+		if err != nil {
+			return err
+		}
+		changed, err := record(h, before, after)
+		if err != nil || !changed {
+			return err
+		}
+		return writeJSON(s.historyPath(), h)
+	})
+}
+
+// updateWith is update with then in place of keeping the history: it runs
+// once the doc is written, with each stored tab's JSON before and after
+// the write, still under the store's lock.
+func (s *Store) updateWith(fn func(Doc) (Doc, error), then func(before, after map[string][]byte) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current() == nil {
@@ -397,6 +420,7 @@ func (s *Store) update(fn func(Doc) (Doc, error)) error {
 	if err != nil {
 		return err
 	}
+	stored := tabsJSON(d.Tabs)
 	beforeTabs := s.allTabs(d.Tabs)
 	before, _ := s.check(beforeTabs)
 	// Read before fn runs: fn edits the blocks beforeTabs shares.
@@ -410,7 +434,10 @@ func (s *Store) update(fn func(Doc) (Doc, error)) error {
 	if err := toIssues(rejects(before, after, heldBefore)); err != nil {
 		return err
 	}
-	return writeJSON(filepath.Join(s.dir, "doc.json"), d)
+	if err := writeJSON(filepath.Join(s.dir, "doc.json"), d); err != nil {
+		return err
+	}
+	return then(stored, tabsJSON(d.Tabs))
 }
 
 // allTabs is every tab a write is checked against: the composed tabs, then
@@ -651,4 +678,23 @@ func insertBlock(blocks []catalog.Block, block catalog.Block, position int) []ca
 	out = append(out, block)
 	out = append(out, blocks[position:]...)
 	return out
+}
+
+// CheckBlocks validates blocks shown outside the doc (an agent's answer in
+// the chat) as a tab's are, against the current base, giving blocks
+// without an id one first. Paths start at `blocks[i]`. Sources is the
+// excerpt lines the blocks need, keyed as Snapshot.Sources is.
+func (s *Store) CheckBlocks(blocks []catalog.Block) (catalog.Issues, map[string][]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current() == nil {
+		return nil, nil, ErrNoBase
+	}
+	assignIDs(Doc{}, blocks)
+	found, sources := s.check([]Tab{{ID: "chat", Title: "chat", Blocks: blocks}})
+	issues := catalog.Issues{}
+	for _, f := range found {
+		issues = append(issues, catalog.Issue{Path: strings.TrimPrefix(f.Path, "tabs[0]."), Message: f.Message, Block: f.Block})
+	}
+	return issues, sources, nil
 }

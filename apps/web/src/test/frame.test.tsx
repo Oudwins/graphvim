@@ -40,6 +40,11 @@ const row: InboxPR = {
 
 // A slow daemon: each `GET …/doc` answers only when the test says so.
 const pending: (() => void)[] = [];
+// The chat has its own stream and tests (packages/chat, host/chat.ts).
+vi.mock("../host/chat.ts", () => ({
+	createLiveChatHost: () => ({ host: {}, connect: () => () => {} }),
+}));
+vi.mock("@graphvim/chat", () => ({ Chat: () => null, CHAT_BINDINGS: [] }));
 vi.mock("../api/client.ts", () => ({
 	config: async () => ({ path: "/home/rin/.config/graphvim/config.json" }),
 	eventsUrl: () => "/events",

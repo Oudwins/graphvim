@@ -60,6 +60,7 @@ func init() {
 		{"url", "<pr>", "Print the page URL for a PR.", setupURL},
 		{"version", "", "Print the version.", setupVersion},
 		{"skill install", "", "Write the pr-review-doc skill into an agent's skills directory.", setupSkillInstall},
+		{"mcp", "", "The agent chat's graphvim tools as an MCP server on stdio; the daemon runs it for the agent.", setupMCP},
 	}
 }
 

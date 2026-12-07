@@ -763,6 +763,43 @@
 	font-family: var(--gv-sans);
 }
 
+/* ------------------------------------------------------------------- html */
+
+.gv-html {
+	padding: 4px 16px 8px;
+}
+
+.gv-html-head {
+	display: flex;
+	gap: 12px;
+	align-items: baseline;
+	padding: 2px 0;
+	font-size: 13px;
+}
+
+.gv-html-title {
+	font-weight: 600;
+}
+
+.gv-html-hint {
+	color: var(--gv-muted);
+	font-size: 12px;
+}
+
+/* The frame is transparent; its content takes the page's theme. */
+.gv-html-frame {
+	display: block;
+	width: 100%;
+	border: 1px solid var(--gv-border);
+	border-radius: 6px;
+	background: transparent;
+}
+
+.gv-html-frame:focus {
+	outline: 2px solid var(--gv-accent);
+	outline-offset: 1px;
+}
+
 /* ------------------------------------------------------------------ table */
 
 .gv-table-wrap {
@@ -1004,4 +1041,26 @@
 .gv-type-recursive {
 	padding-left: 28px;
 	color: var(--gv-muted);
+}
+
+/* A tab's history, and the blocks its last change made. */
+.gv-history {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 1rem;
+	align-items: center;
+	margin: 0 0 0.75rem;
+	padding: 0.25rem 0.5rem;
+	border: 1px solid var(--gv-border);
+	border-radius: 4px;
+	background: var(--gv-bg-raised);
+	color: var(--gv-muted);
+	font-size: 0.8125rem;
+}
+.gv-history-keys {
+	margin-left: auto;
+}
+.gv-block[data-changed] {
+	box-shadow: inset 3px 0 0 var(--gv-accent);
+	background: color-mix(in srgb, var(--gv-accent) 6%, transparent);
 }

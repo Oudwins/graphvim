@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/catalog"
 	"github.com/Oudwins/graphvim/apps/server/internal/doc"
 	"github.com/Oudwins/graphvim/apps/server/internal/git"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
@@ -691,4 +692,45 @@ func fetchSources(ctx context.Context, repo git.Repo, pr paths.PR, meta github.M
 		}
 	}
 	return []string{public}, false, nil
+}
+
+// Worktree is where pr's agent works: <pr folder>/worktree, a git worktree
+// of the PR's checkout at its head when the base was built through one and
+// the checkout has the head (checkout is then true), else an empty folder,
+// so the agent works through the graphvim tools alone.
+func (s *Stores) Worktree(ctx context.Context, pr paths.PR) (dir string, checkout bool, err error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return "", false, err
+	}
+	defer release()
+	e.prepare.Lock()
+	defer e.prepare.Unlock()
+	dir = filepath.Join(paths.PRDir(s.Root, pr), "worktree")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", false, err
+	}
+	base, err := e.store.Base()
+	if err != nil {
+		return "", false, err
+	}
+	repo := git.Repo{Dir: base.Pr.RepoDir}
+	if base.Pr.RepoDir == "" || !repo.CommitExists(ctx, base.Pr.HeadOid) {
+		return dir, false, nil
+	}
+	if err := repo.Worktree(ctx, dir, base.Pr.HeadOid); err != nil {
+		log.Printf("worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+		return dir, false, nil
+	}
+	return dir, true, nil
+}
+
+// CheckBlocks validates blocks against pr's base (see doc.Store.CheckBlocks).
+func (s *Stores) CheckBlocks(pr paths.PR, blocks []catalog.Block) (catalog.Issues, map[string][]string, error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	return e.store.CheckBlocks(blocks)
 }

@@ -94,6 +94,9 @@ type Snapshot struct {
 	Issues  []SnapshotIssue     `json:"issues"`
 	// Stale is true when any stored tab is stale.
 	Stale bool `json:"stale"`
+	// History is the stored tabs' versions, for undo and redo; the export
+	// leaves it out.
+	History History `json:"history,omitempty"`
 }
 
 // SnapshotIssue is one validation problem in the stored doc. Tab is the tab

@@ -304,10 +304,11 @@ type DocEvent struct {
 	Sources map[string][]string `json:"sources"`
 	Issues  []doc.SnapshotIssue `json:"issues"`
 	Stale   bool                `json:"stale"`
+	History doc.History         `json:"history,omitempty"`
 }
 
 func docEvent(snap doc.Snapshot) DocEvent {
-	return DocEvent{Pr: snap.Pr, Tabs: snap.Tabs, Sources: snap.Sources, Issues: snap.Issues, Stale: snap.Stale}
+	return DocEvent{Pr: snap.Pr, Tabs: snap.Tabs, Sources: snap.Sources, Issues: snap.Issues, Stale: snap.Stale, History: snap.History}
 }
 
 func (h *handlers) broadcastDoc(pr github.PR, snap doc.Snapshot) {

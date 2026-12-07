@@ -9,6 +9,7 @@
 		"e2e": "node e2e/run.mjs"
 	},
 	"dependencies": {
+		"@graphvim/chat": "workspace:*",
 		"@graphvim/engines": "workspace:*",
 		"@graphvim/graph": "workspace:*",
 		"@graphvim/inbox": "workspace:*",

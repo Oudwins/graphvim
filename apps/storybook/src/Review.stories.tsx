@@ -6,6 +6,7 @@ import { reviewKeys } from "./fixtures/keys.ts";
 import { live } from "./fixtures/live.ts";
 import {
 	heavySnapshot,
+	historySnapshot,
 	staleSnapshot,
 	tabbedSnapshot,
 } from "./fixtures/snapshot.ts";
@@ -27,6 +28,10 @@ export const Tabs = story({ snapshot: tabbedSnapshot });
 // The diff changed after the agent wrote its tabs: what no longer holds is
 // hidden and a bar says so.
 export const Stale = story({ snapshot: staleSnapshot });
+
+// A tab an agent changed twice: the history bar, the changed block marked,
+// u, Ctrl-r and gb.
+export const History = story({ snapshot: historySnapshot });
 
 // No server: an exported file.
 export const ReadOnly = story({ live: null, readOnly: true });

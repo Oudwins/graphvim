@@ -182,6 +182,26 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 							reader.onerror = () => reject(reader.error);
 							reader.readAsDataURL(file);
 						}),
+					// Puts the version back in memory, as the daemon does on disk.
+					showVersion: async (tab, version) => {
+						const current = snapshot();
+						const history = current.history?.[tab];
+						if (!history) throw new Error(`tab ${tab} has no history`);
+						const target = history.versions[version]?.tab;
+						const tabs = !target
+							? current.tabs.filter((t) => t.id !== tab)
+							: current.tabs.some((t) => t.id === tab)
+								? current.tabs.map((t) => (t.id === tab ? target : t))
+								: [...current.tabs, target];
+						setSnapshot({
+							...current,
+							tabs,
+							history: {
+								...current.history,
+								[tab]: { ...history, shown: version },
+							},
+						});
+					},
 				},
 	};
 }

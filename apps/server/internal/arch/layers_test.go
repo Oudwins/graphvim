@@ -24,23 +24,26 @@ var leaf = append([]string{"atomicfile", "catalog", "doc", "git", "github", "inb
 // subpackages), directly or through another package. Every package under
 // internal/ has an entry, even an empty one.
 var mustNotReach = map[string][]string{
-	"api":        {"cli"},
-	"arch":       nil, // tests only
-	"assets":     {"api", "cli"},
-	"atomicfile": leaf,
-	"catalog":    append([]string{"doc", "prs", "github", "watch"}, frontDoors...),
-	"cli":        nil, // the top: wires everything together
-	"doc":        frontDoors,
-	"gen":        {"cli"},
-	"git":        append([]string{"github", "doc"}, frontDoors...),
-	"github":     append([]string{"git", "doc"}, frontDoors...),
-	"httpd":      {"api", "cli"},
-	"inbox":      frontDoors,
-	"paths":      leaf,
-	"prs":        frontDoors,
-	"recipes":    leaf,
-	"skill":      leaf,
-	"watch":      frontDoors,
+	"agents":      append([]string{"github", "prs", "watch"}, frontDoors...),
+	"agents/acp":  {"doc", "prs"},
+	"agents/fake": {"doc", "prs"},
+	"api":         {"cli"},
+	"arch":        nil, // tests only
+	"assets":      {"api", "cli"},
+	"atomicfile":  leaf,
+	"catalog":     append([]string{"doc", "prs", "github", "watch"}, frontDoors...),
+	"cli":         nil, // the top: wires everything together
+	"doc":         frontDoors,
+	"gen":         {"cli"},
+	"git":         append([]string{"github", "doc"}, frontDoors...),
+	"github":      append([]string{"git", "doc"}, frontDoors...),
+	"httpd":       {"api", "cli"},
+	"inbox":       frontDoors,
+	"paths":       leaf,
+	"prs":         frontDoors,
+	"recipes":     leaf,
+	"skill":       leaf,
+	"watch":       frontDoors,
 }
 
 // Every package needs a rule, so a new one cannot be left out silently.

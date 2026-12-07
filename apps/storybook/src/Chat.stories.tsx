@@ -1,0 +1,104 @@
+import { Chat } from "@graphvim/chat";
+import { Review } from "@graphvim/review";
+import type { Engine } from "@graphvim/vim";
+import { createSignal } from "solid-js";
+import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { createFixtureChat } from "./fixtures/chat.ts";
+import { createFixtureHost, type FixtureOptions } from "./fixtures/host.ts";
+import { tabbedSnapshot } from "./fixtures/snapshot.ts";
+
+// The PR page with its agent chat, closed until gc (or gC) opens it; the
+// agent is a script (fixtures/chat.ts).
+function ChatPage(props: {
+	options?: FixtureOptions;
+	chat?: Parameters<typeof createFixtureChat>[0];
+}) {
+	const host = createFixtureHost(props.options);
+	const chat = createFixtureChat(props.chat);
+	const [engine, setEngine] = createSignal<Engine>();
+	return (
+		<>
+			<Review
+				host={host}
+				onEngine={(e) => {
+					setEngine(() => e);
+					return () => setEngine(undefined);
+				}}
+			/>
+			<Chat host={chat} page={host} engine={engine()} />
+		</>
+	);
+}
+
+const story = (props: Parameters<typeof ChatPage>[0] = {}): StoryObj => ({
+	render: () => <ChatPage {...props} />,
+});
+
+const meta = { title: "Chat" } satisfies Meta;
+export default meta;
+
+// A new chat: type, Enter, and the script answers.
+export const Default = story();
+
+// A chat with answers already in it: text, a tool call, blocks and a
+// citation, as a reload replays them.
+export const Answered = story({
+	options: { snapshot: tabbedSnapshot },
+	chat: {
+		history: [
+			{
+				text: "what does this PR change?",
+				items: [
+					{
+						id: "r1",
+						kind: "tool",
+						tool: "read",
+						title: "Read src/server/limits.ts",
+						status: "completed",
+					},
+					{
+						id: "a1",
+						kind: "text",
+						text: "It replaces the plan quota with a **token bucket** per user.",
+					},
+					{
+						id: "b1",
+						kind: "blocks",
+						blocks: [
+							{
+								id: "flow",
+								type: "graph",
+								nodes: [
+									{
+										id: "upload",
+										label: "upload.post",
+										changed: "modified",
+										description: "The route.",
+										pseudocode: [],
+										refs: [],
+									},
+									{
+										id: "take",
+										label: "RateLimiter.take",
+										changed: "added",
+										description: "Takes a token.",
+										pseudocode: [],
+										refs: [],
+									},
+								],
+								edges: [{ from: "upload", to: "take" }],
+							},
+						],
+					},
+					{
+						id: "c1",
+						kind: "cite",
+						refs: [
+							{ path: "src/server/upload.ts", side: "RIGHT", lines: [20, 20] },
+						],
+					},
+				],
+			},
+		],
+	},
+});

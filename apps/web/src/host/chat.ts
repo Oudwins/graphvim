@@ -1,0 +1,44 @@
+import { type ChatHost, emptyChat, reduce } from "@graphvim/chat";
+import type { ChatEvent, PrKey } from "@graphvim/protocol";
+import { createSignal } from "solid-js";
+import * as api from "../api/client.ts";
+
+// The chat host for one PR against the daemon: its event stream, replayed
+// from the start, then followed. EventSource reconnects by itself and sends
+// the last seq it saw as Last-Event-ID, so the daemon sends only what was
+// missed; the reducer drops an event it has. `connect` opens the stream and
+// returns the function that closes it.
+export function createLiveChatHost(pr: PrKey) {
+	const [view, setView] = createSignal(emptyChat);
+	const [harnesses, setHarnesses] = createSignal<readonly string[]>([]);
+	const [connection, setConnection] =
+		createSignal<ReturnType<ChatHost["connection"]>>("connecting");
+
+	const connect = () => {
+		api.agents().then(
+			(answer) => setHarnesses(answer.harnesses),
+			() => {},
+		);
+		const source = new EventSource(api.chatEventsUrl(pr));
+		source.addEventListener("open", () => setConnection("live"));
+		source.addEventListener("error", () => setConnection("offline"));
+		source.addEventListener("chat", (e) => {
+			if (!(e instanceof MessageEvent)) return;
+			const event: ChatEvent = JSON.parse(e.data);
+			setView((current) => reduce(current, event));
+		});
+		return () => source.close();
+	};
+
+	const host: ChatHost = {
+		view,
+		harnesses,
+		connection,
+		send: (text, context) => api.sendTurn(pr, { text, context }),
+		interrupt: () => api.interrupt(pr),
+		setAgent: (harness, model) => api.setAgent(pr, { harness, model }),
+		pin: (tab) =>
+			api.putTab(pr, tab.id, { title: tab.title, blocks: [...tab.blocks] }),
+	};
+	return { host, connect };
+}

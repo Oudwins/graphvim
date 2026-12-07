@@ -25,6 +25,7 @@ const MODS = ["Ctrl", "Alt", "Shift", "Meta"];
 
 const quote = JSON.stringify;
 
+
 // Why one key of a sequence can never come from a key press, or undefined
 // when it can: keyFromEvent's form, modifiers once each in its order, then
 // one character or a named key.

@@ -13,14 +13,17 @@ let
   addr = "127.0.0.1:${toString cfg.port}";
   # The daemon shells out to gh and git, and launchd/systemd user units start
   # with a minimal PATH. The package falls back to its own gh and git, but the
-  # user's (authenticated) gh comes first.
-  servicePath = lib.concatStringsSep ":" [
-    "/run/current-system/sw/bin"
-    "/etc/profiles/per-user/${config.home.username}/bin"
-    "${config.home.profileDirectory}/bin"
-    "/usr/bin"
-    "/bin"
-  ];
+  # user's (authenticated) gh comes first, after the agent chat's harnesses.
+  servicePath = lib.concatStringsSep ":" (
+    lib.optional (cfg.agentPackages != [ ]) (lib.makeBinPath cfg.agentPackages)
+    ++ [
+      "/run/current-system/sw/bin"
+      "/etc/profiles/per-user/${config.home.username}/bin"
+      "${config.home.profileDirectory}/bin"
+      "/usr/bin"
+      "/bin"
+    ]
+  );
   args = [
     (lib.getExe cfg.package)
     "serve"
@@ -47,6 +50,17 @@ in
       default = false;
       description = "Install the pr-review-doc agent skill into ~/.claude/skills.";
     };
+    agentPackages = lib.mkOption {
+      type = lib.types.listOf lib.types.package;
+      default = [ ];
+      example = lib.literalExpression "[ pkgs.claude-agent-acp pkgs.codex-acp ]";
+      description = ''
+        The agent chat's harnesses (ACP agents), put first on the daemon's
+        PATH: the commands of settings.agents.harnesses, by default
+        claude-agent-acp, codex-acp and cursor-agent. They sign in as their
+        CLIs do.
+      '';
+    };
     settings = lib.mkOption {
       type = json.type;
       default = { };
@@ -61,7 +75,8 @@ in
       description = ''
         The config file, written to $XDG_CONFIG_HOME/graphvim/config.json
         when not empty. keys sets the pages' keys, files and repos the files
-        a PR's page starts folded (see the README).
+        a PR's page starts folded, agents the chat's harnesses (see the
+        README).
       '';
     };
   };

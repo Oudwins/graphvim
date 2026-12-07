@@ -2,6 +2,7 @@ import "@graphvim/ui/theme.css";
 import "@graphvim/graph/graph.css";
 import "@graphvim/inbox/inbox.css";
 import "@graphvim/review/review.css";
+import "@graphvim/chat/chat.css";
 import type { Preview } from "storybook-solidjs-vite";
 
 // The toolbar's theme: "auto" follows the OS, the others set [data-theme] on

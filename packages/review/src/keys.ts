@@ -96,6 +96,14 @@ export const REVIEW_BINDINGS: Binding[] = [
 	bind("Ctrl-k", "ui.palette", "Other", "Command palette"),
 	bind("g?", "ui.help", "Other", "Toggle this help"),
 	bind("gi", "ui.home", "Other", "Go to the inbox"),
+	bind("u", "tab.undo", "Tabs", "Undo the tab's last change"),
+	bind("Ctrl-r", "tab.redo", "Tabs", "Redo a change undone"),
+	bind(
+		"gb",
+		"tab.compare",
+		"Tabs",
+		"Show the tab before its last change, or back",
+	),
 	...TABS.flatMap((n) =>
 		["Meta", "Ctrl"].map((mod) =>
 			bind(`${mod}-${n}`, `tab.${n}`, "Tabs", `Go to tab ${n}`),
@@ -133,6 +141,24 @@ export function registerReviewCommands(
 		run(mutations)?.catch((err: unknown) => flash(errorText(err)));
 	};
 	const oid = () => commitOid(host.snapshot().pr, host.live());
+
+	// Puts the active tab's previous (-1) or next (1) version back.
+	const version = (step: -1 | 1) => {
+		const tab = controls.tabs()[controls.activeTab()];
+		const history = tab && review.history(tab.id);
+		const to = (history?.shown ?? 0) + step;
+		// A version without the tab (before it was first written) is never
+		// put back: the tab would leave the tab bar, and with it the way to
+		// redo.
+		if (!tab || !history || !history.versions[to]?.tab)
+			return flash(
+				step < 0
+					? "Nothing to undo on this tab"
+					: "Nothing to redo on this tab",
+			);
+		review.setComparing(null);
+		mutate((mutations) => mutations.showVersion(tab.id, to));
+	};
 
 	// The threads a row is about: the one it is in, or those under its line.
 	const threadsAt = (stop: Stop | null) => {
@@ -437,6 +463,19 @@ export function registerReviewCommands(
 				() => controls.showTab(n - 1),
 			]),
 		),
+		"tab.undo": () => version(-1),
+		"tab.redo": () => version(1),
+		"tab.compare": () => {
+			const tab = controls.tabs()[controls.activeTab()];
+			const history = tab && review.history(tab.id);
+			if (!tab || !history || history.shown < 1)
+				return flash("This tab has no earlier version to compare with");
+			const on = review.comparing() !== tab.id;
+			review.setComparing(on ? tab.id : null);
+			flush();
+			controls.rebuild();
+			flash(on ? "Showing the tab before its last change" : "Showing the tab");
+		},
 		"ui.palette": () => controls.togglePalette(),
 		"ui.help": () => controls.toggleHelp(),
 		"ui.home": () => host.home?.(),
