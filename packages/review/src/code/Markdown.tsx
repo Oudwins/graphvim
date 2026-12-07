@@ -1,4 +1,4 @@
-import { createEffect } from "solid-js";
+import { createEffect, createMemo } from "solid-js";
 import { useReview } from "../context.ts";
 import { engineResult } from "./async.ts";
 
@@ -33,13 +33,39 @@ function fill(el: HTMLElement, html: string, rows: boolean, id?: string) {
 	if (rows) markRows(el, id);
 }
 
+// GitHub signs the image URLs of a private repository anew at every read,
+// in the `jwt` parameter.
+const unsigned = (html: string) =>
+	html.replace(
+		/(="https:\/\/private-user-images\.githubusercontent\.com\/[^"]*?[?&]jwt=)[^&"]*/g,
+		"$1",
+	);
+
 // HTML rendered elsewhere (GitHub's comment bodies), made safe like markdown.
+// An HTML that differs from the shown one only in its signed URLs keeps the
+// elements, so the images do not load again; its links take the new URLs.
 export function Html(props: { html: string; id?: string; class?: string }) {
 	let el: HTMLDivElement | undefined;
+	const shown = createMemo(() => props.html, {
+		equals: (a, b) => unsigned(a) === unsigned(b),
+	});
 	createEffect(
-		() => ({ html: props.html, id: props.id }),
+		() => ({ html: shown(), id: props.id }),
 		({ html, id }) => {
 			if (el) fill(el, html, true, id);
+		},
+	);
+	createEffect(
+		() => props.html,
+		(html) => {
+			if (!el || unsigned(html) !== unsigned(shown())) return;
+			const fresh = document.createElement("template");
+			fresh.innerHTML = html;
+			const links = fresh.content.querySelectorAll("a");
+			el.querySelectorAll("a").forEach((a, i) => {
+				const href = links[i]?.getAttribute("href");
+				if (href && a.hasAttribute("href")) a.setAttribute("href", href);
+			});
 		},
 	);
 	return (
