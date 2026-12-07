@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Oudwins/graphvim/master/schemas/tab.v1.json",
+  "id": "risks",
+  "title": "Risks",
+  "blocks": [
+    {
+      "type": "findings",
+      "items": [
+        {
+          "title": "Retry loop never backs off",
+          "severity": "urgent",
+          "note": "Every failure retries at once.",
+          "refs": [
+            {
+              "hunk": "h1",
+              "lines": [
+                3,
+                3
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

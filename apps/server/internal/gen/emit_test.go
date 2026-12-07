@@ -52,3 +52,31 @@ func TestCommittedUpToDate(t *testing.T) {
 		}
 	}
 }
+
+// TestSchemasUpToDate fails when schemas/ at the repo root is stale. Fix
+// with `go run ./internal/gen/cmd` from apps/server.
+func TestSchemasUpToDate(t *testing.T) {
+	const dir = "../../../../schemas"
+	files, err := gen.Schemas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range files {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("%s: %v (run go run ./internal/gen/cmd)", name, err)
+		}
+		if string(got) != want {
+			t.Errorf("%s is stale; run `go run ./internal/gen/cmd` from apps/server", name)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if _, ok := files[e.Name()]; !ok {
+			t.Errorf("schemas/%s is not produced by the generator; delete it", e.Name())
+		}
+	}
+}

@@ -149,7 +149,10 @@ func setupShow(fs *flag.FlagSet) func(*app, []string) error {
 		if *tab != "" {
 			for _, t := range snap.Tabs {
 				if t.ID == *tab {
-					out, err := json.MarshalIndent(t, "", "  ")
+					out, err := json.MarshalIndent(struct {
+						Schema string `json:"$schema"`
+						doc.Tab
+					}{api.TabSchema.ID, t}, "", "  ")
 					if err != nil {
 						return err
 					}
@@ -442,6 +445,33 @@ func setupGuide(fs *flag.FlagSet) func(*app, []string) error {
 			return nil
 		}
 		return usageError("want at most one block type")
+	}
+}
+
+func setupSchema(fs *flag.FlagSet) func(*app, []string) error {
+	return func(a *app, pos []string) error {
+		switch len(pos) {
+		case 0:
+			fmt.Fprintln(a.stdout, "file schemas (a file's \"$schema\" key must be its URL):")
+			for _, f := range api.FileSchemas {
+				fmt.Fprintf(a.stdout, "  %-6s %s\n", f.Name, f.ID)
+			}
+			fmt.Fprintln(a.stdout, "\nRun 'graphvim schema <name>' to print one.")
+			return nil
+		case 1:
+			for _, f := range api.FileSchemas {
+				if f.Name == pos[0] {
+					out, err := api.MarshalFileSchema(f)
+					if err != nil {
+						return err
+					}
+					_, err = a.stdout.Write(out)
+					return err
+				}
+			}
+			return fmt.Errorf("no file schema %q; run 'graphvim schema' for the list", pos[0])
+		}
+		return usageError("want at most one schema name")
 	}
 }
 

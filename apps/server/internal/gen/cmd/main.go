@@ -1,5 +1,6 @@
 // Command gen writes the TS protocol types from the Zog schemas and Go
-// reflect types, and copies the embedded skill stub to the repo root's
+// reflect types, the JSON Schemas of the tab and block files to schemas/,
+// and copies the embedded skill stub to the repo root's
 // plugin directory. Invoked as:
 //
 //	go run ./internal/gen/cmd        from apps/server
@@ -36,7 +37,24 @@ func main() {
 	}
 	fmt.Printf("gen: wrote %d files to %s\n", len(files), outDir)
 
-	skillPath, err := skill.Install(filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(outDir))), "skill", "skills"))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(outDir)))
+	schemas, err := gen.Schemas()
+	if err != nil {
+		fail("schemas: %v", err)
+	}
+	schemaDir := filepath.Join(root, "schemas")
+	if err := os.MkdirAll(schemaDir, 0o755); err != nil {
+		fail("mkdir %s: %v", schemaDir, err)
+	}
+	for name, content := range schemas {
+		path := filepath.Join(schemaDir, name)
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			fail("write %s: %v", path, err)
+		}
+	}
+	fmt.Printf("gen: wrote %d files to %s\n", len(schemas), schemaDir)
+
+	skillPath, err := skill.Install(filepath.Join(root, "skill", "skills"))
 	if err != nil {
 		fail("write skill: %v", err)
 	}

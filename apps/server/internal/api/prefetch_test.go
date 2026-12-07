@@ -146,7 +146,7 @@ func TestPrefetchLeavesTheInboxAlone(t *testing.T) {
 		t.Fatalf("before %+v, after %+v", before, after)
 	}
 
-	if code, body := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"hi"}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"hi"}]}`); code != 200 {
 		t.Fatalf("put tab: %d %s", code, body)
 	}
 	pushed := e.fix.Repo.Commit(map[string]string{"b.go": "x\n"})

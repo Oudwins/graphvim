@@ -176,24 +176,29 @@ func TestDocWrites(t *testing.T) {
 		want                     int
 		contains                 string
 	}{
-		{"put review", "PUT", pr + "/tabs/review", `{"title":"Review","blocks":[{"type":"diff","hunks":["h1"]}]}`, 200, `"id":"review"`},
-		{"put tab", "PUT", pr + "/tabs/risks", `{"title":"Risks","blocks":[{"type":"prose","markdown":"x"},{"type":"findings","items":[{"title":"t","severity":"high","note":"n","refs":[{"hunk":"h1","lines":[3,3]}]}]}]}`, 200, `"id":"risks"`},
-		{"put tab with matching id", "PUT", pr + "/tabs/risks", `{"id":"risks","title":"Risks","blocks":[{"id":"p1","type":"prose","markdown":"x"}]}`, 200, `"id":"p1"`},
-		{"put tab with stale", "PUT", pr + "/tabs/risks", `{"id":"risks","title":"Risks","stale":true,"blocks":[{"id":"p1","type":"prose","markdown":"x"}]}`, 200, `"id":"risks","title":"Risks","blocks":[{"id":"p1","type":"prose","markdown":"x"}]}`},
-		{"put tab with other id", "PUT", pr + "/tabs/risks", `{"id":"other","title":"Risks","blocks":[]}`, 400, "does not match"},
-		{"invalid ref", "PUT", pr + "/tabs/bad", `{"title":"Bad","blocks":[{"type":"findings","items":[{"title":"t","severity":"high","note":"n","refs":[{"hunk":"h9"}]}]}]}`, 422, `"path":"tabs[3].blocks[0].items[0].refs[0]","message":"unknown hunk h9"`},
-		{"excerpt of a missing file", "PUT", pr + "/tabs/bad", `{"title":"Bad","blocks":[{"type":"excerpt","code":[{"path":"a.go","lines":[1,1]},{"path":"nope.go","lines":[1,1]}]}]}`, 422, `"path":"tabs[3].blocks[0].code[1]","message":"head nope.go does not exist at ` + e.fix.Head[:7] + `"`},
-		{"unknown block type", "PUT", pr + "/tabs/bad", `{"title":"Bad","blocks":[{"type":"nope"}]}`, 422, `"path":"blocks[0]"`},
-		{"put block", "POST", pr + "/tabs/risks/blocks?position=0", `{"id":"p0","type":"prose","markdown":"first"}`, 200, `"id":"p0"`},
-		{"put invalid block", "POST", pr + "/tabs/risks/blocks", `{"type":"prose","markdown":""}`, 422, `"path":"tabs[2].blocks[2].markdown"`},
-		{"put block bad position", "POST", pr + "/tabs/risks/blocks?position=x", `{"type":"prose","markdown":"x"}`, 400, "position"},
-		{"put block unknown tab", "POST", pr + "/tabs/nope/blocks", `{"type":"prose","markdown":"x"}`, 400, "unknown tab"},
+		{"put review", "PUT", pr + "/tabs/review", tabFile+`"title":"Review","blocks":[{"type":"diff","hunks":["h1"]}]}`, 200, `"id":"review"`},
+		{"put tab", "PUT", pr + "/tabs/risks", tabFile+`"title":"Risks","blocks":[{"type":"prose","markdown":"x"},{"type":"findings","items":[{"title":"t","severity":"high","note":"n","refs":[{"hunk":"h1","lines":[3,3]}]}]}]}`, 200, `"id":"risks"`},
+		{"put tab with matching id", "PUT", pr + "/tabs/risks", tabFile+`"id":"risks","title":"Risks","blocks":[{"id":"p1","type":"prose","markdown":"x"}]}`, 200, `"id":"p1"`},
+		{"put tab with stale", "PUT", pr + "/tabs/risks", tabFile+`"id":"risks","title":"Risks","stale":true,"blocks":[{"id":"p1","type":"prose","markdown":"x"}]}`, 200, `"id":"risks","title":"Risks","blocks":[{"id":"p1","type":"prose","markdown":"x"}]}`},
+		{"put tab with other id", "PUT", pr + "/tabs/risks", tabFile+`"id":"other","title":"Risks","blocks":[]}`, 400, "does not match"},
+		{"invalid ref", "PUT", pr + "/tabs/bad", tabFile+`"title":"Bad","blocks":[{"type":"findings","items":[{"title":"t","severity":"high","note":"n","refs":[{"hunk":"h9"}]}]}]}`, 422, `"path":"tabs[3].blocks[0].items[0].refs[0]","message":"unknown hunk h9"`},
+		{"excerpt of a missing file", "PUT", pr + "/tabs/bad", tabFile+`"title":"Bad","blocks":[{"type":"excerpt","code":[{"path":"a.go","lines":[1,1]},{"path":"nope.go","lines":[1,1]}]}]}`, 422, `"path":"tabs[3].blocks[0].code[1]","message":"head nope.go does not exist at ` + e.fix.Head[:7] + `"`},
+		{"unknown block type", "PUT", pr + "/tabs/bad", tabFile+`"title":"Bad","blocks":[{"type":"nope"}]}`, 422, `"path":"blocks[0]"`},
+		{"tab without $schema", "PUT", pr + "/tabs/bad", `{"title":"Bad","blocks":[]}`, 422, `{"issues":[{"path":"$schema","message":"missing; set it to \"` + api.TabSchema.ID + `\"","block":""}]}`},
+		{"tab with the block $schema", "PUT", pr + "/tabs/bad", blockFile + `"title":"Bad","blocks":[]}`, 422, `a tab file needs \"` + api.TabSchema.ID},
+		{"block without $schema", "POST", pr + "/tabs/risks/blocks", `{"type":"prose","markdown":"x"}`, 422, `{"issues":[{"path":"$schema","message":"missing; set it to \"` + api.BlockSchema.ID + `\"","block":""}]}`},
+		{"block with the tab $schema", "POST", pr + "/tabs/risks/blocks", tabFile + `"type":"prose","markdown":"x"}`, 422, `a block file needs \"` + api.BlockSchema.ID},
+		{"block with a $schema that is not a string", "POST", pr + "/tabs/risks/blocks", `{"$schema":1,"type":"prose","markdown":"x"}`, 422, `"path":"$schema","message":"must be a string"`},
+		{"put block", "POST", pr + "/tabs/risks/blocks?position=0", blockFile+`"id":"p0","type":"prose","markdown":"first"}`, 200, `"id":"p0"`},
+		{"put invalid block", "POST", pr + "/tabs/risks/blocks", blockFile+`"type":"prose","markdown":""}`, 422, `"path":"tabs[2].blocks[2].markdown"`},
+		{"put block bad position", "POST", pr + "/tabs/risks/blocks?position=x", blockFile+`"type":"prose","markdown":"x"}`, 400, "position"},
+		{"put block unknown tab", "POST", pr + "/tabs/nope/blocks", blockFile+`"type":"prose","markdown":"x"}`, 400, "unknown tab"},
 		{"move block", "POST", pr + "/tabs/risks/blocks/p0/move", `{"toTab":"review","position":0}`, 200, `"id":"p0"`},
 		{"move unknown block", "POST", pr + "/tabs/risks/blocks/zz/move", `{"toTab":"review"}`, 400, "unknown block"},
 		{"remove block", "DELETE", pr + "/tabs/review/blocks/p0", ``, 200, `"tabs"`},
 		{"remove tab", "DELETE", pr + "/tabs/risks", ``, 200, `"tabs"`},
 		{"remove unknown tab", "DELETE", pr + "/tabs/risks", ``, 400, "unknown tab"},
-		{"unprepared pr", "PUT", "/api/pr/acme/widgets/8/tabs/x", `{"title":"x","blocks":[]}`, 404, ""},
+		{"unprepared pr", "PUT", "/api/pr/acme/widgets/8/tabs/x", tabFile+`"title":"x","blocks":[]}`, 404, ""},
 	}
 	for _, s := range steps {
 		t.Run(s.name, func(t *testing.T) {
@@ -227,7 +232,7 @@ func TestDocEventOnWrite(t *testing.T) {
 	sc.Scan() // ": connected"
 
 	go func() {
-		req, _ := http.NewRequest("PUT", e.srv.URL+pr+"/tabs/notes", strings.NewReader(`{"title":"Notes","blocks":[{"type":"prose","markdown":"hello"}]}`))
+		req, _ := http.NewRequest("PUT", e.srv.URL+pr+"/tabs/notes", strings.NewReader(tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"hello"}]}`))
 		req.Header.Set("Origin", e.srv.URL)
 		req.Header.Set("Content-Type", "application/json")
 		if res, err := http.DefaultClient.Do(req); err == nil {
@@ -265,10 +270,10 @@ func TestDocWithoutPrepare(t *testing.T) {
 		t.Fatalf("repoDir leaked: %s", body)
 	}
 	// The base now exists, so the other routes answer.
-	if code, body := e.do(t, "PUT", pr+"/tabs/code", `{"title":"Code","blocks":[{"type":"excerpt","code":[{"path":"a.go","lines":[1,1]}]}]}`); code != 422 || !strings.Contains(body, "no checkout") {
+	if code, body := e.do(t, "PUT", pr+"/tabs/code", tabFile+`"title":"Code","blocks":[{"type":"excerpt","code":[{"path":"a.go","lines":[1,1]}]}]}`); code != 422 || !strings.Contains(body, "no checkout") {
 		t.Fatalf("excerpt without checkout: %d %s", code, body)
 	}
-	if code, body := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
 		t.Fatalf("put tab: %d %s", code, body)
 	}
 	// A PR GitHub does not know is a 404 with gh's message, and stays
@@ -285,7 +290,7 @@ func TestDocWithoutPrepare(t *testing.T) {
 	if code, body := down.do(t, "GET", pr+"/doc", ""); code != 502 || !strings.Contains(body, "GitHub could not be reached or refused: error connecting") {
 		t.Fatalf("GitHub down: %d %s", code, body)
 	}
-	if code, _ := e.do(t, "PUT", "/api/pr/acme/widgets/8/tabs/x", `{"title":"x","blocks":[]}`); code != 404 {
+	if code, _ := e.do(t, "PUT", "/api/pr/acme/widgets/8/tabs/x", tabFile+`"title":"x","blocks":[]}`); code != 404 {
 		t.Fatalf("unknown PR write: %d, want 404", code)
 	}
 }
@@ -321,7 +326,7 @@ func (q *queue) none(t *testing.T) {
 func TestRefreshBaseHook(t *testing.T) {
 	e := newEnv(t)
 	e.prepare(t)
-	if code, body := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"findings","items":[{"title":"t","severity":"low","note":"n","refs":[{"hunk":"h1"}]}]}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"findings","items":[{"title":"t","severity":"low","note":"n","refs":[{"hunk":"h1"}]}]}]}`); code != 200 {
 		t.Fatalf("put tab: %d %s", code, body)
 	}
 	live := github.Snapshot{HeadOid: e.fix.Head, BaseRefName: "main", BaseRefOid: e.fix.Base, Threads: []github.Thread{}, Info: prstest.Info}
@@ -412,7 +417,7 @@ func TestWriteEventsInOrder(t *testing.T) {
 		announce(p, snap, diff, err)
 	}
 	put := func(title string, done chan struct{}) {
-		e.do(t, "PUT", pr+"/tabs/notes", `{"title":"`+title+`","blocks":[{"type":"prose","markdown":"x"}]}`)
+		e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"`+title+`","blocks":[{"type":"prose","markdown":"x"}]}`)
 		close(done)
 	}
 	a, b := make(chan struct{}), make(chan struct{})
@@ -464,7 +469,7 @@ func TestLetterCase(t *testing.T) {
 	sub, cancel := e.watch.Subscribe(prstest.PR)
 	defer cancel()
 	ch := &queue{sub: sub}
-	if code, body := e.do(t, "PUT", "/api/pr/acme/WIDGETS/7/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", "/api/pr/acme/WIDGETS/7/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
 		t.Fatalf("put: %d %s", code, body)
 	}
 	if ev := ch.next(t); ev.Name != "doc" {
@@ -509,7 +514,7 @@ func TestRenamedRepository(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("events: %d", res.StatusCode)
 	}
-	if code, body := e.do(t, "PUT", route+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", route+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
 		t.Fatalf("put tab: %d %s", code, body)
 	}
 	_, body = e.do(t, "GET", route+"/doc", "")
@@ -537,7 +542,7 @@ func TestOtherRenderingIsABaseEvent(t *testing.T) {
 	if code, body := e.do(t, "GET", pr+"/doc", ""); code != 200 {
 		t.Fatalf("doc: %d %s", code, body)
 	}
-	if code, body := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"findings","items":[{"title":"t","severity":"low","note":"n","refs":[{"hunk":"h1"}]}]}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"findings","items":[{"title":"t","severity":"low","note":"n","refs":[{"hunk":"h1"}]}]}]}`); code != 200 {
 		t.Fatalf("put tab: %d %s", code, body)
 	}
 	sub, cancel := e.watch.Subscribe(prstest.PR)
@@ -582,7 +587,7 @@ func TestStalledBodyHoldsNothing(t *testing.T) {
 		stall.Write([]byte("{"))
 		done := make(chan int)
 		go func() {
-			code, _ := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`)
+			code, _ := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`)
 			done <- code
 		}()
 		select {
@@ -615,7 +620,7 @@ func TestDeletedFilesRebuild(t *testing.T) {
 	if code, body := e.do(t, "GET", pr+"/doc", ""); code != 200 {
 		t.Fatalf("doc: %d %s", code, body)
 	}
-	if code, body := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
 		t.Fatalf("put tab: %d %s", code, body)
 	}
 	events := func() *http.Response {
@@ -643,7 +648,7 @@ func TestDeletedFilesRebuild(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"y"}]}`); code != 404 {
+	if code, body := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"y"}]}`); code != 404 {
 		t.Fatalf("write before the rebuild: %d %s, want 404", code, body)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "doc.json")); !errors.Is(err, os.ErrNotExist) {
@@ -717,7 +722,7 @@ func TestRefreshRebuildsDeletedFiles(t *testing.T) {
 	if code, body := e.do(t, "GET", "/api/prs", ""); code != 200 || !strings.Contains(body, `"number":7`) {
 		t.Fatalf("index after the rebuild: %d %s", code, body)
 	}
-	if code, body := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
 		t.Fatalf("write after the rebuild: %d %s", code, body)
 	}
 }
@@ -838,3 +843,9 @@ func TestDocRequestLeavesTheInboxAlone(t *testing.T) {
 		t.Fatalf("before %+v, after %+v", b, a)
 	}
 }
+
+// tabFile and blockFile open a tab or block body with its "$schema".
+var (
+	tabFile   = `{"$schema":"` + api.TabSchema.ID + `",`
+	blockFile = `{"$schema":"` + api.BlockSchema.ID + `",`
+)
