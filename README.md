@@ -196,7 +196,7 @@ On a PR's page, test files start folded: `foo.test.ts`, `foo_test.go`, `test_foo
 
 - A rule's `match` is a JavaScript regular expression, tested on the file's path from the repository's root. A file it matches starts folded, unless the rule has `"fold": false`. With `"reviewed": true` (or `false`) its hunks count as reviewed (or not) until you mark them with `x`; your mark wins and is kept like any other.
 - `repos` holds rules for one repository (`owner/repo`) or for every repository of an owner (`owner/*`), in any letter case, as the PR's page address names it (`/pr/owner/repo/7`).
-- The rules apply in order: the built-in one for test files, then `files`, then the owner's, then the repository's. Every rule that matches a file sets the settings it has, so the last one to set `fold` or `reviewed` wins. `{ "match": "", "fold": false }` matches every file, so it undoes every rule before it, the built-in one too.
+- The rules apply in order: the built-in one for test files, then `files`, then the owner's, then the repository's. Every rule that matches a file sets `fold` (to `true` unless it says `false`) and, when it has one, `reviewed`: the last matching rule decides `fold`, and the last one with `reviewed` decides that. `{ "match": "", "fold": false }` matches every file, so it undoes every rule before it, the built-in one too.
 - Folding is where a file starts: `za` still folds and unfolds it, and that is kept. A downloaded review folds and counts files as the page did.
 - A wrong rule (a `match` that is not a regular expression, an unknown setting, a key of `repos` that is not `owner/repo` or `owner/*`) leaves only the built-in rule, and the page says why in the box above the status line.
 
