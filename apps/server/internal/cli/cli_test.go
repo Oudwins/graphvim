@@ -110,10 +110,10 @@ func TestCommands(t *testing.T) {
 		os.WriteFile(p, []byte(content), 0o644)
 		return p
 	}
-	good := write("good.json", `{"id":"risks","title":"Risks","blocks":[{"type":"prose","markdown":"x"},{"type":"findings","items":[{"title":"t","severity":"high","note":"n","refs":[{"hunk":"h1","lines":[3,3]}]}]}]}`)
-	bad := write("bad.json", `{"id":"bad","title":"Bad","blocks":[{"type":"findings","items":[{"title":"t","severity":"urgent","note":"n","refs":[{"hunk":"h9"}]}]}]}`)
-	noID := write("noid.json", `{"title":"x","blocks":[]}`)
-	review := write("review.json", `{"id":"review","title":"Review","blocks":[{"type":"diff","hunks":["h1"]}]}`)
+	good := write("good.json", tabFile+`"id":"risks","title":"Risks","blocks":[{"type":"prose","markdown":"x"},{"type":"findings","items":[{"title":"t","severity":"high","note":"n","refs":[{"hunk":"h1","lines":[3,3]}]}]}]}`)
+	bad := write("bad.json", tabFile+`"id":"bad","title":"Bad","blocks":[{"type":"findings","items":[{"title":"t","severity":"urgent","note":"n","refs":[{"hunk":"h9"}]}]}]}`)
+	noID := write("noid.json", tabFile+`"title":"x","blocks":[]}`)
+	review := write("review.json", tabFile+`"id":"review","title":"Review","blocks":[{"type":"diff","hunks":["h1"]}]}`)
 
 	steps := []struct {
 		name   string
@@ -140,15 +140,21 @@ func TestCommands(t *testing.T) {
 		{"tab put", []string{"tab", "put", "7", good}, "", 0, "risks \"Risks\"\n  b2 prose\n  b3 findings", ""},
 		{"tab put invalid", []string{"tab", "put", "7", bad}, "", 1, "", "tabs[3].blocks[0].items[0].severity: string must be one of [high medium low]\ntabs[3].blocks[0].items[0].refs[0]: unknown hunk h9"},
 		{"tab put no id", []string{"tab", "put", "7", noID}, "", 1, "", `needs an "id"`},
-		{"block put stdin", []string{"block", "put", "7", "risks", "-", "--position", "0"}, `{"id":"lead","type":"prose","markdown":"lead"}`, 0, "tabs[2] risks \"Risks\"\n  lead prose", ""},
+		{"block put stdin", []string{"block", "put", "7", "risks", "-", "--position", "0"}, blockFile+`"id":"lead","type":"prose","markdown":"lead"}`, 0, "tabs[2] risks \"Risks\"\n  lead prose", ""},
 		{"block mv", []string{"block", "mv", "7", "risks", "lead", "review"}, "", 0, "review \"Review\"\n  b1 diff\n  lead prose", ""},
 		{"block rm", []string{"block", "rm", "7", "review", "lead"}, "", 0, "review", ""},
 		{"block rm wrong args", []string{"block", "rm", "7", "review"}, "", 2, "", "want <pr> <tab> <block>"},
 		{"show", []string{"show", "acme/widgets#7"}, "", 0, "tabs[0] description \"Description\"\n  default-description description\ntabs[1] review \"Review\"\n  b1 diff\ntabs[2] risks \"Risks\"", ""},
 		{"show tab json", []string{"show", "7", "--tab", "risks"}, "", 0, `"type": "findings"`, ""},
+		{"show tab json has its $schema", []string{"show", "7", "--tab", "risks"}, "", 0, "{\n  \"$schema\": \"" + api.TabSchema.ID + "\",\n  \"id\": \"risks\"", ""},
+		{"tab put without $schema", []string{"tab", "put", "7", "-"}, `{"id":"x","title":"X","blocks":[]}`, 1, "", "$schema: missing; set it to \"" + api.TabSchema.ID + "\""},
+		{"block put without $schema", []string{"block", "put", "7", "risks", "-"}, `{"type":"prose","markdown":"x"}`, 1, "", "$schema: missing; set it to \"" + api.BlockSchema.ID + "\""},
 		{"tab rm", []string{"tab", "rm", "7", "risks"}, "", 0, "review", ""},
 		{"guide list", []string{"guide"}, "", 0, "  findings\n", ""},
 		{"guide type", []string{"guide", "graph"}, "", 0, `"id": {`, ""},
+		{"schema list", []string{"schema"}, "", 0, "  tab    " + api.TabSchema.ID + "\n  block  " + api.BlockSchema.ID + "\n", ""},
+		{"schema tab", []string{"schema", "tab"}, "", 0, `"$id": "` + api.TabSchema.ID + `"`, ""},
+		{"schema unknown", []string{"schema", "nope"}, "", 1, "", "no file schema"},
 		{"recipe list", []string{"recipe"}, "", 0, "review  (default)", ""},
 		{"recipe unknown", []string{"recipe", "nope"}, "", 1, "", "no recipe"},
 		{"version", []string{"version"}, "", 0, "dev\n", ""},
@@ -227,7 +233,7 @@ func TestStaleOutput(t *testing.T) {
 	if code, out, errOut := c.run("prepare", "7"); code != 0 || !strings.Contains(out, "Description tab and a Review tab") {
 		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
 	}
-	c.stdin = `{"id":"notes","title":"Notes","blocks":[{"type":"findings","items":[{"title":"t","severity":"low","note":"n","refs":[{"hunk":"h1"}]}]}]}`
+	c.stdin = tabFile+`"id":"notes","title":"Notes","blocks":[{"type":"findings","items":[{"title":"t","severity":"low","note":"n","refs":[{"hunk":"h1"}]}]}]}`
 	if code, _, errOut := c.run("tab", "put", "7", "-"); code != 0 {
 		t.Fatal(errOut)
 	}
@@ -373,7 +379,7 @@ func TestRenamedRepository(t *testing.T) {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	tab := filepath.Join(t.TempDir(), "notes.json")
-	os.WriteFile(tab, []byte(`{"id":"notes","title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`), 0o644)
+	os.WriteFile(tab, []byte(tabFile+`"id":"notes","title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`), 0o644)
 	c.repo = [2]string{"NewCo", "gadgets"}
 	for _, s := range []struct {
 		args   []string
@@ -400,3 +406,9 @@ func TestMatchNumberUsesKey(t *testing.T) {
 		t.Fatalf("storedKey = %+v", got)
 	}
 }
+
+// tabFile and blockFile open a tab or block file with its "$schema".
+var (
+	tabFile   = `{"$schema":"` + api.TabSchema.ID + `",`
+	blockFile = `{"$schema":"` + api.BlockSchema.ID + `",`
+)

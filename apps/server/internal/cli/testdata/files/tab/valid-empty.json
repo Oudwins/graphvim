@@ -1,0 +1,6 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Oudwins/graphvim/master/schemas/tab.v1.json",
+  "id": "empty",
+  "title": "Empty",
+  "blocks": []
+}

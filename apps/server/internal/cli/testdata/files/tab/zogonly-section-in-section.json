@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Oudwins/graphvim/master/schemas/tab.v1.json",
+  "id": "parts",
+  "title": "Parts",
+  "blocks": [
+    {
+      "type": "section",
+      "title": "Outer",
+      "blocks": [
+        {
+          "type": "section",
+          "title": "Inner",
+          "blocks": [
+            {
+              "type": "prose",
+              "markdown": "Two things worry me."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

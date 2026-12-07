@@ -103,6 +103,7 @@ export type PrepareResult = {
 };
 
 export type PutTabInput = {
+  $schema: string;
   id?: string;
   title: string;
   blocks: Block[];

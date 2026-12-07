@@ -50,14 +50,15 @@ let
     );
   };
 
-  # The Go tests compare generated files against packages/protocol/src and
-  # skill/, so they are part of the Go source too.
+  # The Go tests compare generated files against packages/protocol/src,
+  # schemas/ and skill/, so they are part of the Go source too.
   goSrc = fs.toSource {
     inherit root;
     fileset = fs.unions [
       (fs.difference ../apps/server ../apps/server/internal/assets/dist)
       ../apps/server/internal/assets/dist/graphvim-embed.txt
       ../packages/protocol/src
+      ../schemas
       ../skill
     ];
   };
@@ -100,7 +101,7 @@ buildGoModule {
   inherit version;
   src = goSrc;
   modRoot = "apps/server";
-  vendorHash = "sha256-7ojuti0mqgh7ErOp1RzcrmYD64X1lmBEnlje5Hh+N8E=";
+  vendorHash = "sha256-ocLZjQUsYdaWQ+BA29ZEiLpUkKOAwIdeZtVrM05/k+E=";
   # Unversioned so the modules are only fetched again when go.sum changes.
   overrideModAttrs = _: { name = "graphvim-go-modules"; };
   # The code generator; its output is checked in.

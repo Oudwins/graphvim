@@ -77,7 +77,7 @@ func TestInboxRoute(t *testing.T) {
 
 	// The review doc state follows the PR's store at every read.
 	e.prepare(t)
-	if code, body := e.do(t, "PUT", pr+"/tabs/notes", `{"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
+	if code, body := e.do(t, "PUT", pr+"/tabs/notes", tabFile+`"title":"Notes","blocks":[{"type":"prose","markdown":"x"}]}`); code != 200 {
 		t.Fatalf("put tab: %d %s", code, body)
 	}
 	if p := requested(t, e.readInbox(t, "")); p.Doc != inbox.DocWritten {

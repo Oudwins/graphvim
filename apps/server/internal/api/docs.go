@@ -231,7 +231,9 @@ func (h *handlers) getDoc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snap)
 }
 
-// PutTabInput is the body of PUT .../tabs/{tab}: the tab as authored. ID
+// PutTabInput is the body of PUT .../tabs/{tab}: the tab as authored.
+// Schema ("$schema") must be TabSchema's ID, so the file an agent writes
+// names the JSON Schema its editor checks it against. ID
 // may be left out; when set it must equal the tab in the path, so a tab
 // file written with its id can be sent as is. Stale is accepted and
 // ignored for the same reason: a put tab is never stale. The tab replaces
@@ -239,6 +241,7 @@ func (h *handlers) getDoc(w http.ResponseWriter, r *http.Request) {
 // tabs; with position left out a replaced tab stays where it is and a new
 // one is appended.
 type PutTabInput struct {
+	Schema   string          `json:"$schema"`
 	ID       string          `json:"id,omitempty"`
 	Title    string          `json:"title"`
 	Blocks   []catalog.Block `json:"blocks"`
@@ -249,6 +252,7 @@ type PutTabInput struct {
 // back as catalog.Issues with `blocks[i]...` paths.
 func (in *PutTabInput) UnmarshalJSON(data []byte) error {
 	var raw struct {
+		Schema   string            `json:"$schema"`
 		ID       string            `json:"id"`
 		Title    string            `json:"title"`
 		Blocks   []json.RawMessage `json:"blocks"`
@@ -258,6 +262,9 @@ func (in *PutTabInput) UnmarshalJSON(data []byte) error {
 	if err := catalog.DecodeStrict(data, &raw); err != nil {
 		return err
 	}
+	if err := checkSchema(raw.Schema, TabSchema); err != nil {
+		return err
+	}
 	blocks, issues := catalog.UnmarshalBlocks(raw.Blocks)
 	if len(issues) > 0 {
 		for i := range issues {
@@ -265,7 +272,7 @@ func (in *PutTabInput) UnmarshalJSON(data []byte) error {
 		}
 		return issues
 	}
-	in.ID, in.Title, in.Blocks, in.Position = raw.ID, raw.Title, blocks, raw.Position
+	in.Schema, in.ID, in.Title, in.Blocks, in.Position = raw.Schema, raw.ID, raw.Title, blocks, raw.Position
 	return nil
 }
 
@@ -410,6 +417,21 @@ func readBlock(r *http.Request) (catalog.Block, error) {
 	if err != nil {
 		return nil, err
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, catalog.Issues{{Message: "invalid block json: " + err.Error()}}
+	}
+	var schema string
+	if s, ok := fields["$schema"]; ok {
+		if err := json.Unmarshal(s, &schema); err != nil {
+			return nil, catalog.Issues{{Path: "$schema", Message: "must be a string"}}
+		}
+		delete(fields, "$schema")
+	}
+	if err := checkSchema(schema, BlockSchema); err != nil {
+		return nil, err
+	}
+	raw, _ = json.Marshal(fields)
 	block, issues := catalog.UnmarshalBlock(raw)
 	if len(issues) > 0 {
 		return nil, issues

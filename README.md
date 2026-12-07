@@ -56,11 +56,20 @@ An agent builds the rest through the CLI. `graphvim help` lists every command; t
 | `graphvim recipe [name]` | Suggested tabs and which blocks to put in them |
 | `graphvim guide [type]` | A block type's authoring guide (its required fields and allowed values) and JSON Schema |
 | `graphvim diff <pr> [hunk...]` | The diff with line numbers, for code references |
-| `graphvim tab put <pr> <file\|->` | Write a tab: `{id, title, blocks}`. A `position` moves it there; without one a replaced tab keeps its place and a new one goes last |
-| `graphvim block put <pr> <tab> <file\|->` | Write one block; `--position` works the same among the tab's blocks |
+| `graphvim tab put <pr> <file\|->` | Write a tab: `{$schema, id, title, blocks}`. A `position` moves it there; without one a replaced tab keeps its place and a new one goes last |
+| `graphvim block put <pr> <tab> <file\|->` | Write one block, with its `$schema`; `--position` works the same among the tab's blocks |
+| `graphvim schema [name]` | The JSON Schemas of the tab and block files (`tab`, `block`) |
 | `graphvim show <pr>` | The current document |
 
 Every block is validated as it is written; errors name the exact path, e.g. `tabs[1].blocks[2].items[0].severity: string must be one of [high medium low]`.
+
+A tab or block file names its JSON Schema in `$schema`, as VS Code expects, so an editor checks it while it is written:
+
+```json
+{ "$schema": "https://raw.githubusercontent.com/Oudwins/graphvim/master/schemas/tab.v1.json", "id": "risks", "title": "Risks", "blocks": [] }
+```
+
+A block file's is `https://raw.githubusercontent.com/Oudwins/graphvim/master/schemas/block.v1.json`. The daemon rejects a file whose `$schema` is missing or another file's, and still validates the whole file with the Zog schemas, so it also catches what JSON Schema cannot say: code references against the diff and rules across fields. `pnpm gen` writes the schemas to `schemas/` from the Zog schemas of the block catalog; a test fails when the committed copies are stale, and another checks that the server and the JSON Schema agree on the files in `apps/server/internal/cli/testdata/files`.
 
 In the page, `g?` lists the keys, `gi` goes back to the inbox and `⌘K` opens the command palette. A tab, once shown, stays rendered while hidden, and the others are rendered half a second after the page settles, so switching tabs renders nothing again. A `:` command runs only by its full name (`Tab` completes it); a prefix such as `:a` runs nothing and names the commands it starts. Top-level PR comments are posted but not shown: the page shows review threads. While a comment is being posted its editor says "Posting…" and takes no input, pasted or dropped images included, also when an update re-creates it. A refusal from GitHub shows in the comment's editor with the text kept, or, when that editor is not on screen, in the status line until another message replaces it, and in the editor once its place is back. `Download` saves the review as one HTML file that opens offline, read-only (remote images in the description stay remote and do not load); its message closes with Escape or its `×`, and "Saved …" goes by itself. Reviewed marks and folds are kept per PR in the browser and followed by every tab open on it; nothing else follows another tab. A comment being written survives its place going out of sight (a fold, a reviewed mark from another tab, a tab hidden by an update) and shows again with its text when the place is back. An editor takes focus only when you open it; an update to the PR never moves focus, and an editor that had it keeps it and its caret. A write keeps what another tab wrote before it; localStorage has no atomic read-and-write, so two tabs writing different names at the same moment can still leave only one of the two.
 
