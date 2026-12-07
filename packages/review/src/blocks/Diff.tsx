@@ -59,32 +59,33 @@ export function DiffView(props: BlockProps<"diff">) {
 					? `${done()}/${props.block.hunks.length} hunks reviewed`
 					: "No hunks to review"}
 			</div>
-			<For each={files()}>
+			{/* Keyed as its fold is, so a new run of a file keeps its elements. */}
+			<For each={files()} keyed={(run) => `${run.path}:${run.hunks[0]}`}>
 				{(run) => {
 					const count = (t: "+" | "-") =>
-						run.hunks
-							.flatMap((id) => review.hunk(id)?.lines ?? [])
+						run()
+							.hunks.flatMap((id) => review.hunk(id)?.lines ?? [])
 							.filter((line) => line.t === t).length;
 					return (
 						<Foldable
-							id={`${props.id}/${run.path}:${run.hunks[0]}`}
-							folded={isTest(run.path)}
+							id={`${props.id}/${run().path}:${run().hunks[0]}`}
+							folded={isTest(run().path)}
 							class="gv-file"
 							head={
 								<div
 									class="gv-file-head"
 									data-vim-stop="file-head"
 									data-vim-group="section"
-									data-vim-key={`${props.id}/${run.path}:${run.hunks[0]}`}
+									data-vim-key={`${props.id}/${run().path}:${run().hunks[0]}`}
 								>
-									<FileName path={run.path} />
+									<FileName path={run().path} />
 									<span class="gv-context">
 										+{count("+")} −{count("-")}
 									</span>
 								</div>
 							}
 						>
-							<For each={run.hunks}>
+							<For each={run().hunks}>
 								{(id) => (
 									<HunkView
 										id={`${props.id}/${id}`}

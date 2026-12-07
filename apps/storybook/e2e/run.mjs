@@ -800,10 +800,11 @@ check("y yanks text rows as their text", async () => {
 		"two rows",
 	);
 	eq(await message(), "Yanked 2 lines", "message");
+	// A hunk head under its file's head shows the hunk's header, not the path.
 	await page.keys("<M-2>]uVjy");
 	eq(
 		await clipboard(),
-		"src/server/legacy.ts\n// Deprecated: use upload.ts.",
+		"@@ -1,6 +0,0 @@\n// Deprecated: use upload.ts.",
 		"head and line",
 	);
 });

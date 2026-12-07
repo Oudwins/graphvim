@@ -90,7 +90,7 @@ afterEach(() => {
 	document.body.innerHTML = "";
 });
 
-function mount() {
+function mount(initial = snapshot) {
 	const values: Partial<UiState> = {};
 	const storage: Storage = {
 		get: (key) => values[key],
@@ -98,7 +98,7 @@ function mount() {
 			values[key] = value;
 		},
 	};
-	const [doc, setDoc] = createSignal(snapshot);
+	const [doc, setDoc] = createSignal(initial);
 	const [live] = createSignal<Live>({
 		viewer: "rin",
 		headOid: "head",
@@ -161,5 +161,93 @@ describe("a new document that changed only the PR", () => {
 		expect(after).toHaveLength(before.length);
 		expect(after.every((el, i) => el === before[i])).toBe(true);
 		expect(root.querySelector("[data-cursor]")).toBe(cursor);
+	});
+});
+
+// On a private repository GitHub signs a description's image URLs anew at
+// every read: a description that changed only in those keeps its elements,
+// so its images do not load again, and its links take the new URLs.
+describe("a new description that changed only its signed image URLs", () => {
+	const signed = (jwt: string, text = "notes") =>
+		`<p>${text}</p><p><a href="https://private-user-images.githubusercontent.com/1/a.png?jwt=${jwt}"><img src="https://private-user-images.githubusercontent.com/1/a.png?jwt=${jwt}" alt="a"></a></p>`;
+	const described: Snapshot = {
+		...snapshot,
+		pr: { ...snapshot.pr, bodyHTML: signed("eyJ.1") },
+		tabs: [
+			{
+				id: "description",
+				title: "Description",
+				blocks: [{ id: "description", type: "description" }],
+			},
+			...snapshot.tabs,
+		],
+	};
+	const withBody = (bodyHTML: string) => ({
+		...described,
+		pr: { ...described.pr, bodyHTML },
+	});
+
+	it("keeps the description's elements and takes the new link", async () => {
+		const { root, setDoc } = mount(described);
+		await settle();
+		const image = root.querySelector(".gv-description img");
+		expect(image).not.toBeNull();
+		setDoc(withBody(signed("eyJ.2")));
+		await settle();
+		expect(root.querySelector(".gv-description img")).toBe(image);
+		expect(image?.getAttribute("src")).toContain("jwt=eyJ.1");
+		expect(
+			root.querySelector(".gv-description a")?.getAttribute("href"),
+		).toContain("jwt=eyJ.2");
+		setDoc(withBody(signed("eyJ.1")));
+		await settle();
+		expect(root.querySelector(".gv-description img")).toBe(image);
+		expect(
+			root.querySelector(".gv-description a")?.getAttribute("href"),
+		).toContain("jwt=eyJ.1");
+	});
+
+	it("shows a changed text, also one that reads jwt=", async () => {
+		const { root, setDoc } = mount(withBody(signed("eyJ.1", "jwt=old")));
+		await settle();
+		setDoc(withBody(signed("eyJ.2", "jwt=new")));
+		await settle();
+		expect(root.querySelector(".gv-description p")?.textContent).toBe(
+			"jwt=new",
+		);
+	});
+});
+
+// A new diff rebuilds the hunks: the files whose hunks did not change keep
+// their elements, only the changed file's hunk is built again.
+describe("a new document that changed one file's hunk", () => {
+	it("keeps the elements of the other files", async () => {
+		const { root, setDoc } = mount();
+		await settle();
+		const file = (path: string) =>
+			root
+				.querySelector(
+					`.gv-file-head[data-vim-key$="/${path}:h${path === "a.ts" ? 1 : 2}"]`,
+				)
+				?.closest(".gv-file");
+		const a = file("a.ts");
+		const b = file("b.ts");
+		expect(a).toBeTruthy();
+		expect(b).toBeTruthy();
+		const changed = hunk("h2", "b.ts");
+		setDoc({
+			...snapshot,
+			hunks: [
+				snapshot.hunks[0],
+				{
+					...changed,
+					lines: [...changed.lines, { t: "+", n: 3, text: "more" }],
+				},
+			],
+		});
+		await settle();
+		expect(file("a.ts")).toBe(a);
+		expect(file("b.ts")).toBe(b);
+		expect(file("b.ts")?.textContent).toContain("more");
 	});
 });
