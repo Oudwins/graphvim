@@ -1,5 +1,5 @@
 import { registerGraphCommands } from "@graphvim/graph";
-import type { Tab } from "@graphvim/protocol";
+import type { OutboxEntry, Tab } from "@graphvim/protocol";
 import {
 	Help,
 	KeysError,
@@ -26,8 +26,9 @@ import {
 	type ReviewState,
 	useReview,
 } from "./context.ts";
-import type { Host } from "./host.ts";
-import { lineAt, registerReviewCommands } from "./keys.ts";
+import type { Host, Mutations } from "./host.ts";
+import { errorText, lineAt, registerReviewCommands } from "./keys.ts";
+import { describeWrite } from "./outbox.ts";
 import { changedBlocks, hasNode, progress } from "./state.ts";
 import { CommentEditor } from "./threads/Editor.tsx";
 import { pendingCount, prChanged } from "./threads/logic.ts";
@@ -354,7 +355,7 @@ function Surface(props: {
 	// removed closes.
 	let mounted = false;
 	createEffect(
-		() => [host.snapshot(), host.live()],
+		() => [host.snapshot(), review.live()],
 		() => {
 			// The cursor listeners read signals once, on purpose; untrack says
 			// so to Solid's dev checks.
@@ -530,7 +531,7 @@ function Surface(props: {
 function Header(props: { review: ReviewState; onApprove(): void }) {
 	const host = props.review.host;
 	const pr = () => host.snapshot().pr;
-	const live = () => host.live();
+	const live = () => props.review.live();
 	const state = () => live()?.viewerReview ?? "";
 	const pending = () => pendingCount(live());
 	return (
@@ -572,6 +573,16 @@ function Header(props: { review: ReviewState; onApprove(): void }) {
 					<span class="gv-connection" data-state={host.connection()}>
 						{connectionLabels[host.connection()](pending())}
 					</span>
+					<Show when={props.review.sending()}>
+						{(n) => (
+							<span
+								class="gv-sending"
+								title="Writes the daemon sends to GitHub, also with the page closed"
+							>
+								{n()} sending
+							</span>
+						)}
+					</Show>
 					<Show when={!host.mutations}>
 						<span
 							class="gv-readonly"
@@ -605,13 +616,50 @@ function Header(props: { review: ReviewState; onApprove(): void }) {
 					gh cannot see it, so the page stopped following it.
 				</div>
 			</Show>
-			<Show when={prChanged(pr(), live())}>
+			<For each={props.review.failed()}>
+				{(entry) => <FailedWrite review={props.review} entry={entry} />}
+			</For>
+			<Show when={prChanged(pr(), host.live())}>
 				<div class="gv-banner">
 					The PR changed on GitHub and this page has not caught up yet, so
 					threads may sit on the wrong lines.
 				</div>
 			</Show>
 		</header>
+	);
+}
+
+// A write GitHub refused (or that may have been sent when the daemon
+// stopped), rolled back on the page: what it was, GitHub's message, and the
+// buttons to send it again or drop it.
+function FailedWrite(props: { review: ReviewState; entry: OutboxEntry }) {
+	const act = (run: (mutations: Mutations) => Promise<void>) => {
+		const mutations = props.review.host.mutations;
+		if (mutations)
+			run(mutations).catch((err: unknown) =>
+				props.review.engine()?.flash(errorText(err)),
+			);
+	};
+	return (
+		<div class="gv-banner gv-write-failed" data-write={props.entry.id}>
+			<span>
+				Could not {describeWrite(props.entry)}: {props.entry.error}
+			</span>
+			<Show when={props.review.host.mutations}>
+				<button
+					type="button"
+					onClick={() => act((m) => m.retry(props.entry.id))}
+				>
+					Retry
+				</button>
+				<button
+					type="button"
+					onClick={() => act((m) => m.dismiss(props.entry.id))}
+				>
+					Dismiss
+				</button>
+			</Show>
+		</div>
 	);
 }
 

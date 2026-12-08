@@ -62,8 +62,9 @@ func newEnvIn(t *testing.T, cache string) *env {
 	mux := http.NewServeMux()
 	gh := &fakeInbox{err: errors.New("offline")}
 	in := inbox.New(t.Context(), filepath.Join(cache, "inbox.json"), filepath.Join(cache, "inbox-read.json"), filepath.Join(cache, "config.json"), gh.fetch, stores)
-	deps := api.Deps{Watch: w, Registry: stores, PRs: stores, Inbox: in, Version: "test"}
+	deps := api.Deps{Watch: w, Registry: stores, PRs: stores, Inbox: in, Outbox: api.OpenTestOutbox(t, cache), Version: "test"}
 	api.Register(mux, deps)
+	api.StartOutbox(deps)
 	stores.Announce = api.Announce(deps)
 	srv := httptest.NewUnstartedServer(nil)
 	srv.Start()

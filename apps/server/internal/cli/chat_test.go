@@ -209,7 +209,7 @@ func TestChatEndToEnd(t *testing.T) {
 		10: "lead prose",
 		11: "## JSON Schema",
 		12: "error: unknown tool nope",
-		13: "added to the reviewer's pending review",
+		13: "queued for the reviewer's pending review",
 		14: "isError: refused; fix these and call it again:\nbody: body is empty",
 		15: `isError: refused; fix these and call it again:` + "\n" + `thread: not a thread of the PR: "PRRT_nope"`,
 		16: `"selected": "a"`,
@@ -220,9 +220,15 @@ func TestChatEndToEnd(t *testing.T) {
 		}
 	}
 
-	// The comment went to the pending review GitHub had, on the lines given.
+	// The comment went to the pending review GitHub had, on the lines given,
+	// from the outbox after the tool answered.
+	want := `"body":"Prefer a switch here.","line":3,"path":"a.go","pullRequestReviewId":"PRR_1","side":"RIGHT","startLine":2,"startSide":"RIGHT"`
 	sent, _ := os.ReadFile(ghLog)
-	if !strings.Contains(string(sent), `"body":"Prefer a switch here.","line":3,"path":"a.go","pullRequestReviewId":"PRR_1","side":"RIGHT","startLine":2,"startSide":"RIGHT"`) {
+	for i := 0; i < 500 && !strings.Contains(string(sent), want); i++ {
+		time.Sleep(10 * time.Millisecond)
+		sent, _ = os.ReadFile(ghLog)
+	}
+	if !strings.Contains(string(sent), want) {
 		t.Fatalf("gh was sent:\n%s", sent)
 	}
 

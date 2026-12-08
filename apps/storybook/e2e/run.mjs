@@ -81,7 +81,7 @@ const inView = () =>
 	})()`);
 const editorValue = () =>
 	js(`document.querySelector(".gv-editor textarea")?.value ?? null`);
-// Mutations in the fixture host answer after 150 ms.
+// The fixture host's outbox sends a write to GitHub 150 ms after taking it.
 const posted = async () => {
 	await wait(400);
 	await page.settle();
@@ -637,23 +637,37 @@ check("punctuation typed as key events reaches a comment intact", async () => {
 	eq(await editorValue(), sentence, "typed text");
 });
 
+const underLine = (key) =>
+	js(
+		`document.querySelector('[data-vim-key=${JSON.stringify(key)}]').nextElementSibling?.textContent ?? ""`,
+	);
+
 check("⌘↵ adds the comment as a pending thread under the line", async () => {
 	await diffTab();
 	const threads = await count(".gv-thread");
 	await page.keys("]u3jc");
 	await page.type("new comment");
 	await page.keys("<M-Enter>");
-	eq(await text(".gv-editor-note"), "Posting…", "posting note");
+	await page.settle();
+	// At once, before GitHub has it: the comment, being sent.
+	eq(await count(".gv-thread"), threads + 1, "one more thread at once");
+	let under = await underLine("review/diff/h1:2");
+	ok(
+		under.includes("new comment") && under.includes("sending"),
+		`shown as sending at once: ${under}`,
+	);
+	eq(await text(".gv-sending"), "1 sending", "the header counts it");
 	await posted();
 	ok(!(await exists(".gv-editor")), "editor closed");
 	eq(await count(".gv-thread"), threads + 1, "one more thread");
-	const under = await js(
-		`document.querySelector('[data-vim-key="review/diff/h1:2"]').nextElementSibling?.textContent`,
-	);
+	under = await underLine("review/diff/h1:2");
 	ok(
-		under.includes("new comment") && under.includes("pending"),
-		"thread under the line",
+		under.includes("new comment") &&
+			under.includes("pending") &&
+			!under.includes("sending"),
+		"thread under the line, in the pending review",
 	);
+	ok(!(await exists(".gv-sending")), "nothing left to send");
 	eq(await focused(), "body.sb-main-fullscreen", "focus back on the page");
 	await page.keys("j");
 	eq(await at(), "review/diff/h1:2/thread-2", "j moves into the thread");
@@ -793,10 +807,57 @@ check("C opens the floating editor and posts to the PR", async () => {
 	await page.type("general");
 	await page.keys("<M-Enter>");
 	await posted();
-	eq(await message(), "Comment posted", "posted");
+	eq(await message(), "Comment queued for the PR", "queued");
 	ok(!(await exists(".gv-editor")), "closed");
 	eq(await focused(), "body.sb-main-fullscreen", "focus back on the page");
 });
+
+check(
+	"a comment GitHub refuses shows at once, then rolls back with GitHub's message",
+	async () => {
+		await page.open("review--refused");
+		await page.keys("<M-2>");
+		const threads = await count(".gv-thread");
+		await page.keys("]u3jc");
+		await page.type("refused comment");
+		await page.keys("<M-Enter>");
+		await page.settle();
+		eq(await count(".gv-thread"), threads + 1, "shown at once");
+		ok((await underLine("review/diff/h1:2")).includes("sending"), "as sending");
+		await posted();
+		eq(await count(".gv-thread"), threads, "rolled back");
+		eq(
+			await text(".gv-write-failed span"),
+			"Could not comment on src/server/legacy.ts:3: Pull request review thread line must be part of the diff",
+			"GitHub's message",
+		);
+		await page.click(".gv-write-failed button:first-of-type");
+		await page.settle();
+		eq(await count(".gv-thread"), threads + 1, "Retry shows it again");
+		ok(!(await exists(".gv-write-failed")), "no failure while it is sent");
+		await posted();
+		ok(await exists(".gv-write-failed"), "refused again");
+		await page.click(".gv-write-failed button:last-of-type");
+		await page.settle();
+		ok(!(await exists(".gv-write-failed")), "Dismiss drops it");
+		eq(await count(".gv-thread"), threads, "and the comment");
+		await page.keys("]c:resolve<Enter>");
+		await page.settle();
+		eq(
+			await threadHead("t2"),
+			"bob · 2 comments · resolved",
+			"resolved at once",
+		);
+		await posted();
+		eq(await threadHead("t2"), "bob · 2 comments", "unresolved again");
+		ok(
+			(await text(".gv-write-failed span")).startsWith(
+				"Could not resolve the thread: ",
+			),
+			"says what failed",
+		);
+	},
+);
 
 check("a pasted image goes in as markdown", async () => {
 	await diffTab();

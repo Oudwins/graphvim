@@ -46,32 +46,85 @@ export type Author = {
 };
 
 export type AddThreadInput = {
+  id: string;
   commitOid: string;
   path: string;
   line: number;
   side: "LEFT" | "RIGHT";
-  startLine: number | null;
-  startSide: "LEFT" | "RIGHT" | null;
+  startLine?: number;
+  startSide?: "LEFT" | "RIGHT";
   body: string;
 };
 
 export type AddReplyInput = {
+  id: string;
   commitOid: string;
   body: string;
 };
 
 export type ResolveThreadInput = {
+  id: string;
   resolved: boolean;
 };
 
 export type AddCommentInput = {
+  id: string;
   body: string;
 };
 
 export type SubmitReviewInput = {
+  id: string;
   commitOid: string;
   event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
   body: string;
+};
+
+export type DeleteCommentInput = {
+  id: string;
+};
+
+export type Outbox = {
+  seq: number;
+  entries: OutboxEntry[];
+};
+
+export type OutboxEntry = {
+  id: string;
+  pr: PrKey;
+  kind: "thread" | "reply" | "resolve" | "delete" | "comment" | "review" | "close" | "reopen";
+  commitOid?: string;
+  path?: string;
+  line?: number;
+  side?: "LEFT" | "RIGHT";
+  startLine?: number;
+  startSide?: "LEFT" | "RIGHT";
+  thread?: string;
+  comment?: string;
+  resolved?: boolean;
+  body?: string;
+  event?: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+  node?: string;
+  state: "pending" | "sending" | "done" | "failed";
+  error?: string;
+  result?: string;
+  at: string;
+  attempts?: number;
+};
+
+export type OutboxWrite = {
+  kind: "thread" | "reply" | "resolve" | "delete" | "comment" | "review" | "close" | "reopen";
+  commitOid?: string;
+  path?: string;
+  line?: number;
+  side?: "LEFT" | "RIGHT";
+  startLine?: number;
+  startSide?: "LEFT" | "RIGHT";
+  thread?: string;
+  comment?: string;
+  resolved?: boolean;
+  body?: string;
+  event?: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+  node?: string;
 };
 
 export type Health = {

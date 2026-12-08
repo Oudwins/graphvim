@@ -245,7 +245,7 @@ var (
 )
 
 // pending is what comment and reply answer.
-const pending = "added to the reviewer's pending review; it reaches GitHub's PR page when they submit the review"
+const pending = "queued for the reviewer's pending review: graphvim sends it to GitHub in the background, and the reviewer's page shows it at once, then GitHub's refusal if there is one; it reaches GitHub's PR page when they submit the review"
 
 var mcpTools = []mcpTool{
 	{

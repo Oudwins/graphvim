@@ -80,7 +80,7 @@ func newTestCLI(t *testing.T) *testCLI {
 	in := inbox.New(t.Context(), filepath.Join(cache, "inbox.json"), filepath.Join(cache, "inbox-read.json"), filepath.Join(cache, "config.json"), func(context.Context) (github.Inbox, error) {
 		return github.Inbox{}, errors.New("offline")
 	}, stores)
-	srv.Config.Handler = newHandler(u.Port(), w, stores, in, newAgents(stores.Root, u.Host, stores))
+	srv.Config.Handler = newHandler(u.Port(), w, stores, in, newAgents(stores.Root, u.Host, stores), testOutbox(t, cache))
 	return &testCLI{t: t, addr: u.Host, fix: fix, repo: [2]string{"Acme", "Widgets"}}
 }
 

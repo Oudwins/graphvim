@@ -17,7 +17,7 @@ var frontDoors = []string{"api", "cli", "httpd"}
 
 // leaf is what a package that needs no other internal package must never
 // import.
-var leaf = append([]string{"atomicfile", "catalog", "doc", "git", "github", "inbox", "paths", "prs", "watch"}, frontDoors...)
+var leaf = append([]string{"atomicfile", "catalog", "doc", "git", "github", "inbox", "outbox", "paths", "prs", "watch"}, frontDoors...)
 
 // mustNotReach is the one statement of the import directions: each package
 // (with its subpackages) never imports the listed packages (or their
@@ -39,6 +39,7 @@ var mustNotReach = map[string][]string{
 	"github":      append([]string{"git", "doc"}, frontDoors...),
 	"httpd":       {"api", "cli"},
 	"inbox":       frontDoors,
+	"outbox":      append([]string{"agents", "doc", "git", "inbox", "prs", "watch"}, frontDoors...),
 	"paths":       leaf,
 	"prs":         frontDoors,
 	"recipes":     leaf,

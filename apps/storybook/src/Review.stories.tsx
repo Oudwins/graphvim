@@ -33,6 +33,12 @@ export const Stale = story({ snapshot: staleSnapshot });
 // u, Ctrl-r and gb.
 export const History = story({ snapshot: historySnapshot });
 
+// GitHub refuses every write: each shows at once, then rolls back with
+// GitHub's message, which offers to retry or dismiss it.
+export const Refused = story({
+	fail: "Pull request review thread line must be part of the diff",
+});
+
 // No server: an exported file.
 export const ReadOnly = story({ live: null, readOnly: true });
 

@@ -89,6 +89,7 @@ export type ScreenGraph = {
 };
 
 export type TurnInput = {
+  id: string;
   text: string;
   context: TurnContext;
 };

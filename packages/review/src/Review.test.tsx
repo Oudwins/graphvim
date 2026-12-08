@@ -172,6 +172,8 @@ function mount(values: Partial<UiState> = {}, overrides: Partial<Host> = {}) {
 		storage,
 		mutations: {
 			showVersion: async () => {},
+			dismiss: async () => {},
+			retry: async () => {},
 			addThread,
 			addReply: () => Promise.resolve(),
 			resolveThread,
@@ -508,6 +510,7 @@ describe("Review", () => {
 		);
 		await settle();
 		expect(addThread).toHaveBeenCalledWith({
+			id: expect.any(String),
 			commitOid: "head",
 			path: "a.ts",
 			line: 2,
@@ -571,6 +574,8 @@ describe("Review", () => {
 			{
 				mutations: {
 					showVersion: async () => {},
+					dismiss: async () => {},
+					retry: async () => {},
 					addThread: () => Promise.resolve(),
 					addReply: () => Promise.resolve(),
 					resolveThread: () => Promise.resolve(),
@@ -611,6 +616,8 @@ describe("Review", () => {
 				snapshot: doc,
 				mutations: {
 					showVersion: async () => {},
+					dismiss: async () => {},
+					retry: async () => {},
 					addThread: () => Promise.resolve(),
 					addReply: () => Promise.resolve(),
 					resolveThread: () => Promise.resolve(),
@@ -818,6 +825,8 @@ describe("Review", () => {
 				snapshot: doc,
 				mutations: {
 					showVersion: async () => {},
+					dismiss: async () => {},
+					retry: async () => {},
 					addThread: () => Promise.resolve(),
 					addReply: () => Promise.resolve(),
 					resolveThread: () => Promise.resolve(),
@@ -872,6 +881,8 @@ describe("Review", () => {
 				snapshot: doc,
 				mutations: {
 					showVersion: async () => {},
+					dismiss: async () => {},
+					retry: async () => {},
 					addThread,
 					addReply: () => Promise.resolve(),
 					resolveThread: () => Promise.resolve(),
@@ -1130,7 +1141,10 @@ describe("Review", () => {
 			"Not a command: res (resolve)",
 		);
 		await run("resolve");
-		expect(resolveThread).toHaveBeenCalledWith("t1", { resolved: true });
+		expect(resolveThread).toHaveBeenCalledWith("t1", {
+			id: expect.any(String),
+			resolved: true,
+		});
 		expect(cursor(root)).not.toBeNull();
 	});
 

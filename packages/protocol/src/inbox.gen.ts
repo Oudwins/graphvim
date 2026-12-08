@@ -86,3 +86,7 @@ export type SnoozeInput = {
   kind: "time" | "activity";
   until?: string;
 };
+
+export type CloseInput = {
+  id: string;
+};

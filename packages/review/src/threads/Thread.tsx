@@ -2,6 +2,7 @@ import type { Thread } from "@graphvim/protocol";
 import { For, Show } from "@solidjs/web";
 import { Html } from "../code/Markdown.tsx";
 import { useReview } from "../context.ts";
+import { isQueued } from "../outbox.ts";
 import { CommentEditor } from "./Editor.tsx";
 
 // A review thread under the row it anchors to. The head, each comment's meta
@@ -44,7 +45,10 @@ export function ThreadView(props: {
 						<div
 							class={[
 								"gv-comment",
-								{ "is-pending": comment.state === "PENDING" },
+								{
+									"is-pending": comment.state === "PENDING",
+									"is-sending": isQueued(comment.id),
+								},
 							]}
 						>
 							<div
@@ -55,7 +59,9 @@ export function ThreadView(props: {
 								{comment.author?.login ?? "ghost"} ·{" "}
 								{new Date(comment.createdAt).toLocaleString()}
 								<Show when={comment.state === "PENDING"}>
-									<span class="gv-badge">pending</span>
+									<span class="gv-badge">
+										{isQueued(comment.id) ? "sending" : "pending"}
+									</span>
 								</Show>
 							</div>
 							<Html

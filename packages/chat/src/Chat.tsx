@@ -49,6 +49,15 @@ export function Chat(props: {
 		const checkout = props.page.checkout?.();
 		return checkout?.state === "failed" ? checkout : undefined;
 	};
+	// Messages sent that the chat's events have not brought yet, shown at
+	// once as waiting turns: the daemon's turn.started for one carries its
+	// id, and replaces it.
+	const [sending, setSending] = createSignal<readonly Turn[]>([]);
+	const turns = createMemo(() => {
+		const ids = new Set(view().turns.map((turn) => turn.id));
+		const own = sending().filter((turn) => !ids.has(turn.id));
+		return own.length ? [...view().turns, ...own] : view().turns;
+	});
 
 	const focusComposer = () => requestAnimationFrame(() => composer?.focus());
 	// Scrolls the log half its height for chat.scrollDown and chat.scrollUp,
@@ -332,7 +341,14 @@ export function Chat(props: {
 		setDraft("");
 		pinned = true;
 		toEnd();
-		props.host.send(text, context).catch((err: unknown) => {
+		const id = crypto.randomUUID();
+		const shown = new Set(view().turns.map((turn) => turn.id));
+		setSending((all) => [
+			...all.filter((turn) => !shown.has(turn.id)),
+			{ id, text, context, items: [], status: "waiting", streaming: new Set() },
+		]);
+		props.host.send({ id, text, context }).catch((err: unknown) => {
+			setSending((all) => all.filter((turn) => turn.id !== id));
 			setDraft(text);
 			setNote(errorText(err));
 		});
@@ -533,7 +549,7 @@ export function Chat(props: {
 							}}
 						>
 							<Show
-								when={view().turns.length}
+								when={turns().length}
 								fallback={
 									<p class="gv-chat-empty">
 										Ask about the PR or the line under the cursor, ask for a tab
@@ -542,7 +558,7 @@ export function Chat(props: {
 									</p>
 								}
 							>
-								<For each={view().turns}>
+								<For each={turns()}>
 									{(turn) => (
 										<TurnView
 											turn={turn}

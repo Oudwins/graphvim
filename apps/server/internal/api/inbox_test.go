@@ -13,6 +13,8 @@ import (
 
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/inbox"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
+	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
 // fakeInbox is GitHub's side of the inbox: gh, or err when set.
@@ -201,15 +203,29 @@ func TestEventsAreALook(t *testing.T) {
 	}
 }
 
-// POST .../close and .../reopen write to GitHub only past their checks, and
-// answer with the inbox: the closed PR gone, the reopened one back.
+// POST .../close and .../reopen queue a write to GitHub only past their
+// checks, and answer with the inbox: the closed PR gone, the reopened one
+// back. The outbox sends the writes after, in order.
 func TestCloseRoutes(t *testing.T) {
 	e := newEnv(t)
+	var mu sync.Mutex
 	var calls []string
-	var refuse error
-	e.deps.Inbox.SetClosed = func(_ context.Context, id string, closed bool) error {
-		calls = append(calls, fmt.Sprintf("%s %v", id, closed))
-		return refuse
+	e.deps.Outbox.Run = func(_ context.Context, pr paths.PR, w outbox.Write) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, fmt.Sprintf("%s#%d %s %s", pr.Repo, pr.Number, w.Kind, w.Node))
+		return "", nil
+	}
+	sent := func() string {
+		for range 500 {
+			if len(e.deps.Outbox.View(paths.NewPR("acme", "widgets", 7)).Entries) == 0 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return fmt.Sprint(calls)
 	}
 	open := widgets()
 	open.ID, open.ViewerCanClose = "PR_7", true
@@ -234,15 +250,13 @@ func TestCloseRoutes(t *testing.T) {
 			t.Fatalf("POST %s: %d %s, want %d", c.path, code, body, c.code)
 		}
 	}
-	if len(calls) != 0 {
-		t.Fatalf("refusals wrote to GitHub: %v", calls)
+	if code, body := e.do(t, "POST", pr+"/close", `{"id":"a b"}`); code != 400 || !strings.Contains(body, "is not 1 to 100") {
+		t.Fatalf("bad id: %d %s", code, body)
 	}
-	refuse = fmt.Errorf("%w: Resource not accessible by integration", github.ErrUnavailable)
-	if code, body := e.do(t, "POST", pr+"/close", `{}`); code != 502 || !strings.Contains(body, "Resource not accessible") {
-		t.Fatalf("GitHub refused: %d %s", code, body)
+	if got := sent(); got != "[]" {
+		t.Fatalf("refusals wrote to GitHub: %v", got)
 	}
-	refuse = nil
-	code, body := e.do(t, "POST", pr+"/close", `{}`)
+	code, body := e.do(t, "POST", pr+"/close", `{"id":"close-1"}`)
 	var in inbox.Inbox
 	if code != 200 || json.Unmarshal([]byte(body), &in) != nil {
 		t.Fatalf("close: %d %s", code, body)
@@ -252,11 +266,11 @@ func TestCloseRoutes(t *testing.T) {
 			t.Fatalf("after close %+v", p)
 		}
 	}
-	code, body = e.do(t, "POST", pr+"/reopen", `{}`)
+	code, body = e.do(t, "POST", pr+"/reopen", ``)
 	if code != 200 || json.Unmarshal([]byte(body), &in) != nil || len(in.Groups[1].PRs) != 2 {
 		t.Fatalf("reopen: %d %s", code, body)
 	}
-	if fmt.Sprint(calls) != "[PR_7 true PR_7 true PR_7 false]" {
-		t.Fatalf("GitHub calls %v", calls)
+	if got := sent(); got != "[widgets#7 close PR_7 widgets#7 reopen PR_7]" {
+		t.Fatalf("GitHub calls %v", got)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
@@ -595,19 +596,15 @@ func TestOrder(t *testing.T) {
 	want(t, f.read(t, false), "attention:; requested: 4w 1w 3; author:; approved:; snoozed: 2z")
 }
 
-// closer is a fake SetClosed: it logs each call as "close <id>" or
-// "reopen <id>" and answers err.
+// closer is a fake Queue: it logs each write queued as "<kind> <node>
+// <entry id>" and answers err.
 type closer struct {
 	calls []string
 	err   error
 }
 
-func (c *closer) set(_ context.Context, id string, closed bool) error {
-	verb := "reopen"
-	if closed {
-		verb = "close"
-	}
-	c.calls = append(c.calls, verb+" "+id)
+func (c *closer) queue(id string, _ paths.PR, w outbox.Write) error {
+	c.calls = append(c.calls, w.Kind+" "+w.Node+" "+id)
 	return c.err
 }
 
@@ -617,9 +614,9 @@ func closable(p github.InboxPR) github.InboxPR {
 	return p
 }
 
-// Close writes to GitHub only for a PR in a group of the last read that the
-// viewer may close; the PR leaves the inbox, on disk too, with its record.
-// Reopen takes only a PR Close closed, and puts both back.
+// Close queues a write to GitHub only for a PR in a group of the last read
+// that the viewer may close; the PR leaves the inbox, on disk too, with its
+// record. Reopen takes only a PR Close closed, and puts both back.
 func TestCloseAndReopen(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "inbox.json")
 	locked := theirs(3)
@@ -628,9 +625,9 @@ func TestCloseAndReopen(t *testing.T) {
 	nowhere.Requests = nil // in no group
 	f := newFake(t, file, closable(mine(1)), closable(theirs(2)), locked, nowhere)
 	c := &closer{}
-	f.SetClosed = c.set
+	f.Queue = c.queue
 	ctx := context.Background()
-	if _, err := f.Close(ctx, key(2)); !errors.Is(err, ErrNotInInbox) {
+	if _, err := f.Close(ctx, key(2), "c"); !errors.Is(err, ErrNotInInbox) {
 		t.Fatalf("before any read: %v", err)
 	}
 	f.read(t, false)
@@ -638,27 +635,27 @@ func TestCloseAndReopen(t *testing.T) {
 		pr   paths.PR
 		want error
 	}{{key(3), ErrNotAllowed}, {key(4), ErrNotInInbox}, {key(9), ErrNotInInbox}} {
-		if _, err := f.Close(ctx, refusal.pr); !errors.Is(err, refusal.want) {
+		if _, err := f.Close(ctx, refusal.pr, "c"); !errors.Is(err, refusal.want) {
 			t.Errorf("close %v: %v, want %v", refusal.pr, err, refusal.want)
 		}
 	}
-	if _, err := f.Reopen(ctx, key(2)); !errors.Is(err, ErrNotClosedHere) {
+	if _, err := f.Reopen(ctx, key(2), "r"); !errors.Is(err, ErrNotClosedHere) {
 		t.Fatalf("reopen before a close: %v", err)
 	}
 	if len(c.calls) != 0 {
 		t.Fatalf("refusals wrote to GitHub: %v", c.calls)
 	}
 
-	// A refused write changes nothing.
-	c.err = errors.New("GitHub refused")
-	if _, err := f.Close(ctx, key(2)); err == nil {
+	// A write the outbox does not keep changes nothing.
+	c.err = errors.New("outbox: disk full")
+	if _, err := f.Close(ctx, key(2), "c"); err == nil {
 		t.Fatal("refused close succeeded")
 	}
 	c.err = nil
 	if err := f.snooze(key(2), SnoozeInput{Kind: SnoozeActivity}); err != nil {
 		t.Fatal(err)
 	}
-	in, err := f.Close(ctx, key(2))
+	in, err := f.Close(ctx, key(2), "c")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,19 +668,19 @@ func TestCloseAndReopen(t *testing.T) {
 	if strings.Contains(string(store), `"number":2`) {
 		t.Fatalf("the closed PR's record is still stored: %s", store)
 	}
-	if _, err := f.Close(ctx, key(2)); !errors.Is(err, ErrNotInInbox) {
+	if _, err := f.Close(ctx, key(2), "c"); !errors.Is(err, ErrNotInInbox) {
 		t.Fatalf("close twice: %v", err)
 	}
 
-	in, err = f.Reopen(ctx, key(2))
+	in, err = f.Reopen(ctx, key(2), "r")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want(t, in, "attention: 1; requested: 3; author:; approved:; snoozed: 2z")
-	if _, err := f.Reopen(ctx, key(2)); !errors.Is(err, ErrNotClosedHere) {
+	if _, err := f.Reopen(ctx, key(2), "r"); !errors.Is(err, ErrNotClosedHere) {
 		t.Fatalf("reopen twice: %v", err)
 	}
-	if fmt.Sprint(c.calls) != "[close PR_2 close PR_2 reopen PR_2]" {
+	if fmt.Sprint(c.calls) != "[close PR_2 c close PR_2 c reopen PR_2 r]" {
 		t.Fatalf("GitHub calls %v", c.calls)
 	}
 	if n := f.reads.Load(); n != 1 {

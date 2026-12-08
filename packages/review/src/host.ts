@@ -4,7 +4,9 @@ import type {
 	AddReplyInput,
 	AddThreadInput,
 	Checkout,
+	DeleteCommentInput,
 	Live,
+	Outbox,
 	ResolveThreadInput,
 	Snapshot,
 	SubmitReviewInput,
@@ -44,15 +46,20 @@ export type Engines = {
 	>;
 };
 
-// Writes to GitHub. Each resolves once the server accepted it; the change
-// itself arrives through `live`. A rejection's message is shown to the user.
+// Writes to GitHub, each under an id the page makes. The page shows each at
+// once (see outbox.ts). Each resolves once the daemon keeps it in its
+// outbox, which `outbox` shows by then; GitHub's answer comes later, through
+// `outbox` and `live`. A rejection's message is shown to the user.
 export type Mutations = {
 	addThread(input: AddThreadInput): Promise<void>;
 	addReply(threadId: string, input: AddReplyInput): Promise<void>;
 	resolveThread(threadId: string, input: ResolveThreadInput): Promise<void>;
-	deleteComment(commentId: string): Promise<void>;
+	deleteComment(commentId: string, input: DeleteCommentInput): Promise<void>;
 	addComment(input: AddCommentInput): Promise<void>;
 	submitReview(input: SubmitReviewInput): Promise<void>;
+	// Drops a failed write from the outbox, or sends it again.
+	dismiss(id: string): Promise<void>;
+	retry(id: string): Promise<void>;
 	// Uploads a pasted or dropped file; resolves to the markdown to insert
 	// (`![name](url)` for an image).
 	attach(file: File): Promise<string>;
@@ -93,6 +100,9 @@ export type Host = {
 	// worktree need; undefined until the daemon says, or forever in an
 	// exported file.
 	checkout?(): Checkout | undefined;
+	// The PR's writes to GitHub not yet in `live`: being sent, done, or
+	// failed with GitHub's message. Absent with no daemon.
+	outbox?(): Outbox | undefined;
 	connection(): ConnectionState;
 	engines: Engines;
 	storage: Storage;

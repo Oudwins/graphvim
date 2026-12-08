@@ -36,6 +36,7 @@ vi.mock("../api/client.ts", () => ({
 	},
 	addComment: async (pr: unknown) => {
 		asked.push(["addComment", pr]);
+		return { seq: 1, entries: [] };
 	},
 	patchView: (pr: unknown, input: unknown) => {
 		asked.push(["patchView", pr]);
@@ -109,7 +110,7 @@ describe("the live host's PR", () => {
 			() => {},
 		);
 		opened.push(connect());
-		await host.mutations?.addComment({ body: "x" });
+		await host.mutations?.addComment({ id: "w1", body: "x" });
 		handlers.opened();
 		const key = { owner: "o", repo: "r", number: 7 };
 		expect(asked).toEqual([

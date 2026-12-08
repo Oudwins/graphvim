@@ -68,13 +68,21 @@ describe("createLiveChatHost", () => {
 		flush();
 		expect(host.harnesses()).toEqual(["claude", "codex", "cursor"]);
 
-		await host.send("and on 429?", { tab: "review" });
+		await host.send({
+			id: "t2",
+			text: "and on 429?",
+			context: { tab: "review" },
+		});
 		await host.setAgent("codex", "");
 		await host.interrupt();
 		await host.warm();
 		await host.pin({ id: "chat-t1", title: "Retry", blocks: [] });
 		expect(calls).toEqual([
-			["send", pr, { text: "and on 429?", context: { tab: "review" } }],
+			[
+				"send",
+				pr,
+				{ id: "t2", text: "and on 429?", context: { tab: "review" } },
+			],
 			["agent", pr, { harness: "codex", model: "" }],
 			["interrupt", pr],
 			["warm", pr],

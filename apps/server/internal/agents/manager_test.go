@@ -102,7 +102,7 @@ func TestTurnStreamsAndIsLogged(t *testing.T) {
 		return fake.Reply{Events: fake.Text("a1", "It retries.")}
 	}}
 	e := newEnv(t, dir, map[string]*fake.Harness{"claude": claude})
-	if err := e.m.Send(pr, "does send() retry?", agents.TurnContext{Tab: "review", Path: "api/retry.go", Lines: []int{42, 42}}); err != nil {
+	if err := e.m.Send(pr, "", "does send() retry?", agents.TurnContext{Tab: "review", Path: "api/retry.go", Lines: []int{42, 42}}); err != nil {
 		t.Fatal(err)
 	}
 	events := e.wait(t, func(ev []agents.Event) bool {
@@ -145,7 +145,7 @@ func TestTurnStreamsAndIsLogged(t *testing.T) {
 	}
 	// Its next turn resumes the harness's session.
 	claude.Resumable = true
-	if err := again.m.Send(pr, "and on 429?", agents.TurnContext{}); err != nil {
+	if err := again.m.Send(pr, "", "and on 429?", agents.TurnContext{}); err != nil {
 		t.Fatal(err)
 	}
 	next := again.wait(t, ended(2))
@@ -171,7 +171,7 @@ func TestCursorIsSentWhenItMoves(t *testing.T) {
 	line12 := agents.TurnContext{Tab: "review", Path: "api/retry.go", Lines: []int{12, 12}}
 	sends := []agents.TurnContext{line10, line10, {Tab: "review", Path: "api/retry.go", Lines: []int{10, 10}, Mentions: []string{"api/http.go"}}, line12}
 	for i, tc := range sends {
-		if err := e.m.Send(pr, "message", tc); err != nil {
+		if err := e.m.Send(pr, "", "message", tc); err != nil {
 			t.Fatal(err)
 		}
 		e.wait(t, ended(i+1))
@@ -192,7 +192,7 @@ func TestDeltasCoalesce(t *testing.T) {
 		return fake.Reply{Events: fake.Text("a1", "It retries.")[:3], Hold: true}
 	}}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
-	e.m.Send(pr, "hi", agents.TurnContext{})
+	e.m.Send(pr, "", "hi", agents.TurnContext{})
 	events := e.wait(t, func(ev []agents.Event) bool { return strings.Contains(types(ev), "item.delta") })
 	// The two deltas, close together, go out as one.
 	if got := types(events); !strings.HasSuffix(got, "item.started item.delta:It retries.") {
@@ -206,7 +206,7 @@ func TestEventsAfterSkipsCompletedDeltas(t *testing.T) {
 	claude := &fake.Harness{Script: func(string) fake.Reply { return fake.Reply{Events: fake.Text("a1", "hello there")} }}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
 	e.m.CoalesceDeltas = time.Hour
-	e.m.Send(pr, "hi", agents.TurnContext{})
+	e.m.Send(pr, "", "hi", agents.TurnContext{})
 	all := e.wait(t, ended(1))
 	if strings.Contains(types(all), "item.delta") {
 		t.Fatalf("a delta of a completed item was replayed: %s", types(all))
@@ -222,10 +222,10 @@ func TestQueueAndInterrupt(t *testing.T) {
 		return fake.Reply{Events: fake.Text("x", "working"), Hold: strings.HasSuffix(p, "slow")}
 	}}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
-	e.m.Send(pr, "slow", agents.TurnContext{})
+	e.m.Send(pr, "", "slow", agents.TurnContext{})
 	e.wait(t, func(ev []agents.Event) bool { return strings.Contains(types(ev), "item.completed") })
-	e.m.Send(pr, "then this", agents.TurnContext{})
-	e.m.Send(pr, "and this", agents.TurnContext{})
+	e.m.Send(pr, "", "then this", agents.TurnContext{})
+	e.m.Send(pr, "", "and this", agents.TurnContext{})
 	if n := len(claude.Prompts()); n != 1 {
 		t.Fatalf("%d prompts while the first runs", n)
 	}
@@ -246,7 +246,7 @@ func TestQueueAndInterrupt(t *testing.T) {
 		t.Fatalf("queued turns ran: %v", claude.Prompts())
 	}
 	// A message after the stop runs.
-	e.m.Send(pr, "fast", agents.TurnContext{})
+	e.m.Send(pr, "", "fast", agents.TurnContext{})
 	e.wait(t, ended(4))
 }
 
@@ -259,8 +259,8 @@ func TestQueuedTurnRunsAfter(t *testing.T) {
 		return fake.Reply{}
 	}}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
-	e.m.Send(pr, "first", agents.TurnContext{})
-	e.m.Send(pr, "second", agents.TurnContext{})
+	e.m.Send(pr, "", "first", agents.TurnContext{})
+	e.m.Send(pr, "", "second", agents.TurnContext{})
 	time.Sleep(20 * time.Millisecond)
 	if n := len(claude.Prompts()); n != 1 {
 		t.Fatalf("%d prompts while the first runs", n)
@@ -282,9 +282,9 @@ func TestFailureEndsTurnAndNextResumes(t *testing.T) {
 		return fake.Reply{}
 	}}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
-	e.m.Send(pr, "one", agents.TurnContext{})
+	e.m.Send(pr, "", "one", agents.TurnContext{})
 	e.wait(t, ended(1))
-	e.m.Send(pr, "two", agents.TurnContext{})
+	e.m.Send(pr, "", "two", agents.TurnContext{})
 	events := e.wait(t, func(ev []agents.Event) bool {
 		return ended(2)(ev) && ev[len(ev)-1].Type == agents.EventChat
 	})
@@ -297,7 +297,7 @@ func TestFailureEndsTurnAndNextResumes(t *testing.T) {
 		t.Fatal("the failed session was not closed")
 	}
 	// The next turn resumes the session that had answered before.
-	e.m.Send(pr, "three", agents.TurnContext{})
+	e.m.Send(pr, "", "three", agents.TurnContext{})
 	e.wait(t, ended(3))
 	if s := claude.Starts(); len(s) != 2 || s[1].Resume != "fake-1" {
 		t.Fatalf("starts %+v", s)
@@ -312,7 +312,7 @@ func TestHarnessChangeHandsOver(t *testing.T) {
 	}}
 	codex := &fake.Harness{}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": codex})
-	e.m.Send(pr, "where is the retry?", agents.TurnContext{})
+	e.m.Send(pr, "", "where is the retry?", agents.TurnContext{})
 	e.wait(t, ended(1))
 	if err := e.m.SetAgent(pr, "nope", ""); err == nil {
 		t.Fatal("an unknown harness was taken")
@@ -326,7 +326,7 @@ func TestHarnessChangeHandsOver(t *testing.T) {
 	if claude.Closed() != 1 {
 		t.Fatal("the old harness's session was not closed")
 	}
-	e.m.Send(pr, "and the backoff?", agents.TurnContext{})
+	e.m.Send(pr, "", "and the backoff?", agents.TurnContext{})
 	e.wait(t, ended(2))
 	p := codex.Prompts()[0]
 	for _, part := range []string{"Reviewer: where is the retry?", "Agent: The retry loop is in upload.", "graphvim tab_put", "and the backoff?"} {
@@ -351,7 +351,7 @@ func TestHarnessChangeHandsOver(t *testing.T) {
 	if m := codex.SetModels(); len(m) != 0 {
 		t.Fatalf("switched before a turn: %v", m)
 	}
-	e.m.Send(pr, "and now?", agents.TurnContext{})
+	e.m.Send(pr, "", "and now?", agents.TurnContext{})
 	e.wait(t, ended(3))
 	if m := codex.SetModels(); len(m) != 1 || m[0] != "gpt-5-mini" {
 		t.Fatalf("set models %v", m)
@@ -368,11 +368,11 @@ func TestHandoverLeavesOutLaterMessages(t *testing.T) {
 		return fake.Reply{}
 	}}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": codex})
-	e.m.Send(pr, "first", agents.TurnContext{})
+	e.m.Send(pr, "", "first", agents.TurnContext{})
 	e.wait(t, ended(1))
 	e.m.SetAgent(pr, "codex", "")
-	e.m.Send(pr, "second", agents.TurnContext{})
-	e.m.Send(pr, "third", agents.TurnContext{})
+	e.m.Send(pr, "", "second", agents.TurnContext{})
+	e.m.Send(pr, "", "third", agents.TurnContext{})
 	close(release)
 	e.wait(t, ended(3))
 	p := codex.Prompts()[0]
@@ -387,7 +387,7 @@ func TestStopEndsATurnTheAgentIgnores(t *testing.T) {
 	}}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
 	e.m.StopGrace = 20 * time.Millisecond
-	e.m.Send(pr, "hang", agents.TurnContext{})
+	e.m.Send(pr, "", "hang", agents.TurnContext{})
 	e.wait(t, func([]agents.Event) bool { return len(claude.Prompts()) == 1 })
 	e.m.Interrupt(pr)
 	events := e.wait(t, ended(1))
@@ -412,14 +412,14 @@ func TestStopBeforeTheFirstPromptKeepsThePreamble(t *testing.T) {
 		}
 		return workdir(ctx, p)
 	}
-	e.m.Send(pr, "one", agents.TurnContext{})
+	e.m.Send(pr, "", "one", agents.TurnContext{})
 	e.wait(t, ended(1))
 	// The session never had a prompt, so its id is not kept: a daemon
 	// started again does not resume it without the preamble.
 	if state, _ := e.m.State(pr); state.Session != "" {
 		t.Fatalf("kept the unprompted session %q", state.Session)
 	}
-	e.m.Send(pr, "two", agents.TurnContext{})
+	e.m.Send(pr, "", "two", agents.TurnContext{})
 	e.wait(t, ended(2))
 	if p := claude.Prompts(); len(p) != 1 || !strings.Contains(p[0], "acme/api#128") {
 		t.Fatalf("prompts %q", p)
@@ -443,12 +443,12 @@ func TestFailedFirstPromptIsNotResumed(t *testing.T) {
 		return fake.Reply{}
 	}}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
-	e.m.Send(pr, "one", agents.TurnContext{})
+	e.m.Send(pr, "", "one", agents.TurnContext{})
 	e.wait(t, ended(1))
 	if state, _ := e.m.State(pr); state.Session != "" {
 		t.Fatalf("kept session %q whose first prompt failed", state.Session)
 	}
-	e.m.Send(pr, "two", agents.TurnContext{})
+	e.m.Send(pr, "", "two", agents.TurnContext{})
 	e.wait(t, ended(2))
 	starts, prompts := claude.Starts(), claude.Prompts()
 	if starts[1].Resume != "" || !strings.Contains(prompts[1], "acme/api#128") {
@@ -482,7 +482,7 @@ func TestWarmStartsTheAgentWithAModel(t *testing.T) {
 	// A second warm-up and the first message share the one session, which
 	// still gets the preamble.
 	e.m.Warm(pr)
-	e.m.Send(pr, "hi", agents.TurnContext{})
+	e.m.Send(pr, "", "hi", agents.TurnContext{})
 	e.wait(t, ended(1))
 	if n := len(claude.Starts()); n != 1 {
 		t.Fatalf("%d starts", n)
@@ -502,7 +502,7 @@ func TestWarmStartsTheAgentWithAModel(t *testing.T) {
 func TestHarnessChangeRefusedWhileRunning(t *testing.T) {
 	claude := &fake.Harness{Script: func(string) fake.Reply { return fake.Reply{Hold: true} }}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": {}})
-	e.m.Send(pr, "slow", agents.TurnContext{})
+	e.m.Send(pr, "", "slow", agents.TurnContext{})
 	e.wait(t, func(ev []agents.Event) bool { return len(claude.Prompts()) == 1 })
 	if err := e.m.SetAgent(pr, "codex", ""); !errors.Is(err, agents.ErrBusy) {
 		t.Fatalf("err %v", err)
@@ -555,7 +555,7 @@ func TestMCPTokenAndShow(t *testing.T) {
 	if err := e.m.Show(pr, agents.Item{Kind: agents.KindCite}); !errors.Is(err, agents.ErrNoTurn) {
 		t.Fatalf("show outside a turn: %v", err)
 	}
-	e.m.Send(pr, "cite it", agents.TurnContext{Tab: "review"})
+	e.m.Send(pr, "", "cite it", agents.TurnContext{Tab: "review"})
 	if err := <-shown; err != nil {
 		t.Fatal(err)
 	}
@@ -578,7 +578,7 @@ func TestReleaseStopsAnIdleAgent(t *testing.T) {
 	if !e.m.Release(pr) {
 		t.Fatal("a PR with no chat open is not released")
 	}
-	e.m.Send(pr, "slow", agents.TurnContext{})
+	e.m.Send(pr, "", "slow", agents.TurnContext{})
 	e.wait(t, func([]agents.Event) bool { return len(claude.Prompts()) == 1 })
 	if e.m.Release(pr) {
 		t.Fatal("released while a turn runs")
@@ -588,7 +588,7 @@ func TestReleaseStopsAnIdleAgent(t *testing.T) {
 	if !e.m.Release(pr) {
 		t.Fatal("an idle agent is not released")
 	}
-	e.m.Send(pr, "fast", agents.TurnContext{})
+	e.m.Send(pr, "", "fast", agents.TurnContext{})
 	e.wait(t, ended(2))
 	if n := len(claude.Starts()); n != 2 {
 		t.Fatalf("%d starts", n)

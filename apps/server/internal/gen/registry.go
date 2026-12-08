@@ -13,6 +13,7 @@ import (
 	"github.com/Oudwins/graphvim/apps/server/internal/git"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/inbox"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 	"github.com/Oudwins/graphvim/apps/server/internal/prs"
 )
@@ -47,6 +48,24 @@ var (
 	})
 	submitReviewSchema = z.Struct(z.Shape{
 		"event": z.String().OneOf([]string{"APPROVE", "REQUEST_CHANGES", "COMMENT"}),
+	})
+)
+
+// Schemas for the outbox's enums: a write and an entry, which holds one.
+var (
+	outboxWriteShape = z.Shape{
+		"kind":      z.String().OneOf(outbox.Kinds),
+		"side":      z.String().OneOf(diffSide),
+		"startSide": z.Ptr(z.String().OneOf(diffSide)),
+		"event":     z.String().OneOf([]string{"APPROVE", "REQUEST_CHANGES", "COMMENT"}),
+	}
+	outboxWriteSchema = z.Struct(outboxWriteShape)
+	outboxEntrySchema = z.Struct(z.Shape{
+		"kind":      outboxWriteShape["kind"],
+		"side":      outboxWriteShape["side"],
+		"startSide": outboxWriteShape["startSide"],
+		"event":     outboxWriteShape["event"],
+		"state":     z.String().OneOf(outbox.States),
 	})
 )
 
@@ -140,6 +159,13 @@ func DefaultRegistry() *Registry {
 	reg.Register("ResolveThreadInput", "api", reflect.TypeOf(api.ResolveThreadInput{}), nil)
 	reg.Register("AddCommentInput", "api", reflect.TypeOf(api.AddCommentInput{}), nil)
 	reg.Register("SubmitReviewInput", "api", reflect.TypeOf(api.SubmitReviewInput{}), submitReviewSchema)
+	reg.Register("DeleteCommentInput", "api", reflect.TypeOf(api.DeleteCommentInput{}), nil)
+
+	// The outbox: the answer of every write to GitHub and of DELETE
+	// .../outbox/{id} and POST .../outbox/{id}/retry, and the "outbox" event.
+	reg.Register("Outbox", "api", reflect.TypeOf(outbox.View{}), nil)
+	reg.Register("OutboxEntry", "api", reflect.TypeOf(outbox.Entry{}), outboxEntrySchema)
+	reg.Register("OutboxWrite", "api", reflect.TypeOf(outbox.Write{}), outboxWriteSchema)
 
 	// Doc API: health, PR index, prepare, doc writes and their SSE events.
 	reg.Register("Health", "api", reflect.TypeOf(api.Health{}), nil)
@@ -175,6 +201,7 @@ func DefaultRegistry() *Registry {
 	reg.Register("Snooze", "inbox", reflect.TypeOf(inbox.Snooze{}), snoozeSchema)
 	reg.Register("Woke", "inbox", reflect.TypeOf(inbox.Woke{}), wokeSchema)
 	reg.Register("SnoozeInput", "inbox", reflect.TypeOf(inbox.SnoozeInput{}), snoozeSchema)
+	reg.Register("CloseInput", "inbox", reflect.TypeOf(api.CloseInput{}), nil)
 
 	// The agent chat: GET .../chat/events streams ChatEvents; the bodies of
 	// its routes; GET /api/agents.

@@ -75,47 +75,56 @@ describe("api writes", () => {
 			[
 				() =>
 					api.addThread(pr, {
+						id: "w1",
 						commitOid: "c",
 						path: "a.ts",
 						line: 2,
 						side: "RIGHT",
-						startLine: null,
-						startSide: null,
 						body: "b",
 					}),
 				"POST",
 				"/api/pr/o/r/7/threads",
 			],
 			[
-				() => api.addReply(pr, "T1", { commitOid: "c", body: "b" }),
+				() => api.addReply(pr, "T1", { id: "w1", commitOid: "c", body: "b" }),
 				"POST",
 				"/api/pr/o/r/7/threads/T1/replies",
 			],
 			[
-				() => api.resolveThread(pr, "T1", { resolved: true }),
+				() => api.resolveThread(pr, "T1", { id: "w1", resolved: true }),
 				"POST",
 				"/api/pr/o/r/7/threads/T1/resolve",
 			],
 			[
-				() => api.deleteComment(pr, "C1"),
+				() => api.deleteComment(pr, "C1", { id: "w1" }),
 				"DELETE",
 				"/api/pr/o/r/7/comments/C1",
 			],
 			[
-				() => api.addComment(pr, { body: "b" }),
+				() => api.addComment(pr, { id: "w1", body: "b" }),
 				"POST",
 				"/api/pr/o/r/7/comments",
 			],
 			[
 				() =>
-					api.submitReview(pr, { commitOid: "c", event: "APPROVE", body: "" }),
+					api.submitReview(pr, {
+						id: "w1",
+						commitOid: "c",
+						event: "APPROVE",
+						body: "",
+					}),
 				"POST",
 				"/api/pr/o/r/7/review",
 			],
+			[() => api.dismissWrite(pr, "w1"), "DELETE", "/api/pr/o/r/7/outbox/w1"],
+			[() => api.retryWrite(pr, "w1"), "POST", "/api/pr/o/r/7/outbox/w1/retry"],
 		] as const;
+		const outbox = { seq: 3, entries: [] };
 		for (const [call, method, url] of cases) {
-			const fetch = stub(respond(204, ""));
-			await call();
+			const fetch = stub(
+				respond(202, JSON.stringify(outbox), "application/json"),
+			);
+			expect(await call()).toEqual(outbox);
 			const req = sent(fetch);
 			expect(req).toMatchObject({ url, method, type: "application/json" });
 			expect(typeof req.body).toBe("string");
@@ -160,20 +169,21 @@ describe("api writes", () => {
 		const odd = { owner: "o/x", repo: "r?y", number: "7#" };
 		const cases = [
 			[
-				() => api.addReply(odd, "T/1?a#b", { commitOid: "c", body: "b" }),
+				() =>
+					api.addReply(odd, "T/1?a#b", { id: "w1", commitOid: "c", body: "b" }),
 				"/api/pr/o%2Fx/r%3Fy/7%23/threads/T%2F1%3Fa%23b/replies",
 			],
 			[
-				() => api.resolveThread(odd, "../T", { resolved: true }),
+				() => api.resolveThread(odd, "../T", { id: "w1", resolved: true }),
 				"/api/pr/o%2Fx/r%3Fy/7%23/threads/..%2FT/resolve",
 			],
 			[
-				() => api.deleteComment(odd, "C 1"),
+				() => api.deleteComment(odd, "C 1", { id: "w1" }),
 				"/api/pr/o%2Fx/r%3Fy/7%23/comments/C%201",
 			],
 		] as const;
 		for (const [call, url] of cases) {
-			const fetch = stub(respond(204, ""));
+			const fetch = stub(respond(202, "{}", "application/json"));
 			await call();
 			expect(sent(fetch).url).toBe(url);
 		}
@@ -182,7 +192,7 @@ describe("api writes", () => {
 
 	it("rejects a failed write with the server's message", async () => {
 		stub(respond(502, "GraphQL: not allowed"));
-		await expect(api.addComment(pr, { body: "b" })).rejects.toThrow(
+		await expect(api.addComment(pr, { id: "w1", body: "b" })).rejects.toThrow(
 			"GraphQL: not allowed",
 		);
 	});

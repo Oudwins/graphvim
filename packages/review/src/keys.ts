@@ -10,6 +10,7 @@ import {
 import { flush } from "solid-js";
 import type { ReviewState } from "./context.ts";
 import type { Mutations } from "./host.ts";
+import { isQueued } from "./outbox.ts";
 import { isEscaped } from "./path.ts";
 import {
 	anchorKey,
@@ -45,7 +46,7 @@ type Controls = {
 	rebuild(): void;
 };
 
-const errorText = (err: unknown) =>
+export const errorText = (err: unknown) =>
 	err instanceof Error ? err.message : String(err);
 
 const reviewEvents: Record<string, SubmitReviewInput["event"]> = {
@@ -119,6 +120,9 @@ export const REVIEW_BINDINGS: Binding[] = [
 		}),
 	),
 ];
+
+// What a write on a thread or comment GitHub does not have yet says.
+const notYet = "Still being sent to GitHub: wait for it to get there";
 
 // Defines the review commands, binds them and the ex commands, and returns the
 // palette entries that have no key (tabs and ex commands), the commands the
@@ -264,16 +268,21 @@ export function registerReviewCommands(
 				title: `Comment on ${last.path}:${range}`,
 				placeholder:
 					"Markdown; paste images. ⌘↵ adds to your pending review, Esc closes.",
-				submit: (body) =>
-					mutations.addThread({
+				submit: (body) => {
+					const input = {
 						commitOid: oid(),
 						path: last.path,
 						line: last.num,
 						side: last.side,
-						startLine: lines.length > 1 ? first.num : null,
-						startSide: lines.length > 1 ? first.side : null,
+						...(lines.length > 1
+							? { startLine: first.num, startSide: first.side }
+							: {}),
 						body,
-					}),
+					};
+					return review.queue({ kind: "thread", ...input }, (id) =>
+						mutations.addThread({ id, ...input }),
+					);
+				},
 			});
 			return undefined;
 		});
@@ -285,14 +294,20 @@ export function registerReviewCommands(
 				stop?.el.closest("[data-anchor]")?.getAttribute("data-anchor") ??
 				stop?.key;
 			if (!thread || !at) return void flash("No thread on this line");
+			if (isQueued(thread.id)) return void flash(notYet);
 			review.openEditor({
 				at,
 				draft: `reply:${thread.id}`,
 				title: `Reply to ${thread.comments.nodes[0]?.author?.login ?? "thread"}`,
 				placeholder:
 					"Markdown; paste images. ⌘↵ adds to your pending review, Esc closes.",
-				submit: (body) =>
-					mutations.addReply(thread.id, { commitOid: oid(), body }),
+				submit: (body) => {
+					const input = { commitOid: oid(), body };
+					return review.queue(
+						{ kind: "reply", thread: thread.id, ...input },
+						(id) => mutations.addReply(thread.id, { id, ...input }),
+					);
+				},
 			});
 			return undefined;
 		});
@@ -305,8 +320,10 @@ export function registerReviewCommands(
 				title: `Comment on #${host.snapshot().pr.number}`,
 				placeholder: "Markdown; paste images. ⌘↵ posts to the PR, Esc closes.",
 				submit: async (body) => {
-					await mutations.addComment({ body });
-					flash("Comment posted");
+					await review.queue({ kind: "comment", body }, (id) =>
+						mutations.addComment({ id, body }),
+					);
+					flash("Comment queued for the PR");
 				},
 			});
 			return undefined;
@@ -386,8 +403,11 @@ export function registerReviewCommands(
 			const name = reviewEvents[event ?? "comment"];
 			if (!name)
 				return void flash("Usage: :submit [comment|approve|changes] [body]");
-			return mutations
-				.submitReview({ commitOid: oid(), event: name, body: body.join(" ") })
+			const input = { commitOid: oid(), event: name, body: body.join(" ") };
+			return review
+				.queue({ kind: "review", ...input }, (id) =>
+					mutations.submitReview({ id, ...input }),
+				)
 				.then(() =>
 					flash("Review submitting in the background, safe to close"),
 				);
@@ -398,9 +418,12 @@ export function registerReviewCommands(
 			mutate((mutations) => {
 				const thread = pickThread(threadsAt(stop));
 				if (!thread) return void flash("No thread on this line");
-				return mutations.resolveThread(thread.id, {
-					resolved: !thread.isResolved,
-				});
+				if (isQueued(thread.id)) return void flash(notYet);
+				const resolved = !thread.isResolved;
+				return review.queue(
+					{ kind: "resolve", thread: thread.id, resolved },
+					(id) => mutations.resolveThread(thread.id, { id, resolved }),
+				);
 			}),
 		delete: ({ stop }) =>
 			mutate((mutations) => {
@@ -410,7 +433,10 @@ export function registerReviewCommands(
 				);
 				if (!mine)
 					return void flash("No pending comment of yours on this line");
-				return mutations.deleteComment(mine.id);
+				if (isQueued(mine.id)) return void flash(notYet);
+				return review.queue({ kind: "delete", comment: mine.id }, (id) =>
+					mutations.deleteComment(mine.id, { id }),
+				);
 			}),
 		submit: ({ args }) => submitReview(args[0], args.slice(1)),
 		approve: ({ args }) => submitReview("approve", args),

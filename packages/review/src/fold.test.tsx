@@ -113,6 +113,8 @@ function mount() {
 		storage,
 		mutations: {
 			showVersion: async () => {},
+			dismiss: async () => {},
+			retry: async () => {},
 			addThread: async () => {},
 			addReply: async () => {},
 			resolveThread: async () => {},

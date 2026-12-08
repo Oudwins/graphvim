@@ -14,6 +14,7 @@ import (
 
 	"github.com/Oudwins/graphvim/apps/server/internal/atomicfile"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
@@ -58,9 +59,9 @@ type Service struct {
 	docs                Docs
 	// Now is the clock; tests replace it.
 	Now func() time.Time
-	// SetClosed closes a PR on GitHub by its node id, or reopens it
-	// (github.SetClosed); tests replace it.
-	SetClosed func(ctx context.Context, id string, closed bool) error
+	// Queue keeps a write to GitHub in the daemon's outbox as the entry id
+	// (outbox.Outbox.Add), which sends it after Close or Reopen answer.
+	Queue func(id string, pr paths.PR, w outbox.Write) error
 	// ctx bounds the reads made in the background: the daemon's lifetime.
 	ctx context.Context
 
@@ -100,7 +101,7 @@ type closedPR struct {
 // background, and the preparing of the PRs of each good read (see prefetcher),
 // end with ctx.
 func New(ctx context.Context, file, saved, config string, fetch func(context.Context) (github.Inbox, error), docs Docs) *Service {
-	s := &Service{file: file, saved: saved, config: config, fetch: fetch, docs: docs, Now: time.Now, SetClosed: github.SetClosed, ctx: ctx, closed: map[paths.PR]closedPR{}}
+	s := &Service{file: file, saved: saved, config: config, fetch: fetch, docs: docs, Now: time.Now, ctx: ctx, closed: map[paths.PR]closedPR{}}
 	s.prefetch = &prefetcher{ctx: ctx, docs: docs, parallel: PrefetchParallel, running: map[paths.PR]bool{}}
 	raw, err := os.ReadFile(saved)
 	var read savedRead
@@ -555,14 +556,16 @@ func (s *Service) endSnooze(pr paths.PR) error {
 	return s.save()
 }
 
-// Close closes pr on GitHub, a write there. pr must be in a group of the last
-// read of GitHub (ErrNotInInbox) and GitHub must let the viewer close it, as
-// that read says (ErrNotAllowed); else nothing is written. A closed PR leaves
+// Close closes pr on GitHub: the write there is queued as the outbox entry
+// id (see Queue) and sent after Close answers. pr must be in a group of the
+// last read of GitHub (ErrNotInInbox) and GitHub must let the viewer close
+// it, as that read says (ErrNotAllowed); else nothing is queued. A closed PR
+// leaves
 // the last read, here and on disk, so the inbox it returns no longer lists
 // it, and its record (snooze, looked-at time) leaves the store as any PR's
 // does once it is no longer open. Both are kept in memory for Reopen while
 // the daemon runs.
-func (s *Service) Close(ctx context.Context, pr paths.PR) (Inbox, error) {
+func (s *Service) Close(ctx context.Context, pr paths.PR, id string) (Inbox, error) {
 	s.mu.Lock()
 	var found *github.InboxPR
 	if s.last != nil {
@@ -580,7 +583,7 @@ func (s *Service) Close(ctx context.Context, pr paths.PR) (Inbox, error) {
 	case !found.ViewerCanClose:
 		return Inbox{}, fmt.Errorf("%s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, ErrNotAllowed)
 	}
-	if err := s.SetClosed(ctx, found.ID, true); err != nil {
+	if err := s.Queue(id, pr, outbox.Write{Kind: outbox.KindClose, Node: found.ID}); err != nil {
 		return Inbox{}, err
 	}
 	s.mu.Lock()
@@ -600,15 +603,16 @@ func (s *Service) Close(ctx context.Context, pr paths.PR) (Inbox, error) {
 }
 
 // Reopen reopens on GitHub a PR Close closed (else ErrNotClosedHere), a
-// write there, and puts it back in the last read with its record.
-func (s *Service) Reopen(ctx context.Context, pr paths.PR) (Inbox, error) {
+// write there queued as the outbox entry id after the close, and puts it
+// back in the last read with its record.
+func (s *Service) Reopen(ctx context.Context, pr paths.PR, id string) (Inbox, error) {
 	s.mu.Lock()
 	closed, ok := s.closed[pr]
 	s.mu.Unlock()
 	if !ok {
 		return Inbox{}, fmt.Errorf("%s/%s#%d was %w", pr.Owner, pr.Repo, pr.Number, ErrNotClosedHere)
 	}
-	if err := s.SetClosed(ctx, closed.pr.ID, false); err != nil {
+	if err := s.Queue(id, pr, outbox.Write{Kind: outbox.KindReopen, Node: closed.pr.ID}); err != nil {
 		return Inbox{}, err
 	}
 	s.mu.Lock()

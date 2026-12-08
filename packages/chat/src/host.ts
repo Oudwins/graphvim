@@ -1,4 +1,4 @@
-import type { Block, Screen, TurnContext } from "@graphvim/protocol";
+import type { Block, Screen, TurnInput } from "@graphvim/protocol";
 import type { ChatView } from "./reducer.ts";
 
 // Everything the chat needs from outside itself, for one PR's chat. The
@@ -11,7 +11,8 @@ export type ChatHost = {
 	// Whether the chat's event stream is open.
 	connection(): "connecting" | "live" | "offline";
 	// Each resolves once the daemon took it; what follows arrives in view.
-	send(text: string, context: TurnContext): Promise<void>;
+	// A message's id, the page's, is its turn's.
+	send(turn: TurnInput): Promise<void>;
 	interrupt(): Promise<void>;
 	// Starts the agent ahead of the first message, so its models show.
 	warm(): Promise<void>;

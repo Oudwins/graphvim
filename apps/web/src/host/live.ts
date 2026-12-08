@@ -1,4 +1,4 @@
-import type { Checkout, Live, Snapshot } from "@graphvim/protocol";
+import type { Checkout, Live, Outbox, Snapshot } from "@graphvim/protocol";
 import type { ConnectionState, Host } from "@graphvim/review";
 import { createSignal } from "solid-js";
 import * as api from "../api/client.ts";
@@ -32,6 +32,14 @@ export function createLiveHost(
 	const [snapshot, setSnapshot] = createSignal(withoutView(initial));
 	const [live, setLive] = createSignal<Live>();
 	const [checkout, setCheckout] = createSignal<Checkout>();
+	// The PR's outbox, from the stream and from each write's answer: the
+	// newest by seq, whichever way it came.
+	const [outbox, setOutbox] = createSignal<Outbox>();
+	const keepOutbox = (next: Outbox) => {
+		setOutbox((current) =>
+			current && current.seq > next.seq ? current : next,
+		);
+	};
 	const [connection, setConnection] =
 		createSignal<ConnectionState>("connecting");
 	const failures = new Set<Parameters<NonNullable<Host["onFailure"]>>[0]>();
@@ -102,6 +110,7 @@ export function createLiveHost(
 	const connect = () => {
 		const close = connectEvents(api.eventsUrl(pr), {
 			snapshot: (next) => setLive(next),
+			outbox: keepOutbox,
 			doc: (event) => {
 				changes++;
 				// A doc event never brings another generation: a PR built again
@@ -146,6 +155,7 @@ export function createLiveHost(
 		snapshot,
 		live,
 		checkout,
+		outbox,
 		connection,
 		engines: liveEngines(),
 		storage: view.storage,
@@ -154,12 +164,18 @@ export function createLiveHost(
 			return () => failures.delete(listener);
 		},
 		mutations: {
-			addThread: (input) => api.addThread(pr, input),
-			addReply: (thread, input) => api.addReply(pr, thread, input),
-			resolveThread: (thread, input) => api.resolveThread(pr, thread, input),
-			deleteComment: (comment) => api.deleteComment(pr, comment),
-			addComment: (input) => api.addComment(pr, input),
-			submitReview: (input) => api.submitReview(pr, input),
+			// Each resolves once its answer is the outbox shown.
+			addThread: (input) => api.addThread(pr, input).then(keepOutbox),
+			addReply: (thread, input) =>
+				api.addReply(pr, thread, input).then(keepOutbox),
+			resolveThread: (thread, input) =>
+				api.resolveThread(pr, thread, input).then(keepOutbox),
+			deleteComment: (comment, input) =>
+				api.deleteComment(pr, comment, input).then(keepOutbox),
+			addComment: (input) => api.addComment(pr, input).then(keepOutbox),
+			submitReview: (input) => api.submitReview(pr, input).then(keepOutbox),
+			dismiss: (id) => api.dismissWrite(pr, id).then(keepOutbox),
+			retry: (id) => api.retryWrite(pr, id).then(keepOutbox),
 			attach: async (file) => {
 				// The daemon only takes images.
 				if (!file.type.startsWith("image/"))

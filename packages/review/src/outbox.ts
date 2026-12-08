@@ -1,0 +1,150 @@
+import type { Comment, Live, OutboxEntry, Thread } from "@graphvim/protocol";
+
+// What the page shows of a write GitHub does not have yet carries an id of
+// its own: no write can name it (reply to it, resolve or delete it).
+const queuedPrefix = "outbox:";
+export const isQueued = (id: string) => id.startsWith(queuedPrefix);
+
+// The PR's writes to GitHub: the daemon's outbox, then the page's own the
+// daemon has not answered yet, which the outbox replaces by id.
+export const mergeEntries = (
+	outbox: readonly OutboxEntry[],
+	local: readonly OutboxEntry[],
+) => {
+	const ids = new Set(outbox.map((entry) => entry.id));
+	return [...outbox, ...local.filter((entry) => !ids.has(entry.id))];
+};
+
+const escapeHtml = (text: string) =>
+	text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// A comment of the viewer's pending review, as GitHub will have it: its
+// markdown shown as text until GitHub renders it.
+const pendingComment = (entry: OutboxEntry, viewer: string): Comment => ({
+	id: queuedPrefix + entry.id,
+	bodyHTML: `<p>${escapeHtml(entry.body ?? "").replace(/\n/g, "<br>")}</p>`,
+	createdAt: entry.at,
+	url: "",
+	state: "PENDING",
+	author: { login: viewer },
+});
+
+const reviewStates: Record<string, Live["viewerReview"]> = {
+	APPROVE: "APPROVED",
+	REQUEST_CHANGES: "CHANGES_REQUESTED",
+	COMMENT: "COMMENTED",
+};
+
+const changeThread = (
+	live: Live,
+	id: string | undefined,
+	change: (thread: Thread) => Thread,
+) => ({
+	...live,
+	threads: live.threads.map((thread) =>
+		thread.id === id ? change(thread) : thread,
+	),
+});
+
+// live with one write applied, as GitHub will have it once it is sent.
+function apply(live: Live, entry: OutboxEntry): Live {
+	switch (entry.kind) {
+		case "thread":
+			return {
+				...live,
+				threads: [
+					...live.threads,
+					{
+						id: queuedPrefix + entry.id,
+						isResolved: false,
+						isOutdated: false,
+						path: entry.path ?? "",
+						diffSide: entry.side ?? "RIGHT",
+						line: entry.line ?? null,
+						startLine: entry.startLine ?? null,
+						originalLine: entry.line ?? null,
+						originalStartLine: entry.startLine ?? null,
+						comments: { nodes: [pendingComment(entry, live.viewer)] },
+					},
+				],
+			};
+		case "reply":
+			return changeThread(live, entry.thread, (thread) => ({
+				...thread,
+				comments: {
+					nodes: [...thread.comments.nodes, pendingComment(entry, live.viewer)],
+				},
+			}));
+		case "resolve":
+			return changeThread(live, entry.thread, (thread) => ({
+				...thread,
+				isResolved: Boolean(entry.resolved),
+			}));
+		case "delete":
+			// GitHub drops a thread with its last comment.
+			return {
+				...live,
+				threads: live.threads.flatMap((thread) => {
+					const nodes = thread.comments.nodes.filter(
+						(comment) => comment.id !== entry.comment,
+					);
+					if (nodes.length === thread.comments.nodes.length) return [thread];
+					return nodes.length ? [{ ...thread, comments: { nodes } }] : [];
+				}),
+			};
+		case "review":
+			return {
+				...live,
+				viewerReview: reviewStates[entry.event ?? "COMMENT"] ?? "COMMENTED",
+				pendingReviewId: "",
+				threads: live.threads.map((thread) => ({
+					...thread,
+					comments: {
+						nodes: thread.comments.nodes.map((comment) =>
+							comment.state === "PENDING" &&
+							comment.author?.login === live.viewer
+								? { ...comment, state: "SUBMITTED" }
+								: comment,
+						),
+					},
+				})),
+			};
+	}
+	// A comment on the PR's conversation, a close or a reopen: the page
+	// shows none of them.
+	return live;
+}
+
+// The live state from GitHub as it will be once the writes reach GitHub:
+// each that has not failed applied, in order. A failed one is not: it is
+// rolled back, and the page says why. A thread or reply done whose comment
+// the snapshot shows already is not applied twice.
+export const applyOutbox = (
+	live: Live | undefined,
+	entries: readonly OutboxEntry[],
+) => {
+	if (!live) return live;
+	const shown = new Set(
+		live.threads.flatMap((thread) => thread.comments.nodes.map((c) => c.id)),
+	);
+	return entries.reduce(
+		(next, entry) =>
+			entry.state === "failed" || (entry.result && shown.has(entry.result))
+				? next
+				: apply(next, entry),
+		live,
+	);
+};
+
+// What a write does, for the message of one that failed.
+export const describeWrite = (entry: OutboxEntry) =>
+	({
+		thread: `comment on ${entry.path}:${entry.line}`,
+		reply: "reply to the thread",
+		resolve: entry.resolved ? "resolve the thread" : "unresolve the thread",
+		delete: "delete the comment",
+		comment: "comment on the PR",
+		review: "submit the review",
+		close: "close the PR",
+		reopen: "reopen the PR",
+	})[entry.kind];

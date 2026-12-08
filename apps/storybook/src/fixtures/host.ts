@@ -3,6 +3,8 @@ import type {
 	Checkout,
 	Comment,
 	Live,
+	Outbox,
+	OutboxWrite,
 	Snapshot,
 	Thread,
 	View,
@@ -25,7 +27,8 @@ export type FixtureOptions = {
 	connection?: ConnectionState;
 	// No mutations, so the page is read-only.
 	readOnly?: boolean;
-	// Mutations fail with this message, to show the editor's error.
+	// GitHub refuses every write with this message, 150 ms after the
+	// daemon took it.
 	fail?: string;
 	// The config file's keys (see keys.ts).
 	keys?: Keymap;
@@ -66,8 +69,9 @@ function storyStorage(snapshot: Snapshot) {
 	return view.storage;
 }
 
-// An in-memory host: inline engines, local storage, and mutations that
-// change the in-memory `Live` so stories are interactive.
+// An in-memory host: inline engines, local storage, and a daemon whose
+// outbox takes each write at once and sends it 150 ms later, changing the
+// in-memory `Live`, so stories are interactive.
 export function createFixtureHost(options: FixtureOptions = {}): Host {
 	const [snapshot, setSnapshot] = createSignal(
 		options.snapshot ?? fixtureSnapshot,
@@ -85,6 +89,10 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 	);
 	let ids = 0;
 	const failures = new Set<(message: string) => void>();
+	const [outbox, setOutbox] = createSignal<Outbox>({ seq: 0, entries: [] });
+	const changeOutbox = (
+		change: (entries: Outbox["entries"]) => Outbox["entries"],
+	) => setOutbox((o) => ({ seq: o.seq + 1, entries: change(o.entries) }));
 
 	const viewer = () => live()?.viewer ?? "you";
 	const comment = async (body: string): Promise<Comment> => ({
@@ -95,10 +103,47 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 		state: "PENDING",
 		author: { login: viewer() },
 	});
-	// Waits a little like a server would, then changes the threads.
+	// What sending each write to GitHub does to the in-memory `Live`, by
+	// the write's id.
+	const effects = new Map<string, () => Promise<void>>();
+	// Sends the write 150 ms after the outbox took it: GitHub refuses it
+	// with options.fail, else it changes `Live` and leaves the outbox.
+	const send = (id: string) =>
+		setTimeout(async () => {
+			if (options.fail) {
+				const error = options.fail;
+				changeOutbox((entries) =>
+					entries.map((e) =>
+						e.id === id ? { ...e, state: "failed", error } : e,
+					),
+				);
+				return;
+			}
+			await effects.get(id)?.();
+			effects.delete(id);
+			changeOutbox((entries) => entries.filter((e) => e.id !== id));
+		}, 150);
+	// The daemon keeping a write in its outbox; effect is what GitHub does
+	// with it.
+	const queue = async (
+		id: string,
+		write: OutboxWrite,
+		effect: () => Promise<void>,
+	) => {
+		effects.set(id, effect);
+		changeOutbox((entries) => [
+			...entries,
+			{
+				...write,
+				id,
+				pr: snapshot().pr.key,
+				state: "pending",
+				at: new Date().toISOString(),
+			},
+		]);
+		send(id);
+	};
 	const change = async (update: (threads: Thread[]) => Thread[]) => {
-		await new Promise((resolve) => setTimeout(resolve, 150));
-		if (options.fail) throw new Error(options.fail);
 		const current = live();
 		if (current) setLive({ ...current, threads: update(current.threads) });
 	};
@@ -111,6 +156,7 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 		snapshot,
 		live,
 		checkout: () => options.checkout,
+		outbox,
 		connection,
 		engines,
 		storage: storyStorage(options.snapshot ?? fixtureSnapshot),
@@ -129,71 +175,88 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 		mutations: options.readOnly
 			? undefined
 			: {
-					addThread: async (input) => {
-						const first = await comment(input.body);
-						await change((threads) => [
-							...threads,
-							{
-								id: `thread-${++ids}`,
-								isResolved: false,
-								isOutdated: false,
-								path: input.path,
-								diffSide: input.side,
-								line: input.line,
-								startLine: input.startLine,
-								originalLine: input.line,
-								originalStartLine: input.startLine,
-								comments: { nodes: [first] },
-							},
-						]);
+					addThread: ({ id, ...input }) =>
+						queue(id, { kind: "thread", ...input }, async () => {
+							const first = await comment(input.body);
+							await change((threads) => [
+								...threads,
+								{
+									id: `thread-${++ids}`,
+									isResolved: false,
+									isOutdated: false,
+									path: input.path,
+									diffSide: input.side,
+									line: input.line,
+									startLine: input.startLine ?? null,
+									originalLine: input.line,
+									originalStartLine: input.startLine ?? null,
+									comments: { nodes: [first] },
+								},
+							]);
+						}),
+					addReply: (thread, { id, ...input }) =>
+						queue(id, { kind: "reply", thread, ...input }, async () => {
+							const reply = await comment(input.body);
+							await onThread(thread, (t) => ({
+								...t,
+								comments: { nodes: [...t.comments.nodes, reply] },
+							}));
+						}),
+					resolveThread: (thread, { id, resolved }) =>
+						queue(id, { kind: "resolve", thread, resolved }, () =>
+							onThread(thread, (t) => ({ ...t, isResolved: resolved })),
+						),
+					deleteComment: (comment, { id }) =>
+						queue(id, { kind: "delete", comment }, () =>
+							change((threads) =>
+								threads
+									.map((thread) => ({
+										...thread,
+										comments: {
+											nodes: thread.comments.nodes.filter(
+												(c) => c.id !== comment,
+											),
+										},
+									}))
+									.filter((thread) => thread.comments.nodes.length > 0),
+							),
+						),
+					addComment: ({ id, body }) =>
+						queue(id, { kind: "comment", body }, async () => {}),
+					dismiss: async (id) => {
+						effects.delete(id);
+						changeOutbox((entries) => entries.filter((e) => e.id !== id));
 					},
-					addReply: async (id, input) => {
-						const reply = await comment(input.body);
-						await onThread(id, (thread) => ({
-							...thread,
-							comments: { nodes: [...thread.comments.nodes, reply] },
-						}));
+					retry: async (id) => {
+						changeOutbox((entries) =>
+							entries.map((e) =>
+								e.id === id ? { ...e, state: "pending", error: undefined } : e,
+							),
+						);
+						send(id);
 					},
-					resolveThread: (id, input) =>
-						onThread(id, (thread) => ({
-							...thread,
-							isResolved: input.resolved,
-						})),
-					deleteComment: (id) =>
-						change((threads) =>
-							threads
-								.map((thread) => ({
+					submitReview: ({ id, ...input }) =>
+						queue(id, { kind: "review", ...input }, async () => {
+							await change((threads) =>
+								threads.map((thread) => ({
 									...thread,
 									comments: {
-										nodes: thread.comments.nodes.filter((c) => c.id !== id),
+										nodes: thread.comments.nodes.map((c) => ({
+											...c,
+											state: "SUBMITTED",
+										})),
 									},
-								}))
-								.filter((thread) => thread.comments.nodes.length > 0),
-						),
-					addComment: async () => {
-						await change((threads) => threads);
-					},
-					submitReview: async (input) => {
-						await change((threads) =>
-							threads.map((thread) => ({
-								...thread,
-								comments: {
-									nodes: thread.comments.nodes.map((c) => ({
-										...c,
-										state: "SUBMITTED",
-									})),
-								},
-							})),
-						);
-						const current = live();
-						const state: Record<typeof input.event, Live["viewerReview"]> = {
-							APPROVE: "APPROVED",
-							REQUEST_CHANGES: "CHANGES_REQUESTED",
-							COMMENT: "COMMENTED",
-						};
-						if (current)
-							setLive({ ...current, viewerReview: state[input.event] });
-					},
+								})),
+							);
+							const current = live();
+							const state: Record<typeof input.event, Live["viewerReview"]> = {
+								APPROVE: "APPROVED",
+								REQUEST_CHANGES: "CHANGES_REQUESTED",
+								COMMENT: "COMMENTED",
+							};
+							if (current)
+								setLive({ ...current, viewerReview: state[input.event] });
+						}),
 					attach: (file) =>
 						new Promise((resolve, reject) => {
 							const reader = new FileReader();

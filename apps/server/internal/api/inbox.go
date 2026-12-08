@@ -1,12 +1,16 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 
-	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/inbox"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 )
 
 func registerInbox(mux *http.ServeMux, h *handlers) {
@@ -79,23 +83,40 @@ func (h *handlers) wake(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// CloseInput is the body of POST .../close and .../reopen: the client's id
+// for the write's outbox entry, made by the daemon when empty.
+type CloseInput struct {
+	ID string `json:"id"`
+}
+
 // setClosed closes the PR on GitHub (see inbox.Service.Close), or reopens one
 // it closed (inbox.Service.Reopen), and answers 200 with the inbox; 404 for
 // a PR in no group of the last read of GitHub, 403 for one GitHub does not
 // let the viewer close, 409 for a reopen of a PR this daemon did not close,
-// 502 when GitHub refuses or cannot be reached. Nothing is written to GitHub
-// before those checks pass.
+// 400 for a bad id. Nothing is queued for GitHub before those checks pass;
+// the write is in the outbox when it answers, and GitHub's refusal shows
+// there (see queue).
 func (h *handlers) setClosed(closed bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		pr, ok := parsePR(w, r)
 		if !ok {
 			return
 		}
+		var in CloseInput
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if in.ID == "" {
+			id := make([]byte, 12)
+			rand.Read(id)
+			in.ID = "inbox-" + hex.EncodeToString(id)
+		}
 		run := h.d.Inbox.Reopen
 		if closed {
 			run = h.d.Inbox.Close
 		}
-		out, err := run(r.Context(), pr)
+		out, err := run(r.Context(), pr, in.ID)
 		switch {
 		case errors.Is(err, inbox.ErrNotInInbox):
 			http.Error(w, err.Error(), http.StatusNotFound)
@@ -103,9 +124,8 @@ func (h *handlers) setClosed(closed bool) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusForbidden)
 		case errors.Is(err, inbox.ErrNotClosedHere):
 			http.Error(w, err.Error(), http.StatusConflict)
-		case errors.Is(err, github.ErrNotFound), errors.Is(err, github.ErrUnavailable):
-			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
-			http.Error(w, err.Error(), http.StatusBadGateway)
+		case errors.Is(err, outbox.ErrBadWrite):
+			http.Error(w, err.Error(), http.StatusBadRequest)
 		case err != nil:
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		default:

@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -298,11 +299,21 @@ func (m *Manager) Subscribe(pr paths.PR) (<-chan struct{}, func(), error) {
 	}, nil
 }
 
-// Send adds a message to pr's chat. It runs now, or after the turns queued
-// before it.
-func (m *Manager) Send(pr paths.PR, text string, tc TurnContext) error {
+// turnID is what a client's turn id may be.
+var turnID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
+
+// Send adds a message to pr's chat as the turn id, the client's so its
+// page tells the turn it shows before the daemon has it (empty: the daemon
+// makes one). It runs now, or after the turns queued before it.
+func (m *Manager) Send(pr paths.PR, id, text string, tc TurnContext) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("agents: the message is empty")
+	}
+	if id == "" {
+		id = newID("t")
+	}
+	if !turnID.MatchString(id) {
+		return fmt.Errorf("agents: the turn id %q is not 1 to 100 letters, digits, '-' or '_'", id)
 	}
 	c, err := m.get(pr)
 	if err != nil {
@@ -310,7 +321,7 @@ func (m *Manager) Send(pr paths.PR, text string, tc TurnContext) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	q := queued{turn: newID("t"), text: text, context: tc}
+	q := queued{turn: id, text: text, context: tc}
 	ctx := tc
 	c.add(Event{Type: EventTurnStarted, Turn: q.turn, Text: text, Context: &ctx})
 	c.queue = append(c.queue, q)

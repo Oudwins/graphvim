@@ -5,8 +5,10 @@ import type {
 	AgentInput,
 	Agents,
 	Config,
+	DeleteCommentInput,
 	Health,
 	Inbox,
+	Outbox,
 	PinInput,
 	ResolveThreadInput,
 	Screen,
@@ -115,22 +117,34 @@ export const patchView = async (
 	return view;
 };
 
+// Writes to GitHub, each under the page's id: the daemon keeps it in its
+// outbox and answers 202 with the PR's outbox, the write in it. GitHub's
+// answer comes later, as `outbox` and `snapshot` events.
 export const addThread = (pr: PrRef, input: AddThreadInput) =>
-	write("POST", prRoute(pr, "threads"), input);
+	writeJSON<Outbox>("POST", prRoute(pr, "threads"), input);
 export const addReply = (pr: PrRef, thread: string, input: AddReplyInput) =>
-	write("POST", prRoute(pr, "threads", thread, "replies"), input);
+	writeJSON<Outbox>("POST", prRoute(pr, "threads", thread, "replies"), input);
 export const resolveThread = (
 	pr: PrRef,
 	thread: string,
 	input: ResolveThreadInput,
-) => write("POST", prRoute(pr, "threads", thread, "resolve"), input);
-export const deleteComment = (pr: PrRef, comment: string) =>
-	write("DELETE", prRoute(pr, "comments", comment), {});
+) =>
+	writeJSON<Outbox>("POST", prRoute(pr, "threads", thread, "resolve"), input);
+export const deleteComment = (
+	pr: PrRef,
+	comment: string,
+	input: DeleteCommentInput,
+) => writeJSON<Outbox>("DELETE", prRoute(pr, "comments", comment), input);
 export const addComment = (pr: PrRef, input: AddCommentInput) =>
-	write("POST", prRoute(pr, "comments"), input);
-// Answers 202: a failure later arrives as a `failure` event.
+	writeJSON<Outbox>("POST", prRoute(pr, "comments"), input);
 export const submitReview = (pr: PrRef, input: SubmitReviewInput) =>
-	write("POST", prRoute(pr, "review"), input);
+	writeJSON<Outbox>("POST", prRoute(pr, "review"), input);
+// A failed write dropped from the outbox, or sent again; both answer with
+// the PR's outbox.
+export const dismissWrite = (pr: PrRef, id: string) =>
+	writeJSON<Outbox>("DELETE", prRoute(pr, "outbox", id), {});
+export const retryWrite = (pr: PrRef, id: string) =>
+	writeJSON<Outbox>("POST", prRoute(pr, "outbox", id, "retry"), {});
 
 // Both answer with the inbox, the PR moved.
 export const snooze = (pr: PrRef, input: SnoozeInput) =>

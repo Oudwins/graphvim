@@ -1,7 +1,8 @@
 package api
 
 import (
-	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/Oudwins/graphvim/apps/server/internal/git"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/httpd"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
@@ -100,9 +102,10 @@ func (h *handlers) chatEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// TurnInput is the body of POST .../chat/turns: a message and where the
-// page's cursor was.
+// TurnInput is the body of POST .../chat/turns: a message, where the
+// page's cursor was, and the turn's id, the page's (see agents.Manager.Send).
 type TurnInput struct {
+	ID      string             `json:"id"`
 	Text    string             `json:"text"`
 	Context agents.TurnContext `json:"context"`
 }
@@ -117,7 +120,7 @@ func (h *handlers) chatTurn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := h.d.Agents.Send(pr, in.Text, in.Context); err != nil {
+	if err := h.d.Agents.Send(pr, in.ID, in.Text, in.Context); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -415,8 +418,9 @@ type CommentInput struct {
 	Body string `json:"body"`
 }
 
-// mcpComment adds a thread on the lines to the reviewer's pending review,
-// as the page's comment does, on the commit of the diff the agent read.
+// mcpComment queues a thread on the lines for the reviewer's pending
+// review, as the page's comment does, on the commit of the diff the agent
+// read.
 func (h *handlers) mcpComment(w http.ResponseWriter, r *http.Request) {
 	pr, ok := h.mcpPR(w, r)
 	if !ok {
@@ -441,17 +445,11 @@ func (h *handlers) mcpComment(w http.ResponseWriter, r *http.Request) {
 		failed(w, issues)
 		return
 	}
-	thread := github.ThreadInput{Path: in.Path, Line: in.Lines[1], Side: in.Side, Body: in.Body}
+	thread := outbox.Write{Kind: outbox.KindThread, CommitOid: snap.Pr.HeadOid, Path: in.Path, Line: in.Lines[1], Side: in.Side, Body: in.Body}
 	if in.Lines[0] != in.Lines[1] {
 		thread.StartLine, thread.StartSide = &in.Lines[0], &in.Side
 	}
-	h.review(w, r, pr, func(ctx context.Context) error {
-		id, err := github.PendingReview(ctx, pr, snap.Pr.HeadOid)
-		if err != nil {
-			return err
-		}
-		return github.AddThread(ctx, id, thread)
-	})
+	h.review(w, pr, thread)
 }
 
 // ReplyInput is the body of POST /api/mcp/reply: a reply to one of the
@@ -461,8 +459,8 @@ type ReplyInput struct {
 	Body   string `json:"body"`
 }
 
-// mcpReply adds the reply to the reviewer's pending review, as the page's
-// reply does.
+// mcpReply queues the reply for the reviewer's pending review, as the
+// page's reply does.
 func (h *handlers) mcpReply(w http.ResponseWriter, r *http.Request) {
 	pr, ok := h.mcpPR(w, r)
 	if !ok {
@@ -492,25 +490,20 @@ func (h *handlers) mcpReply(w http.ResponseWriter, r *http.Request) {
 		failed(w, issues)
 		return
 	}
-	h.review(w, r, pr, func(ctx context.Context) error {
-		id, err := github.PendingReview(ctx, pr, snap.Pr.HeadOid)
-		if err != nil {
-			return err
-		}
-		return github.AddReply(ctx, id, in.Thread, in.Body)
-	})
+	h.review(w, pr, outbox.Write{Kind: outbox.KindReply, CommitOid: snap.Pr.HeadOid, Thread: in.Thread, Body: in.Body})
 }
 
-// review runs a write to the reviewer's pending review: 502 with GitHub's
-// refusal, else 204 and the PR read again, so open pages show it.
-func (h *handlers) review(w http.ResponseWriter, r *http.Request, pr paths.PR, write func(context.Context) error) {
-	if err := write(r.Context()); err != nil {
-		log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
-		http.Error(w, err.Error(), http.StatusBadGateway)
+// review queues a write to the reviewer's pending review in the outbox, as
+// the page's writes are, and answers 202 with no body: the reviewer's page
+// shows it as being sent, then GitHub's refusal if any.
+func (h *handlers) review(w http.ResponseWriter, pr paths.PR, write outbox.Write) {
+	id := make([]byte, 12)
+	rand.Read(id)
+	if _, err := h.d.Outbox.Add("agent-"+hex.EncodeToString(id), pr, write); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
-	h.d.Watch.RefreshLater(pr)
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func (h *handlers) show(w http.ResponseWriter, pr paths.PR, item agents.Item) {

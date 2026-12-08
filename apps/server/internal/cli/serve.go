@@ -20,19 +20,22 @@ import (
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/httpd"
 	"github.com/Oudwins/graphvim/apps/server/internal/inbox"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 	"github.com/Oudwins/graphvim/apps/server/internal/prs"
 	"github.com/Oudwins/graphvim/apps/server/internal/watch"
 )
 
-// newHandler builds the daemon's whole HTTP handler for a listener on port.
-func newHandler(port string, w *watch.Manager, stores *prs.Stores, in *inbox.Service, ag *agents.Manager) http.Handler {
+// newHandler builds the daemon's whole HTTP handler for a listener on port,
+// and starts sending the outbox's writes.
+func newHandler(port string, w *watch.Manager, stores *prs.Stores, in *inbox.Service, ag *agents.Manager, ob *outbox.Outbox) http.Handler {
 	mux := http.NewServeMux()
-	deps := api.Deps{Watch: w, Registry: stores, PRs: stores, Inbox: in, Agents: ag, Version: Version}
+	deps := api.Deps{Watch: w, Registry: stores, PRs: stores, Inbox: in, Agents: ag, Outbox: ob, Version: Version}
 	api.Register(mux, deps)
 	w.AfterRefresh = api.RefreshBase(deps)
 	stores.Announce = api.Announce(deps)
 	stores.AnnounceCheckout = api.AnnounceCheckout(deps)
+	api.StartOutbox(deps)
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", assets.Handler())
 	return httpd.Guard(httpd.AllowedHostsForPort(port), mux)
@@ -56,6 +59,10 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		in := inbox.New(ctx, paths.Inbox(root), paths.InboxRead(root), paths.Config(), github.FetchInbox, stores)
+		ob, err := outbox.Open(ctx, paths.Outbox(root))
+		if err != nil {
+			return err
+		}
 		ln, err := net.Listen("tcp", a.addr)
 		if err != nil {
 			return err
@@ -66,7 +73,7 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 		addr := net.JoinHostPort(host, port)
 		ag := newAgents(root, addr, stores)
 		defer ag.Close()
-		srv := &http.Server{Handler: newHandler(port, w, stores, in, ag), ReadHeaderTimeout: 10 * time.Second}
+		srv := &http.Server{Handler: newHandler(port, w, stores, in, ag, ob), ReadHeaderTimeout: 10 * time.Second}
 		in.Prefetch()
 		go w.Poll(ctx)
 		go stores.Provision(ctx)

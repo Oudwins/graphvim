@@ -40,6 +40,7 @@ const handlers = () => ({
 	view: vi.fn(),
 	failure: vi.fn(),
 	checkout: vi.fn(),
+	outbox: vi.fn(),
 	connection: vi.fn(),
 	opened: vi.fn(),
 	closed: vi.fn(),

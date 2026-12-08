@@ -96,7 +96,8 @@
 
 .gv-review-state,
 .gv-readonly,
-.gv-connection {
+.gv-connection,
+.gv-sending {
 	color: var(--gv-muted);
 }
 
@@ -154,6 +155,28 @@
 	font-size: 13px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* A write GitHub refused: its message, then Retry and Dismiss. */
+.gv-write-failed {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	background: var(--gv-danger);
+}
+
+.gv-write-failed span {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.gv-write-failed button {
+	padding: 0 8px;
+	border: 1px solid #1b1b1b;
+	background: transparent;
+	color: inherit;
+	font-size: 12px;
 }
 
 /* A tab written for an earlier version of the PR. */

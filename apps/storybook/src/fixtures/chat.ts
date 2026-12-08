@@ -155,9 +155,8 @@ export function createFixtureChat(
 		view,
 		harnesses: () => ["claude", "codex", "cursor"],
 		connection: () => "live",
-		send: async (text, context) => {
+		send: async ({ id: turn, text, context }) => {
 			sent.push({ text, context });
-			const turn = `t${++turns}`;
 			running = turn;
 			push({ type: "turn.started", turn, text, context });
 			state({ status: "running" });

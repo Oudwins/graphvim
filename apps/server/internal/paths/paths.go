@@ -72,6 +72,12 @@ func InboxRead(root string) string {
 	return filepath.Join(root, "inbox-read.json")
 }
 
+// Outbox is the daemon's queue of writes to GitHub (see the outbox
+// package): every PR's in one file beside the PR folders.
+func Outbox(root string) string {
+	return filepath.Join(root, "outbox.json")
+}
+
 // Config is the user's config file: $XDG_CONFIG_HOME/graphvim/config.json,
 // else ~/.config/graphvim/config.json on every OS (not os.UserConfigDir,
 // which is ~/Library/Application Support on macOS). Like Root, it falls
