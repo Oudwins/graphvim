@@ -69,12 +69,17 @@ func (r *Repo) Commit(files map[string]string) string {
 func Lines(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
 
 // GitHub is a fake prs.GitHub for PR: Meta and Diff are returned as is;
-// DiffErr, when set, is returned instead of Diff. Any other PR does not
-// exist, as GitHub says through gh (github.ErrNotFound).
+// DiffErr, when set, is returned instead of Diff. State is the PR's state,
+// OPEN when empty. Clone clones the fixture's repo, or fails with CloneErr.
+// Any other PR does not exist, as GitHub says through gh
+// (github.ErrNotFound).
 type GitHub struct {
-	Meta    github.Metadata
-	Diff    string
-	DiffErr error
+	Meta     github.Metadata
+	Diff     string
+	DiffErr  error
+	State    string
+	CloneErr error
+	repo     string
 }
 
 func (g *GitHub) Reader() prs.GitHub {
@@ -90,6 +95,25 @@ func (g *GitHub) Reader() prs.GitHub {
 				return "", fmt.Errorf("%w: gh: Not Found (HTTP 404)", github.ErrNotFound)
 			}
 			return g.Diff, g.DiffErr
+		},
+		State: func(_ context.Context, pr paths.PR) (string, error) {
+			if pr != PR {
+				return "", fmt.Errorf("%w: GraphQL: Could not resolve to a PullRequest", github.ErrNotFound)
+			}
+			if g.State == "" {
+				return "OPEN", nil
+			}
+			return g.State, nil
+		},
+		Clone: func(_ context.Context, owner, repo, dir string) error {
+			if g.CloneErr != nil {
+				return g.CloneErr
+			}
+			out, err := exec.Command("git", "clone", "--no-checkout", "--quiet", g.repo, dir).CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("git clone: %v: %s", err, out)
+			}
+			return nil
 		},
 	}
 }
@@ -123,6 +147,7 @@ func NewFixture(t *testing.T) *Fixture {
 			Additions: 1, Deletions: 1,
 		},
 		Diff: r.Git("diff", base, head) + "\n",
+		repo: r.Dir,
 	}}
 }
 

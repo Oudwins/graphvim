@@ -26,16 +26,19 @@ import (
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
-// GitHub is the read-only gh calls Prepare needs; tests inject fakes. Diff
-// returns GitHub's diff text of the PR.
+// GitHub is the gh calls Prepare and the agent's worktree need; tests
+// inject fakes. Diff returns GitHub's diff text of the PR, State its state
+// (OPEN, CLOSED or MERGED), and Clone clones owner/repo into dir.
 type GitHub struct {
 	Metadata func(context.Context, paths.PR) (github.Metadata, error)
 	Diff     func(context.Context, paths.PR) (string, error)
+	State    func(context.Context, paths.PR) (string, error)
+	Clone    func(ctx context.Context, owner, repo, dir string) error
 }
 
 // DefaultGitHub shells out to gh.
 func DefaultGitHub() GitHub {
-	return GitHub{Metadata: github.FetchMetadata, Diff: github.FetchDiff}
+	return GitHub{Metadata: github.FetchMetadata, Diff: github.FetchDiff, State: github.FetchState, Clone: github.Clone}
 }
 
 // Stores keeps one doc.Store per PR under Root open while it is in use.
@@ -54,6 +57,9 @@ type Stores struct {
 
 	mu   sync.Mutex
 	open map[paths.PR]*entry
+	// repos serialises what Worktree does in a repository (clone, fetch,
+	// worktree add), which PRs of one repository share.
+	repos sync.Mutex
 }
 
 type entry struct {
@@ -695,9 +701,10 @@ func fetchSources(ctx context.Context, repo git.Repo, pr paths.PR, meta github.M
 }
 
 // Worktree is where pr's agent works: <pr folder>/worktree, a git worktree
-// of the PR's checkout at its head when the base was built through one and
-// the checkout has the head (checkout is then true), else an empty folder,
-// so the agent works through the graphvim tools alone.
+// at the PR's head (checkout is then true) of a checkout of its repository
+// (see repoFor), fetching the head when the checkout lacks it. When there is
+// no checkout or the head cannot be had, it is an empty folder, so the agent
+// works through the graphvim tools alone.
 func (s *Stores) Worktree(ctx context.Context, pr paths.PR) (dir string, checkout bool, err error) {
 	e, release, err := s.acquire(pr)
 	if err != nil {
@@ -714,15 +721,98 @@ func (s *Stores) Worktree(ctx context.Context, pr paths.PR) (dir string, checkou
 	if err != nil {
 		return "", false, err
 	}
-	repo := git.Repo{Dir: base.Pr.RepoDir}
-	if base.Pr.RepoDir == "" || !repo.CommitExists(ctx, base.Pr.HeadOid) {
-		return dir, false, nil
+	s.repos.Lock()
+	defer s.repos.Unlock()
+	meta := github.Metadata{Info: infoOf(base.Pr.SnapshotPr), BaseRefName: base.Pr.BaseRefName, BaseRefOid: base.Pr.BaseRefOid, HeadRefOid: base.Pr.HeadOid}
+	repo, err := s.repoFor(ctx, pr, base.Pr.RepoDir, meta)
+	if err == nil {
+		err = ensureCommits(ctx, repo, pr, meta)
 	}
-	if err := repo.Worktree(ctx, dir, base.Pr.HeadOid); err != nil {
+	if err == nil {
+		err = repo.Worktree(ctx, dir, base.Pr.HeadOid)
+	}
+	if err != nil {
 		log.Printf("worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
 		return dir, false, nil
 	}
 	return dir, true, nil
+}
+
+// repoFor is the checkout pr's worktree comes from: the one its base was
+// built through, else one another PR of its repository was, else the
+// daemon's own clone in the cache (<root>/<owner>/<repo>/clone), made the
+// first time. The caller holds s.repos.
+func (s *Stores) repoFor(ctx context.Context, pr paths.PR, own string, meta github.Metadata) (git.Repo, error) {
+	dirs := []string{own}
+	prepared, err := s.List()
+	if err != nil {
+		return git.Repo{}, err
+	}
+	for _, p := range prepared {
+		if strings.EqualFold(p.Pr.Key.Owner, pr.Owner) && strings.EqualFold(p.Pr.Key.Repo, pr.Repo) {
+			dirs = append(dirs, p.Pr.RepoDir)
+		}
+	}
+	for _, dir := range dirs {
+		repo := git.Repo{Dir: dir}
+		if info, err := os.Stat(dir); dir != "" && err == nil && info.IsDir() && repo.IsRepository(ctx) {
+			return repo, nil
+		}
+	}
+	clone := filepath.Join(s.Root, pr.Owner, pr.Repo, "clone")
+	if _, err := os.Stat(filepath.Join(clone, ".git")); err == nil {
+		return git.Repo{Dir: clone}, nil
+	}
+	// What a clone that failed left.
+	if err := os.RemoveAll(clone); err != nil {
+		return git.Repo{}, err
+	}
+	if err := s.GitHub.Clone(ctx, meta.Owner, meta.Repo, clone); err != nil {
+		return git.Repo{}, err
+	}
+	return git.Repo{Dir: clone}, nil
+}
+
+// SweepWorktrees removes the agent's worktree of every PR GitHub says is
+// merged or closed, with what was made in it, once release, told the PR,
+// says its agent let it go. A PR whose state cannot be read keeps it.
+func (s *Stores) SweepWorktrees(ctx context.Context, release func(paths.PR) bool) {
+	prepared, err := s.List()
+	if err != nil {
+		log.Printf("sweep worktrees: %v", err)
+		return
+	}
+	for _, p := range prepared {
+		pr := p.Pr.Key
+		dir := filepath.Join(paths.PRDir(s.Root, pr), "worktree")
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+			continue
+		}
+		state, err := s.GitHub.State(ctx, pr)
+		if err != nil {
+			log.Printf("sweep worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+			continue
+		}
+		if state != "MERGED" && state != "CLOSED" || !release(pr) {
+			continue
+		}
+		if err := s.removeWorktree(ctx, pr, dir); err != nil {
+			log.Printf("remove worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+		}
+	}
+}
+
+func (s *Stores) removeWorktree(ctx context.Context, pr paths.PR, dir string) error {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return err
+	}
+	defer release()
+	e.prepare.Lock()
+	defer e.prepare.Unlock()
+	s.repos.Lock()
+	defer s.repos.Unlock()
+	return git.RemoveWorktree(ctx, dir)
 }
 
 // CheckBlocks validates blocks against pr's base (see doc.Store.CheckBlocks).

@@ -2,10 +2,13 @@ package prs_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 	"github.com/Oudwins/graphvim/apps/server/internal/prs"
 	"github.com/Oudwins/graphvim/apps/server/internal/prs/prstest"
 )
@@ -51,8 +54,38 @@ func TestWorktreeAtHead(t *testing.T) {
 	}
 }
 
+// A PR opened without a checkout gets its worktree from the daemon's
+// clone of the repository, made once in the cache.
+func TestWorktreeFromClone(t *testing.T) {
+	f := prstest.NewFixture(t)
+	root := t.TempDir()
+	s := prs.New(root, f.GitHub.Reader())
+	ctx := context.Background()
+	if err := s.EnsureBase(ctx, prstest.PR); err != nil {
+		t.Fatal(err)
+	}
+	dir, checkout, err := s.Worktree(ctx, prstest.PR)
+	if err != nil || !checkout {
+		t.Fatalf("worktree %q %v %v", dir, checkout, err)
+	}
+	if head := prstest.OpenRepo(t, dir).Git("rev-parse", "HEAD"); head != f.Head {
+		t.Fatalf("worktree HEAD %s, want %s", head, f.Head)
+	}
+	clone := filepath.Join(root, "acme", "widgets", "clone")
+	if _, err := os.Stat(filepath.Join(clone, ".git")); err != nil {
+		t.Fatalf("no clone: %v", err)
+	}
+	// The clone is not made again.
+	f.GitHub.CloneErr = errors.New("cloned twice")
+	if _, checkout, err := s.Worktree(ctx, prstest.PR); err != nil || !checkout {
+		t.Fatalf("again: %v %v", checkout, err)
+	}
+}
+
+// With no checkout and no clone, the worktree is an empty folder.
 func TestWorktreeWithoutCheckout(t *testing.T) {
 	f := prstest.NewFixture(t)
+	f.GitHub.CloneErr = errors.New("gh: not signed in")
 	s := prs.New(t.TempDir(), f.GitHub.Reader())
 	ctx := context.Background()
 	if err := s.EnsureBase(ctx, prstest.PR); err != nil {
@@ -64,5 +97,39 @@ func TestWorktreeWithoutCheckout(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("%s is not empty", dir)
+	}
+}
+
+// A merged or closed PR's worktree goes, with what was made in it, once
+// its agent lets it go; an open PR's stays.
+func TestSweepWorktrees(t *testing.T) {
+	f := prstest.NewFixture(t)
+	s := prs.New(t.TempDir(), f.GitHub.Reader())
+	ctx := context.Background()
+	if _, _, err := s.Prepare(ctx, prstest.PR, f.Repo.Dir); err != nil {
+		t.Fatal(err)
+	}
+	dir, _, err := s.Worktree(ctx, prstest.PR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "built.txt"), []byte("x"), 0o644)
+	asked := 0
+	release := func(paths.PR) bool { asked++; return asked > 1 }
+	s.SweepWorktrees(ctx, release)
+	if _, err := os.Stat(dir); err != nil || asked != 0 {
+		t.Fatalf("an open PR's worktree: %v, asked %d", err, asked)
+	}
+	f.GitHub.State = "MERGED"
+	s.SweepWorktrees(ctx, release)
+	if _, err := os.Stat(dir); err != nil || asked != 1 {
+		t.Fatalf("a busy agent's worktree: %v, asked %d", err, asked)
+	}
+	s.SweepWorktrees(ctx, release)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("a merged PR's worktree is still there: %v", err)
+	}
+	if list := f.Repo.Git("worktree", "list"); strings.Contains(list, dir) {
+		t.Fatalf("the checkout still lists it: %s", list)
 	}
 }

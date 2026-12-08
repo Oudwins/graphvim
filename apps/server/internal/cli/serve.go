@@ -68,6 +68,7 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 		srv := &http.Server{Handler: newHandler(port, w, stores, in, ag), ReadHeaderTimeout: 10 * time.Second}
 		in.Prefetch()
 		go w.Poll(ctx)
+		go sweepWorktrees(ctx, stores, ag)
 		go func() {
 			<-ctx.Done()
 			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -80,6 +81,23 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 			return err
 		}
 		return nil
+	}
+}
+
+// sweepEvery is how often the daemon looks for merged or closed PRs whose
+// agent worktree can go.
+const sweepEvery = 10 * time.Minute
+
+// sweepWorktrees removes the agent worktrees of merged and closed PRs, now
+// and every sweepEvery until ctx ends.
+func sweepWorktrees(ctx context.Context, stores *prs.Stores, ag *agents.Manager) {
+	for {
+		stores.SweepWorktrees(ctx, ag.Release)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(sweepEvery):
+		}
 	}
 }
 

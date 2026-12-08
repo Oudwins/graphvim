@@ -201,3 +201,17 @@ func (r Repo) Worktree(ctx context.Context, dir, oid string) error {
 	_, err := r.run(ctx, "worktree", "add", "--quiet", "--detach", dir, oid)
 	return err
 }
+
+// RemoveWorktree deletes dir, a worktree Worktree made, with whatever was
+// made in it, and lets its repository forget it.
+func RemoveWorktree(ctx context.Context, dir string) error {
+	common, err := Repo{Dir: dir}.read(ctx, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	_, err = Repo{Dir: strings.TrimSpace(string(common))}.run(ctx, "worktree", "prune")
+	return err
+}

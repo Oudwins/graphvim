@@ -549,7 +549,7 @@ export function Chat(props: {
 							<Show when={view().chat.session && !view().chat.workdir}>
 								<p class="gv-chat-note">
 									No checkout of this PR: the agent reads it through graphvim's
-									tools only. graphvim prepare --repo gives it the code.
+									tools only. The daemon's log says why the clone or fetch failed.
 								</p>
 							</Show>
 						</div>

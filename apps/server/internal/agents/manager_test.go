@@ -569,3 +569,32 @@ func TestMCPTokenAndShow(t *testing.T) {
 		t.Fatal("the closed session's token still names the PR")
 	}
 }
+
+// Release lets a PR's worktree go: not while a turn runs; after, it stops
+// the agent, the panel says it has no checkout, and the next message
+// starts another.
+func TestReleaseStopsAnIdleAgent(t *testing.T) {
+	claude := &fake.Harness{Script: func(p string) fake.Reply { return fake.Reply{Hold: strings.HasSuffix(p, "slow")} }}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
+	if !e.m.Release(pr) {
+		t.Fatal("a PR with no chat open is not released")
+	}
+	e.m.Send(pr, "slow", agents.TurnContext{})
+	e.wait(t, func([]agents.Event) bool { return len(claude.Prompts()) == 1 })
+	if e.m.Release(pr) {
+		t.Fatal("released while a turn runs")
+	}
+	e.m.Interrupt(pr)
+	e.wait(t, ended(1))
+	if !e.m.Release(pr) {
+		t.Fatal("an idle agent is not released")
+	}
+	if state, _ := e.m.State(pr); state.Workdir != "" {
+		t.Fatalf("workdir %q after the release", state.Workdir)
+	}
+	e.m.Send(pr, "fast", agents.TurnContext{})
+	e.wait(t, ended(2))
+	if n := len(claude.Starts()); n != 2 {
+		t.Fatalf("%d starts", n)
+	}
+}

@@ -710,3 +710,35 @@ func RepoOf(ctx context.Context, dir string) (owner, repo string, err error) {
 	}
 	return view.Owner.Login, view.Name, nil
 }
+
+// FetchState returns the PR's state: OPEN, CLOSED or MERGED.
+func FetchState(ctx context.Context, pr PR) (string, error) {
+	var res struct {
+		Repository struct {
+			PullRequest struct {
+				State string `json:"state"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := GraphQL(ctx, `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) { state } }
+}`, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
+		return "", err
+	}
+	return res.Repository.PullRequest.State, nil
+}
+
+// Clone clones github.com/owner/repo into dir with gh, so a private
+// repository takes the user's gh login, with no files checked out.
+func Clone(ctx context.Context, owner, repo, dir string) error {
+	if err := checkNames(owner, repo); err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "gh", "repo", "clone", owner+"/"+repo, dir, "--", "--no-checkout", "--quiet")
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("gh repo clone %s/%s: %w: %s", owner, repo, err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return nil
+}

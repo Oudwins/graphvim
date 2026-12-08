@@ -749,6 +749,28 @@ func (c *chat) closeSession() {
 	}()
 }
 
+// Release stops pr's agent so its worktree can be removed, and reports
+// whether it did: not while a turn runs or waits. The next message starts
+// another.
+func (m *Manager) Release(pr paths.PR) bool {
+	m.mu.Lock()
+	c, ok := m.chats[pr]
+	m.mu.Unlock()
+	if !ok {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.running != nil || len(c.queue) > 0 {
+		return false
+	}
+	c.closeSession()
+	if c.state.Workdir != "" {
+		c.setState(func(s *ChatState) { s.Workdir = "" })
+	}
+	return true
+}
+
 // Close stops every session.
 func (m *Manager) Close() {
 	m.mu.Lock()

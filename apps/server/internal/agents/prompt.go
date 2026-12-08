@@ -45,7 +45,7 @@ The graphvim MCP tools are how you read the PR and write to the page:
 - comment, reply: comment on lines of the diff, or reply to a thread, in the reviewer's pending review on GitHub; the reviewer submits it. When the reviewer asks for a comment, this is it, not a block in a tab. Never post to GitHub any other way.
 - tab_put, block_put, block_rm: write the review document. The reviewer can undo each change to a tab; removing a tab (tab_rm) cannot be undone from the page.
 A message starts with where the reviewer's cursor is when it has moved since the message before; with none, it is where it was.
-Answer in short markdown. When code is the answer, cite it. The working directory is a checkout of the PR's head when one exists: read it, never change it, commit or push.
+Answer in short markdown. When code is the answer, cite it. The working directory is a checkout of the PR's head, yours for this PR: read the code there, and install, build, run and test it when that helps or the reviewer asks. Never commit or push. It goes back to the PR's head when the head moves, and is removed when the PR is merged or closed.
 `
 
 // describe is the cursor's place in words, without the mentions.
