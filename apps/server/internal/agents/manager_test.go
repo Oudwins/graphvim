@@ -162,6 +162,31 @@ func TestTurnStreamsAndIsLogged(t *testing.T) {
 	}
 }
 
+func TestCursorIsSentWhenItMoves(t *testing.T) {
+	claude := &fake.Harness{Script: func(string) fake.Reply {
+		return fake.Reply{Events: fake.Text("a1", "ok")}
+	}}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
+	line10 := agents.TurnContext{Tab: "review", Path: "api/retry.go", Lines: []int{10, 10}}
+	line12 := agents.TurnContext{Tab: "review", Path: "api/retry.go", Lines: []int{12, 12}}
+	sends := []agents.TurnContext{line10, line10, {Tab: "review", Path: "api/retry.go", Lines: []int{10, 10}, Mentions: []string{"api/http.go"}}, line12}
+	for i, tc := range sends {
+		if err := e.m.Send(pr, "message", tc); err != nil {
+			t.Fatal(err)
+		}
+		e.wait(t, ended(i+1))
+	}
+	got := claude.Prompts()
+	for i, want := range []string{"[The reviewer's cursor: tab \"review\", api/retry.go:10]", "", "[The reviewer mentions: api/http.go]", "[The reviewer's cursor: tab \"review\", api/retry.go:12]"} {
+		if hasCursor := strings.Contains(got[i], "cursor:"); want == "" && hasCursor || want != "" && !strings.Contains(got[i], want) {
+			t.Errorf("prompt %d, want %q:\n%s", i, want, got[i])
+		}
+	}
+	if strings.Contains(got[2], "cursor:") {
+		t.Errorf("a mention sent the unmoved cursor again:\n%s", got[2])
+	}
+}
+
 func TestDeltasCoalesce(t *testing.T) {
 	claude := &fake.Harness{Script: func(string) fake.Reply {
 		return fake.Reply{Events: fake.Text("a1", "It retries.")[:3], Hold: true}

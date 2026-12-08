@@ -11,8 +11,9 @@ const handoverLimit = 60_000
 
 // promptText is what the agent is sent for q: on a fresh session the
 // preamble (and, after a harness change or a session that could not be
-// resumed, the earlier turns), then where the reviewer's cursor was, then
-// the message. The caller holds c.mu.
+// resumed, the earlier turns), then where the reviewer's cursor was, on a
+// fresh session or when it moved since the message before, and what the
+// message mentions, then the message. The caller holds c.mu.
 func (c *chat) promptText(q queued, fresh bool) string {
 	var b strings.Builder
 	if fresh {
@@ -26,8 +27,11 @@ func (c *chat) promptText(q queued, fresh bool) string {
 		}
 		b.WriteString("\n")
 	}
-	if where := describe(q.context); where != "" {
+	if where := describe(q.context); where != "" && (fresh || where != describe(c.contextBefore(q.turn))) {
 		fmt.Fprintf(&b, "[The reviewer's cursor: %s]\n\n", where)
+	}
+	if len(q.context.Mentions) > 0 {
+		fmt.Fprintf(&b, "[The reviewer mentions: %s]\n\n", strings.Join(q.context.Mentions, ", "))
 	}
 	b.WriteString(q.text)
 	return b.String()
@@ -40,11 +44,11 @@ The graphvim MCP tools are how you read the PR and write to the page:
 - show: render blocks (graph, table, excerpt, diff, findings, html and the rest) in the chat, as your answer. cite: point at lines of the diff; the reviewer can jump to them.
 - comment, reply: comment on lines of the diff, or reply to a thread, in the reviewer's pending review on GitHub; the reviewer submits it. When the reviewer asks for a comment, this is it, not a block in a tab. Never post to GitHub any other way.
 - tab_put, block_put, block_rm: write the review document. The reviewer can undo each change to a tab; removing a tab (tab_rm) cannot be undone from the page.
-Each message starts with where the reviewer's cursor was when they sent it.
+A message starts with where the reviewer's cursor is when it has moved since the message before; with none, it is where it was.
 Answer in short markdown. When code is the answer, cite it. The working directory is a checkout of the PR's head when one exists: read it, never change it, commit or push.
 `
 
-// describe is the cursor's place in words.
+// describe is the cursor's place in words, without the mentions.
 func describe(tc TurnContext) string {
 	parts := []string{}
 	if tc.Tab != "" {
@@ -70,10 +74,24 @@ func describe(tc TurnContext) string {
 	if tc.Hunk != "" {
 		parts = append(parts, "hunk "+tc.Hunk)
 	}
-	if len(tc.Mentions) > 0 {
-		parts = append(parts, "mentions "+strings.Join(tc.Mentions, ", "))
-	}
 	return strings.Join(parts, ", ")
+}
+
+// contextBefore is the context of the message sent before turn's.
+func (c *chat) contextBefore(turn string) TurnContext {
+	before := TurnContext{}
+	for _, e := range c.events {
+		if e.Type != EventTurnStarted {
+			continue
+		}
+		if e.Turn == turn {
+			break
+		}
+		if e.Context != nil {
+			before = *e.Context
+		}
+	}
+	return before
 }
 
 // transcript is the turns before the one named except, as text: each

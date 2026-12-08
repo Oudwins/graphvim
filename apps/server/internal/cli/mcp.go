@@ -133,7 +133,7 @@ func (a *app) mcpAnswer(pr, token string, msg rpcMessage) (any, *rpcError) {
 // of its guide, from the catalog.
 func mcpInstructions(pr string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "graphvim's review page for the pull request %s. Each message starts with where the reviewer's cursor was when they sent it. Read the PR with diff, doc and threads; answer in the chat with show (blocks) and cite (lines); comment on the PR with comment and reply, which go to the reviewer's pending review; write the review document with tab_put, block_put, block_rm and tab_rm. Every block is checked against the PR's diff; a refused one comes back as `path: message` lines to fix. Call guide with a type for its fields and JSON Schema before using it.\n\nBlock types:\n", pr)
+	fmt.Fprintf(&b, "graphvim's review page for the pull request %s. A message starts with where the reviewer's cursor is when it has moved since the message before. Read the PR with diff, doc and threads; answer in the chat with show (blocks) and cite (lines); comment on the PR with comment and reply, which go to the reviewer's pending review; write the review document with tab_put, block_put, block_rm and tab_rm. Every block is checked against the PR's diff; a refused one comes back as `path: message` lines to fix. Call guide with a type for its fields and JSON Schema before using it.\n\nBlock types:\n", pr)
 	for _, t := range catalog.Types() {
 		fmt.Fprintf(&b, "- %s: %s\n", t, guideSummary(catalog.Get(t).Guide))
 	}
