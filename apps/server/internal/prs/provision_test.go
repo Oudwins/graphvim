@@ -3,6 +3,7 @@ package prs_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"testing"
 	"time"
@@ -265,5 +266,63 @@ func TestRefreshMovesTheWorktree(t *testing.T) {
 	}
 	if head := worktreeHead(t, root); head != pushed {
 		t.Fatalf("worktree HEAD %s, want %s", head, pushed)
+	}
+}
+
+// PRs of other repositories are provisioned at once, each repository's
+// clone made once: a PR of a repository being cloned waits for it.
+func TestProvisionRepositoriesInParallel(t *testing.T) {
+	f := prstest.NewFixture(t)
+	same := paths.PR{Owner: "acme", Repo: "widgets", Number: 8}
+	other := paths.PR{Owner: "acme", Repo: "gadgets", Number: 9}
+	f.GitHub.Also = []paths.PR{same, other}
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	f.GitHub.BeforeClone = func(dir string) {
+		started <- dir
+		<-release
+	}
+	root := t.TempDir()
+	s := prs.New(root, f.GitHub.Reader())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		s.Provision(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	for _, pr := range []paths.PR{prstest.PR, same, other} {
+		if err := s.EnsureBase(ctx, pr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clones := map[string]bool{}
+	for range 2 {
+		select {
+		case dir := <-started:
+			clones[dir] = true
+		case <-time.After(10 * time.Second):
+			t.Fatalf("clones started together: %v", clones)
+		}
+	}
+	want := map[string]bool{filepath.Join(root, "acme", "widgets", "clone"): true, filepath.Join(root, "acme", "gadgets", "clone"): true}
+	if !maps.Equal(clones, want) {
+		t.Fatalf("clones %v, want %v", clones, want)
+	}
+	close(release)
+	deadline := time.Now().Add(10 * time.Second)
+	for _, pr := range []paths.PR{prstest.PR, same, other} {
+		for s.Checkout(pr).State != prs.CheckoutReady {
+			if time.Now().After(deadline) {
+				t.Fatalf("%v: %+v", pr, s.Checkout(pr))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if len(started) != 0 {
+		t.Fatalf("a repository was cloned twice: %s", <-started)
 	}
 }

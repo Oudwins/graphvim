@@ -60,9 +60,8 @@ type Stores struct {
 
 	mu   sync.Mutex
 	open map[paths.PR]*entry
-	// repos serialises what Worktree and Provision do in a repository
-	// (clone, fetch, worktree add), which PRs of one repository share.
-	repos sync.Mutex
+	// repos holds a lock per repository (see repoLock), guarded by mu.
+	repos map[string]*sync.Mutex
 	// status serialises each checkout status write with its announcement.
 	status sync.Mutex
 	// pending guards queue, the PRs waiting for Provision, and queued, the
@@ -95,7 +94,7 @@ type entry struct {
 }
 
 func New(root string, gh GitHub) *Stores {
-	return &Stores{Root: root, GitHub: gh, Now: time.Now, open: map[paths.PR]*entry{}, queued: map[paths.PR]bool{}, wake: make(chan struct{}, 1)}
+	return &Stores{Root: root, GitHub: gh, Now: time.Now, open: map[paths.PR]*entry{}, repos: map[string]*sync.Mutex{}, queued: map[paths.PR]bool{}, wake: make(chan struct{}, 1)}
 }
 
 // Has reports whether pr has a base (see doc.HasBase). It satisfies
@@ -783,12 +782,32 @@ func (s *Stores) Worktree(ctx context.Context, pr paths.PR) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s.repos.Lock()
-	defer s.repos.Unlock()
+	lock := s.repoLock(pr)
+	lock.Lock()
+	defer lock.Unlock()
 	if err := s.checkout(ctx, e, pr, base, nil); err != nil {
 		log.Printf("worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
 	}
 	return dir, nil
+}
+
+// repoKey names pr's repository in any letter case, as PR keys may.
+func repoKey(pr paths.PR) string {
+	return strings.ToLower(pr.Owner + "/" + pr.Repo)
+}
+
+// repoLock serialises what is done in pr's repository's checkout (clone,
+// fetch, diff, worktree add and remove), which its PRs share; PRs of other
+// repositories go on meanwhile.
+func (s *Stores) repoLock(pr paths.PR) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lock, ok := s.repos[repoKey(pr)]
+	if !ok {
+		lock = &sync.Mutex{}
+		s.repos[repoKey(pr)] = lock
+	}
+	return lock
 }
 
 // metaOf is what GitHub said of base's PR when base was built.
@@ -799,7 +818,7 @@ func metaOf(base doc.Base) github.Metadata {
 // repoFor is the checkout pr's worktree comes from: the one its base was
 // built through, else one another PR of its repository was, else the
 // daemon's own clone in the cache (<root>/<owner>/<repo>/clone), made the
-// first time, after calling cloning. The caller holds s.repos.
+// first time, after calling cloning. The caller holds pr's repoLock.
 func (s *Stores) repoFor(ctx context.Context, pr paths.PR, own string, meta github.Metadata, cloning func()) (git.Repo, error) {
 	dirs := []string{own}
 	prepared, err := s.List()
@@ -870,8 +889,9 @@ func (s *Stores) removeWorktree(ctx context.Context, pr paths.PR, dir string) er
 	defer release()
 	e.prepare.Lock()
 	defer e.prepare.Unlock()
-	s.repos.Lock()
-	defer s.repos.Unlock()
+	lock := s.repoLock(pr)
+	lock.Lock()
+	defer lock.Unlock()
 	if err := git.RemoveWorktree(ctx, dir); err != nil {
 		return err
 	}

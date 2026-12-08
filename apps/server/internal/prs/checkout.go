@@ -143,33 +143,54 @@ func (s *Stores) provisionLater(pr paths.PR, first bool) {
 	}
 }
 
-// Provision provisions the queued PRs one at a time, in the order they were
-// discovered (see provision), until ctx ends.
+// provisionAtOnce is how many PRs Provision works on at a time.
+const provisionAtOnce = 4
+
+// Provision provisions the queued PRs (see provision), up to
+// provisionAtOnce at a time and each of another repository, in the order
+// they were discovered, until ctx ends: the first PR whose repository has
+// none being provisioned goes next, so one large clone holds back only the
+// PRs of its repository.
 func (s *Stores) Provision(ctx context.Context) {
+	busy := map[string]bool{}
+	done := make(chan paths.PR)
+	running := 0
 	for {
 		s.pending.Lock()
+		i := -1
+		if running < provisionAtOnce && ctx.Err() == nil {
+			i = slices.IndexFunc(s.queue, func(pr paths.PR) bool { return !busy[repoKey(pr)] })
+		}
 		var pr paths.PR
-		next := len(s.queue) > 0
-		if next {
-			pr, s.queue = s.queue[0], s.queue[1:]
+		if i >= 0 {
+			pr = s.queue[i]
+			s.queue = slices.Delete(s.queue, i, i+1)
 		}
 		s.pending.Unlock()
-		if !next {
-			select {
-			case <-ctx.Done():
-				return
-			case <-s.wake:
-				continue
+		if i >= 0 {
+			running++
+			busy[repoKey(pr)] = true
+			go func() {
+				if err := s.provision(ctx, pr); err != nil {
+					log.Printf("provision %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+				}
+				s.pending.Lock()
+				delete(s.queued, pr)
+				s.pending.Unlock()
+				done <- pr
+			}()
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			for ; running > 0; running-- {
+				<-done
 			}
-		}
-		if err := s.provision(ctx, pr); err != nil {
-			log.Printf("provision %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
-		}
-		s.pending.Lock()
-		delete(s.queued, pr)
-		s.pending.Unlock()
-		if ctx.Err() != nil {
 			return
+		case <-s.wake:
+		case pr := <-done:
+			running--
+			delete(busy, repoKey(pr))
 		}
 	}
 }
@@ -197,8 +218,9 @@ func (s *Stores) provision(ctx context.Context, pr paths.PR) error {
 	if err != nil {
 		return err
 	}
-	s.repos.Lock()
-	defer s.repos.Unlock()
+	lock := s.repoLock(pr)
+	lock.Lock()
+	defer lock.Unlock()
 	return s.checkout(ctx, e, pr, base, func(repo git.Repo) (doc.Base, error) {
 		if base.Pr.RepoDir == repo.Dir && base.Pr.MergeBaseOid != "" {
 			return base, nil
@@ -218,7 +240,7 @@ func (s *Stores) provision(ctx context.Context, pr paths.PR) error {
 
 // checkout makes pr's worktree at the head of the base build returns
 // (base when build is nil) from repoFor's checkout, keeping pr's status
-// as it goes. The caller holds e.prepare and s.repos.
+// as it goes. The caller holds e.prepare and pr's repoLock.
 func (s *Stores) checkout(ctx context.Context, e *entry, pr paths.PR, base doc.Base, build func(git.Repo) (doc.Base, error)) error {
 	dir := filepath.Join(paths.PRDir(s.Root, pr), "worktree")
 	head := base.Pr.HeadOid

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,25 +80,29 @@ type GitHub struct {
 	DiffErr  error
 	State    string
 	CloneErr error
-	repo     string
+	// Also are PRs answered as PR is, with the same Meta and Diff.
+	Also []paths.PR
+	// BeforeClone, when set, runs as each clone starts, with its folder.
+	BeforeClone func(dir string)
+	repo        string
 }
 
 func (g *GitHub) Reader() prs.GitHub {
 	return prs.GitHub{
 		Metadata: func(_ context.Context, pr paths.PR) (github.Metadata, error) {
-			if pr != PR {
+			if pr != PR && !slices.Contains(g.Also, pr) {
 				return github.Metadata{}, fmt.Errorf("%w: GraphQL: Could not resolve to a PullRequest", github.ErrNotFound)
 			}
 			return g.Meta, nil
 		},
 		Diff: func(_ context.Context, pr paths.PR) (string, error) {
-			if pr != PR {
+			if pr != PR && !slices.Contains(g.Also, pr) {
 				return "", fmt.Errorf("%w: gh: Not Found (HTTP 404)", github.ErrNotFound)
 			}
 			return g.Diff, g.DiffErr
 		},
 		State: func(_ context.Context, pr paths.PR) (string, error) {
-			if pr != PR {
+			if pr != PR && !slices.Contains(g.Also, pr) {
 				return "", fmt.Errorf("%w: GraphQL: Could not resolve to a PullRequest", github.ErrNotFound)
 			}
 			if g.State == "" {
@@ -106,6 +111,9 @@ func (g *GitHub) Reader() prs.GitHub {
 			return g.State, nil
 		},
 		Clone: func(_ context.Context, owner, repo, dir string) error {
+			if g.BeforeClone != nil {
+				g.BeforeClone(dir)
+			}
 			if g.CloneErr != nil {
 				return g.CloneErr
 			}
