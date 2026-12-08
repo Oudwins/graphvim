@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -160,12 +162,27 @@ func TestChatEndToEnd(t *testing.T) {
 				call(10, "block_put", `{"tab":"flow","block":{"id":"lead","type":"prose","markdown":"lead"},"position":0}`),
 				call(11, "guide", `{"type":"prose"}`),
 				call(12, "nope", `{}`),
+				call(13, "comment", `{"path":"a.go","side":"RIGHT","lines":[2,3],"body":"Prefer a switch here."}`),
+				call(14, "comment", `{"path":"a.go","side":"RIGHT","lines":[3,3],"body":" "}`),
+				call(15, "reply", `{"thread":"PRRT_nope","body":"Agreed."}`),
 			)
 		}, Events: fake.Text("a1", "Done.")}
 	}}
 	restore := newHarness
 	newHarness = func(string, agents.HarnessConfig) agents.Harness { return h }
 	t.Cleanup(func() { newHarness = restore })
+
+	// gh answers every GraphQL request with a pending review, and keeps
+	// what it was sent.
+	bin := t.TempDir()
+	ghLog := filepath.Join(bin, "requests")
+	script := "#!/bin/sh\ncat >> \"$GV_GH_LOG\"\necho >> \"$GV_GH_LOG\"\n" +
+		`echo '{"data":{"repository":{"pullRequest":{"id":"PR_1","reviews":{"nodes":[{"id":"PRR_1"}]}}}}}'` + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GV_GH_LOG", ghLog)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	if code, body := c.page("POST", "/api/pr/acme/widgets/7/chat/turns", `{"text":"what does it do?","context":{"tab":"review","path":"a.go","side":"RIGHT","lines":[3,3]}}`); code != http.StatusAccepted {
 		t.Fatalf("send: %d %s", code, body)
@@ -174,7 +191,7 @@ func TestChatEndToEnd(t *testing.T) {
 
 	checks := map[int]string{
 		1:  "- prose: One short markdown section",
-		2:  "context diff doc threads guide show cite tab_put tab_rm block_put block_rm",
+		2:  "context diff doc threads guide show cite comment reply tab_put tab_rm block_put block_rm",
 		3:  `"path": "a.go"`,
 		4:  "h1 a.go @@",
 		5:  "shown in the chat",
@@ -185,11 +202,20 @@ func TestChatEndToEnd(t *testing.T) {
 		10: "lead prose",
 		11: "## JSON Schema",
 		12: "error: unknown tool nope",
+		13: "added to the reviewer's pending review",
+		14: "isError: refused; fix these and call it again:\nbody: body is empty",
+		15: `isError: refused; fix these and call it again:` + "\n" + `thread: not a thread of the PR: "PRRT_nope"`,
 	}
 	for id, want := range checks {
 		if !strings.Contains(answers[id], want) {
 			t.Errorf("answer %d lacks %q:\n%s", id, want, answers[id])
 		}
+	}
+
+	// The comment went to the pending review GitHub had, on the lines given.
+	sent, _ := os.ReadFile(ghLog)
+	if !strings.Contains(string(sent), `"body":"Prefer a switch here.","line":3,"path":"a.go","pullRequestReviewId":"PRR_1","side":"RIGHT","startLine":2,"startSide":"RIGHT"`) {
+		t.Fatalf("gh was sent:\n%s", sent)
 	}
 
 	kinds := []string{}

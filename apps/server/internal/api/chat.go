@@ -1,17 +1,21 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Oudwins/graphvim/apps/server/internal/agents"
 	"github.com/Oudwins/graphvim/apps/server/internal/catalog"
 	"github.com/Oudwins/graphvim/apps/server/internal/doc"
+	"github.com/Oudwins/graphvim/apps/server/internal/git"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/httpd"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
@@ -32,6 +36,8 @@ func registerChat(mux *http.ServeMux, h *handlers) {
 	mux.HandleFunc("GET /api/mcp/threads", h.mcpThreads)
 	mux.HandleFunc("POST /api/mcp/show", h.mcpShow)
 	mux.HandleFunc("POST /api/mcp/cite", h.mcpCite)
+	mux.HandleFunc("POST /api/mcp/comment", h.mcpComment)
+	mux.HandleFunc("POST /api/mcp/reply", h.mcpReply)
 }
 
 // Agents is GET /api/agents: the harnesses the config names, the default
@@ -259,14 +265,22 @@ func (h *handlers) mcpThreads(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	threads, err := h.threads(pr)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, threads)
+}
+
+func (h *handlers) threads(pr paths.PR) ([]github.Thread, error) {
 	live := github.Snapshot{Threads: []github.Thread{}}
 	if data, err := os.ReadFile(paths.Snapshot(h.d.PRs.Root, pr)); err == nil {
 		if err := json.Unmarshal(data, &live); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			return nil, err
 		}
 	}
-	writeJSON(w, http.StatusOK, live.Threads)
+	return live.Threads, nil
 }
 
 // ShowInput is the body of POST /api/mcp/show: blocks for the chat.
@@ -339,21 +353,9 @@ func (h *handlers) mcpCite(w http.ResponseWriter, r *http.Request) {
 	if gone(w, err) || failed(w, err) {
 		return
 	}
-	files := map[string]bool{}
-	for _, f := range snap.Files {
-		files[f.Path] = true
-	}
 	issues := catalog.Issues{}
 	for i, c := range in.Refs {
-		at := "refs[" + strconv.Itoa(i) + "]"
-		switch {
-		case !files[c.Path]:
-			issues = append(issues, catalog.Issue{Path: at + ".path", Message: "not a file the PR changes: " + c.Path})
-		case c.Side != "LEFT" && c.Side != "RIGHT":
-			issues = append(issues, catalog.Issue{Path: at + ".side", Message: `side is "RIGHT" (the new file) or "LEFT" (the old one)`})
-		case len(c.Lines) != 2 || c.Lines[0] < 1 || c.Lines[0] > c.Lines[1]:
-			issues = append(issues, catalog.Issue{Path: at + ".lines", Message: "lines is [start, end], from 1"})
-		}
+		issues = append(issues, checkCite(snap, "refs["+strconv.Itoa(i)+"].", c)...)
 	}
 	if len(in.Refs) == 0 {
 		issues = append(issues, catalog.Issue{Path: "refs", Message: "refs is empty"})
@@ -363,6 +365,129 @@ func (h *handlers) mcpCite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.show(w, pr, agents.Item{Kind: agents.KindCite, Refs: in.Refs})
+}
+
+// checkCite is what is wrong with c, a place in snap's files, its fields'
+// paths starting with at.
+func checkCite(snap doc.Snapshot, at string, c agents.Cite) catalog.Issues {
+	known := false
+	for _, f := range snap.Files {
+		known = known || f.Path == c.Path
+	}
+	switch {
+	case !known:
+		return catalog.Issues{{Path: at + "path", Message: "not a file the PR changes: " + c.Path}}
+	case c.Side != "LEFT" && c.Side != "RIGHT":
+		return catalog.Issues{{Path: at + "side", Message: `side is "RIGHT" (the new file) or "LEFT" (the old one)`}}
+	case len(c.Lines) != 2 || c.Lines[0] < 1 || c.Lines[0] > c.Lines[1]:
+		return catalog.Issues{{Path: at + "lines", Message: "lines is [start, end], from 1"}}
+	}
+	return nil
+}
+
+// CommentInput is the body of POST /api/mcp/comment: a comment on lines of
+// the diff, which starts a thread.
+type CommentInput struct {
+	agents.Cite
+	Body string `json:"body"`
+}
+
+// mcpComment adds a thread on the lines to the reviewer's pending review,
+// as the page's comment does, on the commit of the diff the agent read.
+func (h *handlers) mcpComment(w http.ResponseWriter, r *http.Request) {
+	pr, ok := h.mcpPR(w, r)
+	if !ok {
+		return
+	}
+	var in CommentInput
+	if err := decodeStrict(r.Body, &in); failed(w, err) {
+		return
+	}
+	snap, err := h.d.PRs.Snapshot(pr)
+	if gone(w, err) || failed(w, err) {
+		return
+	}
+	issues := checkCite(snap, "", in.Cite)
+	if len(issues) == 0 && git.RealPath(in.Path) != in.Path {
+		issues = catalog.Issues{{Path: "path", Message: "the name is shown escaped, and graphvim does not send escaped names to GitHub"}}
+	}
+	if strings.TrimSpace(in.Body) == "" {
+		issues = append(issues, catalog.Issue{Path: "body", Message: "body is empty"})
+	}
+	if len(issues) > 0 {
+		failed(w, issues)
+		return
+	}
+	thread := github.ThreadInput{Path: in.Path, Line: in.Lines[1], Side: in.Side, Body: in.Body}
+	if in.Lines[0] != in.Lines[1] {
+		thread.StartLine, thread.StartSide = &in.Lines[0], &in.Side
+	}
+	h.review(w, r, pr, func(ctx context.Context) error {
+		id, err := github.PendingReview(ctx, pr, snap.Pr.HeadOid)
+		if err != nil {
+			return err
+		}
+		return github.AddThread(ctx, id, thread)
+	})
+}
+
+// ReplyInput is the body of POST /api/mcp/reply: a reply to one of the
+// PR's review threads.
+type ReplyInput struct {
+	Thread string `json:"thread"`
+	Body   string `json:"body"`
+}
+
+// mcpReply adds the reply to the reviewer's pending review, as the page's
+// reply does.
+func (h *handlers) mcpReply(w http.ResponseWriter, r *http.Request) {
+	pr, ok := h.mcpPR(w, r)
+	if !ok {
+		return
+	}
+	var in ReplyInput
+	if err := decodeStrict(r.Body, &in); failed(w, err) {
+		return
+	}
+	snap, err := h.d.PRs.Snapshot(pr)
+	if gone(w, err) || failed(w, err) {
+		return
+	}
+	threads, err := h.threads(pr)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	issues := catalog.Issues{}
+	if !slices.ContainsFunc(threads, func(t github.Thread) bool { return t.ID == in.Thread }) {
+		issues = append(issues, catalog.Issue{Path: "thread", Message: fmt.Sprintf("not a thread of the PR: %q (threads lists them)", in.Thread)})
+	}
+	if strings.TrimSpace(in.Body) == "" {
+		issues = append(issues, catalog.Issue{Path: "body", Message: "body is empty"})
+	}
+	if len(issues) > 0 {
+		failed(w, issues)
+		return
+	}
+	h.review(w, r, pr, func(ctx context.Context) error {
+		id, err := github.PendingReview(ctx, pr, snap.Pr.HeadOid)
+		if err != nil {
+			return err
+		}
+		return github.AddReply(ctx, id, in.Thread, in.Body)
+	})
+}
+
+// review runs a write to the reviewer's pending review: 502 with GitHub's
+// refusal, else 204 and the PR read again, so open pages show it.
+func (h *handlers) review(w http.ResponseWriter, r *http.Request, pr paths.PR, write func(context.Context) error) {
+	if err := write(r.Context()); err != nil {
+		log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+	h.d.Watch.RefreshLater(pr)
 }
 
 func (h *handlers) show(w http.ResponseWriter, pr paths.PR, item agents.Item) {

@@ -133,7 +133,7 @@ func (a *app) mcpAnswer(pr, token string, msg rpcMessage) (any, *rpcError) {
 // of its guide, from the catalog.
 func mcpInstructions(pr string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "graphvim's review page for the pull request %s. Read it with context, diff, doc and threads; answer in the chat with show (blocks) and cite (lines); write the review document with tab_put, block_put, block_rm and tab_rm. Every block is checked against the PR's diff; a refused one comes back as `path: message` lines to fix. Call guide with a type for its fields and JSON Schema before using it.\n\nBlock types:\n", pr)
+	fmt.Fprintf(&b, "graphvim's review page for the pull request %s. Read it with context, diff, doc and threads; answer in the chat with show (blocks) and cite (lines); comment on the PR with comment and reply, which go to the reviewer's pending review; write the review document with tab_put, block_put, block_rm and tab_rm. Every block is checked against the PR's diff; a refused one comes back as `path: message` lines to fix. Call guide with a type for its fields and JSON Schema before using it.\n\nBlock types:\n", pr)
 	for _, t := range catalog.Types() {
 		fmt.Fprintf(&b, "- %s: %s\n", t, guideSummary(catalog.Get(t).Guide))
 	}
@@ -174,8 +174,9 @@ func (a *app) cli(stdin string, args ...string) (string, bool) {
 	return text, code != 0
 }
 
-// daemon sends one chat tool's request with the session's token.
-func (a *app) daemon(method, path, token string, body any) (string, bool) {
+// daemon sends one chat tool's request with the session's token; done is
+// the answer when the daemon's has no body.
+func (a *app) daemon(method, path, token string, body any, done string) (string, bool) {
 	c, err := a.ensure()
 	if err != nil {
 		return err.Error(), true
@@ -197,7 +198,7 @@ func (a *app) daemon(method, path, token string, body any) (string, bool) {
 		return err.Error(), true
 	}
 	if len(out) == 0 {
-		return "shown in the chat", false
+		return done, false
 	}
 	pretty, _ := json.MarshalIndent(out, "", "  ")
 	return string(pretty), false
@@ -243,13 +244,16 @@ var (
 	anyObj  = map[string]any{"type": "object"}
 )
 
+// pending is what comment and reply answer.
+const pending = "added to the reviewer's pending review; it reaches GitHub's PR page when they submit the review"
+
 var mcpTools = []mcpTool{
 	{
 		Name:        "context",
 		Description: "Where the reviewer's cursor was when they sent this message: the tab, the block, the file and lines or their visual selection, and what they mentioned with @.",
 		InputSchema: object(map[string]any{}),
 		run: func(a *app, _, token string, _ json.RawMessage) (string, bool) {
-			return a.daemon("GET", "/api/mcp/context", token, nil)
+			return a.daemon("GET", "/api/mcp/context", token, nil, "")
 		},
 	},
 	{
@@ -280,7 +284,7 @@ var mcpTools = []mcpTool{
 		Description: "The PR's review threads, with their comments, as the page last read them from GitHub.",
 		InputSchema: object(map[string]any{}),
 		run: func(a *app, _, token string, _ json.RawMessage) (string, bool) {
-			return a.daemon("GET", "/api/mcp/threads", token, nil)
+			return a.daemon("GET", "/api/mcp/threads", token, nil, "")
 		},
 	},
 	{
@@ -304,7 +308,7 @@ var mcpTools = []mcpTool{
 			return args(in, func(v struct {
 				Blocks []json.RawMessage `json:"blocks"`
 			}) (string, bool) {
-				return a.daemon("POST", "/api/mcp/show", token, v)
+				return a.daemon("POST", "/api/mcp/show", token, v, "shown in the chat")
 			})
 		},
 	},
@@ -317,7 +321,31 @@ var mcpTools = []mcpTool{
 		}, "path", "side", "lines")}}, "refs"),
 		run: func(a *app, _, token string, in json.RawMessage) (string, bool) {
 			return args(in, func(v api.CiteInput) (string, bool) {
-				return a.daemon("POST", "/api/mcp/cite", token, v)
+				return a.daemon("POST", "/api/mcp/cite", token, v, "shown in the chat")
+			})
+		},
+	},
+	{
+		Name:        "comment",
+		Description: `Comment on lines of the PR's diff: a new review thread in the reviewer's pending review on GitHub, as their own comment on the page would be. side is "RIGHT" (the new file) or "LEFT" (the old one), lines is [start, end]; body is markdown. The reviewer reads it on the page and submits the review.`,
+		InputSchema: object(map[string]any{
+			"path": str, "side": map[string]any{"type": "string", "enum": []string{"RIGHT", "LEFT"}},
+			"lines": map[string]any{"type": "array", "items": integer, "minItems": 2, "maxItems": 2},
+			"body":  str,
+		}, "path", "side", "lines", "body"),
+		run: func(a *app, _, token string, in json.RawMessage) (string, bool) {
+			return args(in, func(v api.CommentInput) (string, bool) {
+				return a.daemon("POST", "/api/mcp/comment", token, v, pending)
+			})
+		},
+	},
+	{
+		Name:        "reply",
+		Description: "Reply to a review thread (its id, from threads), in the reviewer's pending review on GitHub; body is markdown.",
+		InputSchema: object(map[string]any{"thread": str, "body": str}, "thread", "body"),
+		run: func(a *app, _, token string, in json.RawMessage) (string, bool) {
+			return args(in, func(v api.ReplyInput) (string, bool) {
+				return a.daemon("POST", "/api/mcp/reply", token, v, pending)
 			})
 		},
 	},
