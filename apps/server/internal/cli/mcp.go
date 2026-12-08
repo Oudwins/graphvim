@@ -20,7 +20,7 @@ import (
 // the session's token in its environment (GRAPHVIM_PR, GRAPHVIM_CHAT_TOKEN;
 // see newAgents). Reading tools and document writes run this CLI's own
 // commands, so the agent reads and writes what `graphvim diff`, `show` and
-// `tab put` would; the chat's tools (context, threads, show, cite) go to
+// `tab put` would; the chat's tools (threads, show, cite, comment, reply) go to
 // the daemon with the token, which names the PR.
 func setupMCP(fs *flag.FlagSet) func(*app, []string) error {
 	return func(a *app, pos []string) error {
@@ -133,7 +133,7 @@ func (a *app) mcpAnswer(pr, token string, msg rpcMessage) (any, *rpcError) {
 // of its guide, from the catalog.
 func mcpInstructions(pr string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "graphvim's review page for the pull request %s. Read it with context, diff, doc and threads; answer in the chat with show (blocks) and cite (lines); comment on the PR with comment and reply, which go to the reviewer's pending review; write the review document with tab_put, block_put, block_rm and tab_rm. Every block is checked against the PR's diff; a refused one comes back as `path: message` lines to fix. Call guide with a type for its fields and JSON Schema before using it.\n\nBlock types:\n", pr)
+	fmt.Fprintf(&b, "graphvim's review page for the pull request %s. Each message starts with where the reviewer's cursor was when they sent it. Read the PR with diff, doc and threads; answer in the chat with show (blocks) and cite (lines); comment on the PR with comment and reply, which go to the reviewer's pending review; write the review document with tab_put, block_put, block_rm and tab_rm. Every block is checked against the PR's diff; a refused one comes back as `path: message` lines to fix. Call guide with a type for its fields and JSON Schema before using it.\n\nBlock types:\n", pr)
 	for _, t := range catalog.Types() {
 		fmt.Fprintf(&b, "- %s: %s\n", t, guideSummary(catalog.Get(t).Guide))
 	}
@@ -248,14 +248,6 @@ var (
 const pending = "added to the reviewer's pending review; it reaches GitHub's PR page when they submit the review"
 
 var mcpTools = []mcpTool{
-	{
-		Name:        "context",
-		Description: "Where the reviewer's cursor was when they sent this message: the tab, the block, the file and lines or their visual selection, and what they mentioned with @.",
-		InputSchema: object(map[string]any{}),
-		run: func(a *app, _, token string, _ json.RawMessage) (string, bool) {
-			return a.daemon("GET", "/api/mcp/context", token, nil, "")
-		},
-	},
 	{
 		Name:        "diff",
 		Description: "The PR's hunks with old and new line numbers: every hunk, or the ids given (from doc or an earlier diff).",

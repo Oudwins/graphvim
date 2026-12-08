@@ -152,7 +152,6 @@ func TestChatEndToEnd(t *testing.T) {
 				`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
 				`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 				`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-				call(3, "context", `{}`),
 				call(4, "diff", `{"hunks":["h1"]}`),
 				call(5, "show", `{"blocks":[{"type":"prose","markdown":"The retry wraps send."}]}`),
 				call(6, "show", `{"blocks":[{"type":"findings","items":[{"title":"t","severity":"urgent","note":"n","refs":[{"hunk":"h9"}]}]}]}`),
@@ -191,8 +190,7 @@ func TestChatEndToEnd(t *testing.T) {
 
 	checks := map[int]string{
 		1:  "- prose: One short markdown section",
-		2:  "context diff doc threads guide show cite comment reply tab_put tab_rm block_put block_rm",
-		3:  `"path": "a.go"`,
+		2:  "diff doc threads guide show cite comment reply tab_put tab_rm block_put block_rm",
 		4:  "h1 a.go @@",
 		5:  "shown in the chat",
 		6:  "isError: refused; fix these and call it again:\nblocks[0].items[0].severity: string must be one of [high medium low]",
@@ -249,13 +247,13 @@ func TestChatEndToEnd(t *testing.T) {
 
 	// Another token, or none, reaches no chat.
 	for _, auth := range []string{"", "Bearer nope"} {
-		if code, _ := c.page("GET", "/api/mcp/context", "", "Authorization", auth); code != http.StatusForbidden {
-			t.Fatalf("context with %q: %d", auth, code)
+		if code, _ := c.page("GET", "/api/mcp/threads", "", "Authorization", auth); code != http.StatusForbidden {
+			t.Fatalf("threads with %q: %d", auth, code)
 		}
 	}
-	// Outside a turn the agent's context is refused.
-	if code, _ := c.page("GET", "/api/mcp/context", "", "Authorization", "Bearer "+harnessToken(t, h)); code != http.StatusConflict {
-		t.Fatalf("context outside a turn: %d", code)
+	// Outside a turn the agent shows nothing.
+	if code, _ := c.page("POST", "/api/mcp/show", `{"blocks":[{"type":"prose","markdown":"late"}]}`, "Authorization", "Bearer "+harnessToken(t, h)); code != http.StatusConflict {
+		t.Fatalf("show outside a turn: %d", code)
 	}
 
 	// The page's other chat routes.

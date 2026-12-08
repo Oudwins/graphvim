@@ -520,11 +520,6 @@ func TestMCPTokenAndShow(t *testing.T) {
 				shown <- errors.New("the session's token does not name its PR")
 				return
 			}
-			tc, err := e.m.Context(pr)
-			if err != nil || tc.Tab != "review" {
-				shown <- errors.New("no context")
-				return
-			}
 			shown <- e.m.Show(pr, agents.Item{Kind: agents.KindCite, Refs: []agents.Cite{{Path: "api/retry.go", Side: "RIGHT", Lines: []int{42, 42}}}})
 		}}
 	}}

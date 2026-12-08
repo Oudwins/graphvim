@@ -32,7 +32,6 @@ func registerChat(mux *http.ServeMux, h *handlers) {
 	mux.HandleFunc("PUT "+prPath+"/chat/pins/{tab}", h.pin)
 	// What the agent's graphvim MCP server asks: the PR is the one its
 	// session's token names.
-	mux.HandleFunc("GET /api/mcp/context", h.mcpContext)
 	mux.HandleFunc("GET /api/mcp/threads", h.mcpThreads)
 	mux.HandleFunc("POST /api/mcp/show", h.mcpShow)
 	mux.HandleFunc("POST /api/mcp/cite", h.mcpCite)
@@ -236,26 +235,6 @@ func (h *handlers) mcpPR(w http.ResponseWriter, r *http.Request) (paths.PR, bool
 	}
 	http.Error(w, "no agent session holds this token", http.StatusForbidden)
 	return paths.PR{}, false
-}
-
-// MCPContext is GET /api/mcp/context: the PR and where the reviewer's
-// cursor was when they sent the running turn.
-type MCPContext struct {
-	PR      paths.PR           `json:"pr"`
-	Context agents.TurnContext `json:"context"`
-}
-
-func (h *handlers) mcpContext(w http.ResponseWriter, r *http.Request) {
-	pr, ok := h.mcpPR(w, r)
-	if !ok {
-		return
-	}
-	tc, err := h.d.Agents.Context(pr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	writeJSON(w, http.StatusOK, MCPContext{PR: pr, Context: tc})
 }
 
 // mcpThreads answers the PR's review threads as the page last read them

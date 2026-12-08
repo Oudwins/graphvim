@@ -801,20 +801,6 @@ func (m *Manager) PROf(token string) (paths.PR, bool) {
 	return pr, ok
 }
 
-// Context is the running turn's context, or ErrNoTurn.
-func (m *Manager) Context(pr paths.PR) (TurnContext, error) {
-	c, err := m.get(pr)
-	if err != nil {
-		return TurnContext{}, err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.running == nil {
-		return TurnContext{}, ErrNoTurn
-	}
-	return c.running.context, nil
-}
-
 // Show adds an item to the running turn: blocks or citations the agent's
 // tools checked.
 func (m *Manager) Show(pr paths.PR, item Item) error {
