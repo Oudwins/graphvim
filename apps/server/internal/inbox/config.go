@@ -281,7 +281,7 @@ func approval(p github.InboxPR, viewer string) string {
 	}
 	states := []string{}
 	for _, r := range slices.Concat(p.Latest, p.Opinionated) {
-		if !r.Bot && r.By.Login != viewer && r.By.Login != p.Author.Login {
+		if !r.Bot && r.By.Login != "" && r.By.Login != viewer && r.By.Login != p.Author.Login {
 			states = append(states, standing(p, r.By.Login))
 		}
 	}
