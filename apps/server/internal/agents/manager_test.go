@@ -35,8 +35,8 @@ func newEnv(t *testing.T, dir string, h map[string]*fake.Harness) *env {
 			}}, nil
 		},
 		NewHarness: func(name string, _ agents.HarnessConfig) agents.Harness { return h[name] },
-		Workdir: func(context.Context, paths.PR) (string, bool, error) {
-			return filepath.Join(dir, "worktree"), true, nil
+		Workdir: func(context.Context, paths.PR) (string, error) {
+			return filepath.Join(dir, "worktree"), nil
 		},
 		MCP: func(_ paths.PR, token string) agents.MCPServer {
 			e.tokens = append(e.tokens, token)
@@ -406,7 +406,7 @@ func TestStopBeforeTheFirstPromptKeepsThePreamble(t *testing.T) {
 	e = newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
 	// The stop lands while the worktree is prepared for the first turn.
 	workdir := e.m.Workdir
-	e.m.Workdir = func(ctx context.Context, p paths.PR) (string, bool, error) {
+	e.m.Workdir = func(ctx context.Context, p paths.PR) (string, error) {
 		if len(claude.Starts()) == 0 {
 			e.m.Interrupt(pr)
 		}
@@ -571,8 +571,7 @@ func TestMCPTokenAndShow(t *testing.T) {
 }
 
 // Release lets a PR's worktree go: not while a turn runs; after, it stops
-// the agent, the panel says it has no checkout, and the next message
-// starts another.
+// the agent, and the next message starts another.
 func TestReleaseStopsAnIdleAgent(t *testing.T) {
 	claude := &fake.Harness{Script: func(p string) fake.Reply { return fake.Reply{Hold: strings.HasSuffix(p, "slow")} }}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
@@ -588,9 +587,6 @@ func TestReleaseStopsAnIdleAgent(t *testing.T) {
 	e.wait(t, ended(1))
 	if !e.m.Release(pr) {
 		t.Fatal("an idle agent is not released")
-	}
-	if state, _ := e.m.State(pr); state.Workdir != "" {
-		t.Fatalf("workdir %q after the release", state.Workdir)
 	}
 	e.m.Send(pr, "fast", agents.TurnContext{})
 	e.wait(t, ended(2))

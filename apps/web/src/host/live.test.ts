@@ -141,6 +141,15 @@ describe("the live host's PR", () => {
 		expect(host.storage.get("reviewed")).toEqual({ h1: false });
 	});
 
+	it("keeps the checkout status the stream gives, the newest", () => {
+		const { host } = setup();
+		expect(host.checkout?.()).toBeUndefined();
+		handlers.checkout({ state: "cloning", head: "abc" });
+		handlers.checkout({ state: "ready", head: "abc" });
+		flush();
+		expect(host.checkout?.()).toEqual({ state: "ready", head: "abc" });
+	});
+
 	it("reads no marks saved for the PR before it was built again from nothing", async () => {
 		const { host } = setup();
 		host.storage.set("reviewed", { h1: true });

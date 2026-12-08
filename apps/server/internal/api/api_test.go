@@ -269,3 +269,44 @@ func TestCancelledUploadIsNoFailure(t *testing.T) {
 		t.Fatalf("events %+v after a cancelled upload", events)
 	}
 }
+
+// The events stream starts with the PR's checkout status, and each change
+// after it follows as a "checkout" event.
+func TestEventsCarryTheCheckoutStatus(t *testing.T) {
+	m := watch.New(func(github.PR) string { return "" })
+	m.FetchSnapshot = func(ctx context.Context, _ github.PR) (github.Snapshot, error) {
+		<-ctx.Done()
+		return github.Snapshot{}, ctx.Err()
+	}
+	stores := prs.New(t.TempDir(), prs.GitHub{})
+	dir := t.TempDir()
+	in := inbox.New(t.Context(), filepath.Join(dir, "inbox.json"), filepath.Join(dir, "inbox-read.json"), filepath.Join(dir, "config.json"), nil, stores)
+	deps := Deps{Watch: m, Registry: fakeRegistry{ok: true}, PRs: stores, Inbox: in}
+	mux := http.NewServeMux()
+	Register(mux, deps)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/pr/acme/widgets/42/events", nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	read := func(want string) {
+		t.Helper()
+		var got strings.Builder
+		buf := make([]byte, 512)
+		for !strings.Contains(got.String(), want) {
+			n, err := res.Body.Read(buf)
+			if err != nil {
+				t.Fatalf("read %q, want %q: %v", got.String(), want, err)
+			}
+			got.Write(buf[:n])
+		}
+	}
+	read("event: checkout\ndata: {\"state\":\"none\"}\n\n")
+	AnnounceCheckout(deps)(github.PR{Owner: "acme", Repo: "widgets", Number: 42}, prs.Checkout{State: prs.CheckoutReady, Head: "abc"})
+	read("event: checkout\ndata: {\"state\":\"ready\",\"head\":\"abc\"}\n\n")
+}

@@ -22,9 +22,9 @@ func TestWorktreeAtHead(t *testing.T) {
 	if _, _, err := s.Prepare(ctx, pr, f.Repo.Dir); err != nil {
 		t.Fatal(err)
 	}
-	dir, checkout, err := s.Worktree(ctx, pr)
-	if err != nil || !checkout {
-		t.Fatalf("worktree %q %v %v", dir, checkout, err)
+	dir, err := s.Worktree(ctx, pr)
+	if c := s.Checkout(pr); err != nil || c != (prs.Checkout{State: prs.CheckoutReady, Head: f.Head}) {
+		t.Fatalf("worktree %q %+v %v", dir, c, err)
 	}
 	wt := prstest.OpenRepo(t, dir)
 	if head := wt.Git("rev-parse", "HEAD"); head != f.Head {
@@ -36,7 +36,7 @@ func TestWorktreeAtHead(t *testing.T) {
 	}
 	wt.Git("checkout", "--quiet", "--detach", "--force", f.Base)
 	os.WriteFile(filepath.Join(dir, "a.go"), []byte("scribbled"), 0o644)
-	if _, _, err := s.Worktree(ctx, pr); err != nil {
+	if _, err := s.Worktree(ctx, pr); err != nil {
 		t.Fatal(err)
 	}
 	if head := wt.Git("rev-parse", "HEAD"); head != f.Head {
@@ -49,8 +49,8 @@ func TestWorktreeAtHead(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, checkout, err := s.Worktree(ctx, pr); err != nil || !checkout {
-		t.Fatalf("again: %v %v", checkout, err)
+	if _, err := s.Worktree(ctx, pr); err != nil || s.Checkout(pr).State != prs.CheckoutReady {
+		t.Fatalf("again: %+v %v", s.Checkout(pr), err)
 	}
 }
 
@@ -64,9 +64,9 @@ func TestWorktreeFromClone(t *testing.T) {
 	if err := s.EnsureBase(ctx, prstest.PR); err != nil {
 		t.Fatal(err)
 	}
-	dir, checkout, err := s.Worktree(ctx, prstest.PR)
-	if err != nil || !checkout {
-		t.Fatalf("worktree %q %v %v", dir, checkout, err)
+	dir, err := s.Worktree(ctx, prstest.PR)
+	if err != nil || s.Checkout(prstest.PR).State != prs.CheckoutReady {
+		t.Fatalf("worktree %q %+v %v", dir, s.Checkout(prstest.PR), err)
 	}
 	if head := prstest.OpenRepo(t, dir).Git("rev-parse", "HEAD"); head != f.Head {
 		t.Fatalf("worktree HEAD %s, want %s", head, f.Head)
@@ -77,8 +77,8 @@ func TestWorktreeFromClone(t *testing.T) {
 	}
 	// The clone is not made again.
 	f.GitHub.CloneErr = errors.New("cloned twice")
-	if _, checkout, err := s.Worktree(ctx, prstest.PR); err != nil || !checkout {
-		t.Fatalf("again: %v %v", checkout, err)
+	if _, err := s.Worktree(ctx, prstest.PR); err != nil || s.Checkout(prstest.PR).State != prs.CheckoutReady {
+		t.Fatalf("again: %+v %v", s.Checkout(prstest.PR), err)
 	}
 }
 
@@ -91,9 +91,10 @@ func TestWorktreeWithoutCheckout(t *testing.T) {
 	if err := s.EnsureBase(ctx, prstest.PR); err != nil {
 		t.Fatal(err)
 	}
-	dir, checkout, err := s.Worktree(ctx, prstest.PR)
-	if err != nil || checkout {
-		t.Fatalf("worktree %q %v %v", dir, checkout, err)
+	dir, err := s.Worktree(ctx, prstest.PR)
+	want := prs.Checkout{State: prs.CheckoutFailed, Head: f.Head, Error: "gh: not signed in"}
+	if c := s.Checkout(prstest.PR); err != nil || c != want {
+		t.Fatalf("worktree %q %+v %v", dir, c, err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("%s is not empty", dir)
@@ -109,7 +110,7 @@ func TestSweepWorktrees(t *testing.T) {
 	if _, _, err := s.Prepare(ctx, prstest.PR, f.Repo.Dir); err != nil {
 		t.Fatal(err)
 	}
-	dir, _, err := s.Worktree(ctx, prstest.PR)
+	dir, err := s.Worktree(ctx, prstest.PR)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +129,9 @@ func TestSweepWorktrees(t *testing.T) {
 	s.SweepWorktrees(ctx, release)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("a merged PR's worktree is still there: %v", err)
+	}
+	if c := s.Checkout(prstest.PR); c.State != prs.CheckoutRemoved {
+		t.Fatalf("status %+v", c)
 	}
 	if list := f.Repo.Git("worktree", "list"); strings.Contains(list, dir) {
 		t.Fatalf("the checkout still lists it: %s", list)

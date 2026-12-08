@@ -3,6 +3,7 @@ import type {
 	AddCommentInput,
 	AddReplyInput,
 	AddThreadInput,
+	Checkout,
 	Live,
 	ResolveThreadInput,
 	Snapshot,
@@ -88,6 +89,10 @@ export type Host = {
 	// Live GitHub state; undefined until the first one arrives, or forever
 	// in an exported file.
 	live(): Live | undefined;
+	// The daemon's checkout of the PR, which excerpts and the agent's
+	// worktree need; undefined until the daemon says, or forever in an
+	// exported file.
+	checkout?(): Checkout | undefined;
 	connection(): ConnectionState;
 	engines: Engines;
 	storage: Storage;

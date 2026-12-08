@@ -44,6 +44,11 @@ export function Chat(props: {
 	let aside: HTMLElement | undefined;
 	const bindings = () => props.bindings ?? CHAT_BINDINGS;
 	const view = () => props.host.view();
+	// The agent then works through graphvim's tools alone.
+	const failedCheckout = () => {
+		const checkout = props.page.checkout?.();
+		return checkout?.state === "failed" ? checkout : undefined;
+	};
 
 	const focusComposer = () => requestAnimationFrame(() => composer?.focus());
 	// Scrolls the log half its height for chat.scrollDown and chat.scrollUp,
@@ -546,11 +551,13 @@ export function Chat(props: {
 									)}
 								</For>
 							</Show>
-							<Show when={view().chat.session && !view().chat.workdir}>
-								<p class="gv-chat-note">
-									No checkout of this PR: the agent reads it through graphvim's
-									tools only. The daemon's log says why the clone or fetch failed.
-								</p>
+							<Show when={failedCheckout()}>
+								{(checkout) => (
+									<p class="gv-chat-note">
+										No checkout of this PR ({checkout().error}): the agent reads
+										it through graphvim's tools only.
+									</p>
+								)}
 							</Show>
 						</div>
 					</div>

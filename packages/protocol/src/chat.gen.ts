@@ -23,7 +23,6 @@ export type ChatState = {
   models?: ChatModel[];
   status: "idle" | "running" | "failed";
   session?: string;
-  workdir?: string;
 };
 
 export type ChatModel = {

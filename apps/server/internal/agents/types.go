@@ -91,16 +91,13 @@ type Event struct {
 // the config's harnesses, Model one of Models (empty: the harness's
 // default). Models is what the harness offered when its session started.
 // Session is the harness's own id for the conversation, used to resume it
-// after a restart; empty until a session started. Workdir says where the
-// agent works: the review worktree at the PR's head, or empty when the PR
-// was opened without a checkout.
+// after a restart; empty until a session started.
 type ChatState struct {
 	Harness string  `json:"harness"`
 	Model   string  `json:"model,omitempty"`
 	Models  []Model `json:"models,omitempty"`
 	Status  string  `json:"status"`
 	Session string  `json:"session,omitempty"`
-	Workdir string  `json:"workdir,omitempty"`
 }
 
 // Model is one model a harness offers.

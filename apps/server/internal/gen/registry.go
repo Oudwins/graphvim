@@ -59,6 +59,9 @@ var (
 	baseEventSchema = z.Struct(z.Shape{
 		"diff": z.String().OneOf([]string{prs.DiffNew, prs.DiffChanged}),
 	})
+	checkoutSchema = z.Struct(z.Shape{
+		"state": z.String().OneOf([]string{prs.CheckoutNone, prs.CheckoutQueued, prs.CheckoutCloning, prs.CheckoutFetching, prs.CheckoutReady, prs.CheckoutFailed, prs.CheckoutRemoved}),
+	})
 )
 
 // Schemas for the inbox enums.
@@ -149,6 +152,8 @@ func DefaultRegistry() *Registry {
 	reg.Register("Issue", "api", reflect.TypeOf(catalog.Issue{}), nil)
 	reg.Register("DocEvent", "api", reflect.TypeOf(api.DocEvent{}), nil)
 	reg.Register("BaseEvent", "api", reflect.TypeOf(api.BaseEvent{}), baseEventSchema)
+	// The SSE "checkout" event: the PR's checkout status.
+	reg.Register("Checkout", "api", reflect.TypeOf(prs.Checkout{}), checkoutSchema)
 
 	// The page's view state: in the document (Snapshot.view), the "view" SSE
 	// event, and the body of PATCH .../view.

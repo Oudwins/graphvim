@@ -157,6 +157,20 @@ func Announce(d Deps) func(github.PR, doc.Snapshot, prs.Diff, error) {
 	}
 }
 
+// AnnounceCheckout returns the prs.Stores AnnounceCheckout hook: each
+// change to a PR's checkout status goes to its open pages as a "checkout"
+// event, as the events stream starts with it.
+func AnnounceCheckout(d Deps) func(github.PR, prs.Checkout) {
+	return func(pr github.PR, c prs.Checkout) {
+		d.Watch.Broadcast(pr, watch.Event{Name: "checkout", Data: checkoutEvent(c)})
+	}
+}
+
+func checkoutEvent(c prs.Checkout) []byte {
+	data, _ := json.Marshal(c)
+	return data
+}
+
 // RefreshBase returns the watch.Manager AfterRefresh hook: when the live
 // head, base branch or base commit is not the stored base's (see
 // prs.Stores.Refresh), it rebuilds the base, which is announced like a

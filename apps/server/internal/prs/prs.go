@@ -54,12 +54,23 @@ type Stores struct {
 	// be read. It runs under the PR's events lock, so announcements leave in
 	// the order the changes happened; it must not block.
 	Announce func(pr paths.PR, snap doc.Snapshot, diff Diff, err error)
+	// AnnounceCheckout, when set, is told every change to a PR's checkout
+	// status (see Checkout), in order; it must not block.
+	AnnounceCheckout func(pr paths.PR, c Checkout)
 
 	mu   sync.Mutex
 	open map[paths.PR]*entry
-	// repos serialises what Worktree does in a repository (clone, fetch,
-	// worktree add), which PRs of one repository share.
+	// repos serialises what Worktree and Provision do in a repository
+	// (clone, fetch, worktree add), which PRs of one repository share.
 	repos sync.Mutex
+	// status serialises each checkout status write with its announcement.
+	status sync.Mutex
+	// pending guards queue, the PRs waiting for Provision, and queued, the
+	// PRs waiting or being provisioned; wake tells Provision of a new one.
+	pending sync.Mutex
+	queue   []paths.PR
+	queued  map[paths.PR]bool
+	wake    chan struct{}
 }
 
 type entry struct {
@@ -84,7 +95,7 @@ type entry struct {
 }
 
 func New(root string, gh GitHub) *Stores {
-	return &Stores{Root: root, GitHub: gh, Now: time.Now, open: map[paths.PR]*entry{}}
+	return &Stores{Root: root, GitHub: gh, Now: time.Now, open: map[paths.PR]*entry{}, queued: map[paths.PR]bool{}, wake: make(chan struct{}, 1)}
 }
 
 // Has reports whether pr has a base (see doc.HasBase). It satisfies
@@ -308,10 +319,19 @@ func (s *Stores) prepare(ctx context.Context, e *entry, pr paths.PR, repoDir str
 
 // EnsureBase builds the PR's base from GitHub alone when it has none: its
 // metadata and GitHub's diff, with no checkout (RepoDir and MergeBaseOid stay
-// empty, so excerpts cannot be read). A base that exists, or that a prepare
-// running meanwhile stores, is left as it is. Fails when GitHub refuses the
-// diff.
+// empty, so excerpts cannot be read until Provision built it again through
+// one). A base that exists, or that a prepare running meanwhile stores, is
+// left as it is. Either way the PR is queued for Provision, ahead of the
+// PRs the inbox listed (see provisionLater). Fails when GitHub refuses the diff.
 func (s *Stores) EnsureBase(ctx context.Context, pr paths.PR) error {
+	if err := s.ensureBase(ctx, pr); err != nil {
+		return err
+	}
+	s.provisionLater(pr, true)
+	return nil
+}
+
+func (s *Stores) ensureBase(ctx context.Context, pr paths.PR) error {
 	if s.Has(pr) {
 		return nil
 	}
@@ -335,8 +355,17 @@ func (s *Stores) EnsureBase(ctx context.Context, pr paths.PR) error {
 // tabs: a new diff would mark them stale, which the inbox shows, so a PR
 // with tabs is left to its page's refresh. A PR whose stored base matches
 // costs no GitHub call. A rebuild keeps the base's checkout, which Refresh
-// tries again.
+// and Provision try again. The PR is then queued for Provision (see
+// provisionLater).
 func (s *Stores) Prefetch(ctx context.Context, pr paths.PR, head, baseRefName string) error {
+	if err := s.prefetch(ctx, pr, head, baseRefName); err != nil {
+		return err
+	}
+	s.provisionLater(pr, false)
+	return nil
+}
+
+func (s *Stores) prefetch(ctx context.Context, pr paths.PR, head, baseRefName string) error {
 	e, release, err := s.acquire(pr)
 	if err != nil {
 		return err
@@ -427,8 +456,20 @@ const checkoutRetry = 5 * time.Minute
 // live's Info (the title, description and names GitHub changes without a
 // commit) is not the
 // stored one, it replaces it in the stored base, which is announced like an
-// unchanged diff. ok is false when nothing was stored.
+// unchanged diff. ok is false when nothing was stored. When something was,
+// the PR is queued for Provision (see provisionLater), which moves its
+// worktree to a new head and builds the base through the checkout if this
+// could not.
 func (s *Stores) Refresh(ctx context.Context, pr paths.PR, live github.Snapshot) (diff Diff, ok bool, err error) {
+	diff, ok, err = s.refresh(ctx, pr, live)
+	// A page follows a refreshed PR.
+	if ok {
+		s.provisionLater(pr, true)
+	}
+	return diff, ok, err
+}
+
+func (s *Stores) refresh(ctx context.Context, pr paths.PR, live github.Snapshot) (diff Diff, ok bool, err error) {
 	if live.HeadOid == "" || !s.Has(pr) {
 		return "", false, nil
 	}
@@ -721,48 +762,45 @@ func fetchSources(ctx context.Context, repo git.Repo, pr paths.PR, meta github.M
 }
 
 // Worktree is where pr's agent works: <pr folder>/worktree, a git worktree
-// at the PR's head (checkout is then true) of a checkout of its repository
-// (see repoFor), fetching the head when the checkout lacks it. When there is
-// no checkout or the head cannot be had, it is an empty folder, so the agent
-// works through the graphvim tools alone.
-func (s *Stores) Worktree(ctx context.Context, pr paths.PR) (dir string, checkout bool, err error) {
+// at the base's head of a checkout of its repository (see repoFor),
+// fetching the head when the checkout lacks it, which pr's checkout status
+// tells (see Checkout). When there is no checkout or the head cannot be
+// had, it is an empty folder, so the agent works through the graphvim tools
+// alone, and the status says why.
+func (s *Stores) Worktree(ctx context.Context, pr paths.PR) (string, error) {
 	e, release, err := s.acquire(pr)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	defer release()
 	e.prepare.Lock()
 	defer e.prepare.Unlock()
-	dir = filepath.Join(paths.PRDir(s.Root, pr), "worktree")
+	dir := filepath.Join(paths.PRDir(s.Root, pr), "worktree")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", false, err
+		return "", err
 	}
 	base, err := e.store.Base()
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	s.repos.Lock()
 	defer s.repos.Unlock()
-	meta := github.Metadata{Info: infoOf(base.Pr.SnapshotPr), BaseRefName: base.Pr.BaseRefName, BaseRefOid: base.Pr.BaseRefOid, HeadRefOid: base.Pr.HeadOid}
-	repo, err := s.repoFor(ctx, pr, base.Pr.RepoDir, meta)
-	if err == nil {
-		err = ensureCommits(ctx, repo, pr, meta)
-	}
-	if err == nil {
-		err = repo.Worktree(ctx, dir, base.Pr.HeadOid)
-	}
-	if err != nil {
+	if err := s.checkout(ctx, e, pr, base, nil); err != nil {
 		log.Printf("worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
-		return dir, false, nil
 	}
-	return dir, true, nil
+	return dir, nil
+}
+
+// metaOf is what GitHub said of base's PR when base was built.
+func metaOf(base doc.Base) github.Metadata {
+	return github.Metadata{Info: infoOf(base.Pr.SnapshotPr), BaseRefName: base.Pr.BaseRefName, BaseRefOid: base.Pr.BaseRefOid, HeadRefOid: base.Pr.HeadOid}
 }
 
 // repoFor is the checkout pr's worktree comes from: the one its base was
 // built through, else one another PR of its repository was, else the
 // daemon's own clone in the cache (<root>/<owner>/<repo>/clone), made the
-// first time. The caller holds s.repos.
-func (s *Stores) repoFor(ctx context.Context, pr paths.PR, own string, meta github.Metadata) (git.Repo, error) {
+// first time, after calling cloning. The caller holds s.repos.
+func (s *Stores) repoFor(ctx context.Context, pr paths.PR, own string, meta github.Metadata, cloning func()) (git.Repo, error) {
 	dirs := []string{own}
 	prepared, err := s.List()
 	if err != nil {
@@ -787,6 +825,7 @@ func (s *Stores) repoFor(ctx context.Context, pr paths.PR, own string, meta gith
 	if err := os.RemoveAll(clone); err != nil {
 		return git.Repo{}, err
 	}
+	cloning()
 	if err := s.GitHub.Clone(ctx, meta.Owner, meta.Repo, clone); err != nil {
 		return git.Repo{}, err
 	}
@@ -795,7 +834,8 @@ func (s *Stores) repoFor(ctx context.Context, pr paths.PR, own string, meta gith
 
 // SweepWorktrees removes the agent's worktree of every PR GitHub says is
 // merged or closed, with what was made in it, once release, told the PR,
-// says its agent let it go. A PR whose state cannot be read keeps it.
+// says its agent let it go; its status is then CheckoutRemoved, which
+// Provision leaves alone. A PR whose state cannot be read keeps it.
 func (s *Stores) SweepWorktrees(ctx context.Context, release func(paths.PR) bool) {
 	prepared, err := s.List()
 	if err != nil {
@@ -832,7 +872,11 @@ func (s *Stores) removeWorktree(ctx context.Context, pr paths.PR, dir string) er
 	defer e.prepare.Unlock()
 	s.repos.Lock()
 	defer s.repos.Unlock()
-	return git.RemoveWorktree(ctx, dir)
+	if err := git.RemoveWorktree(ctx, dir); err != nil {
+		return err
+	}
+	s.setCheckout(pr, Checkout{State: CheckoutRemoved})
+	return nil
 }
 
 // CheckBlocks validates blocks against pr's base (see doc.Store.CheckBlocks).

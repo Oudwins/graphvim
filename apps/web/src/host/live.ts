@@ -1,4 +1,4 @@
-import type { Live, Snapshot } from "@graphvim/protocol";
+import type { Checkout, Live, Snapshot } from "@graphvim/protocol";
 import type { ConnectionState, Host } from "@graphvim/review";
 import { createSignal } from "solid-js";
 import * as api from "../api/client.ts";
@@ -31,6 +31,7 @@ export function createLiveHost(
 	const pr = initial.pr.key;
 	const [snapshot, setSnapshot] = createSignal(withoutView(initial));
 	const [live, setLive] = createSignal<Live>();
+	const [checkout, setCheckout] = createSignal<Checkout>();
 	const [connection, setConnection] =
 		createSignal<ConnectionState>("connecting");
 	const failures = new Set<Parameters<NonNullable<Host["onFailure"]>>[0]>();
@@ -114,6 +115,7 @@ export function createLiveHost(
 			base: refetch,
 			view: view.receive,
 			failure: fail,
+			checkout: setCheckout,
 			connection: (state) => {
 				open = false;
 				stopRetry();
@@ -143,6 +145,7 @@ export function createLiveHost(
 	const host: Host = {
 		snapshot,
 		live,
+		checkout,
 		connection,
 		engines: liveEngines(),
 		storage: view.storage,

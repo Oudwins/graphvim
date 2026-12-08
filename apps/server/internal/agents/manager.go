@@ -36,9 +36,9 @@ type Manager struct {
 	Config func() (Config, error)
 	// NewHarness makes the harness a config entry names.
 	NewHarness func(name string, h HarnessConfig) Harness
-	// Workdir is the agent's working directory for the PR, and whether it
-	// is a checkout of the PR's head (see prs.Stores.Worktree).
-	Workdir func(ctx context.Context, pr paths.PR) (dir string, checkout bool, err error)
+	// Workdir is the agent's working directory for the PR, moved to the
+	// PR's head when it is a checkout of it (see prs.Stores.Worktree).
+	Workdir func(ctx context.Context, pr paths.PR) (dir string, err error)
 	// MCP is the graphvim MCP server a session of pr runs, holding token.
 	MCP func(pr paths.PR, token string) MCPServer
 	// IdleAfter stops a session nobody prompted for that long; it resumes
@@ -519,20 +519,10 @@ func (c *chat) prompt(ctx context.Context, r *running) error {
 
 // refreshWorkdir moves a running session's worktree to the PR's head, so
 // the agent reads the code its tools' diff is of; when the checkout lacks
-// the new head, the panel says the agent has none.
+// the new head, the PR's checkout status says so.
 func (c *chat) refreshWorkdir(ctx context.Context) {
-	dir, checkout, err := c.m.Workdir(ctx, c.pr)
-	if err != nil {
+	if _, err := c.m.Workdir(ctx, c.pr); err != nil {
 		log.Printf("worktree %s/%s#%d: %v", c.pr.Owner, c.pr.Repo, c.pr.Number, err)
-	}
-	workdir := ""
-	if checkout && err == nil {
-		workdir = dir
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if workdir != c.state.Workdir {
-		c.setState(func(s *ChatState) { s.Workdir = workdir })
 	}
 }
 
@@ -606,7 +596,7 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	if !ok {
 		return nil, fmt.Errorf("the harness %q is not in the config any more (config: %v)", state.Harness, cfg.Names())
 	}
-	dir, checkout, err := c.m.Workdir(ctx, c.pr)
+	dir, err := c.m.Workdir(ctx, c.pr)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the agent's working directory: %w", err)
 	}
@@ -634,14 +624,10 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.session, c.token, c.model = session, token, model
-	workdir := ""
-	if checkout {
-		workdir = dir
-	}
 	// A new session's id is kept once it had its first prompt (see
 	// prompt): resumed before that, it would not get the preamble.
 	c.setState(func(s *ChatState) {
-		s.Models, s.Workdir, s.Model = session.Models(), workdir, model
+		s.Models, s.Model = session.Models(), model
 		if session.Resumed() {
 			s.Session = session.ID()
 		}
@@ -765,9 +751,6 @@ func (m *Manager) Release(pr paths.PR) bool {
 		return false
 	}
 	c.closeSession()
-	if c.state.Workdir != "" {
-		c.setState(func(s *ChatState) { s.Workdir = "" })
-	}
 	return true
 }
 

@@ -33,7 +33,7 @@ func (s *source) Source(pr doc.Pr, side catalog.Side, path string) ([]string, er
 	}
 	switch {
 	case pr.RepoDir == "":
-		return nil, fmt.Errorf("no checkout: run graphvim prepare --repo <checkout>")
+		return nil, fmt.Errorf("no checkout yet: the daemon makes one in the background, as the page's status line shows, and graphvim prepare --repo <checkout> gives one now")
 	case pr.MergeBaseOid == "":
 		return nil, fmt.Errorf("the checkout %s does not have head %s yet (a refresh tries it again when the head moves or five minutes after the last try; graphvim prepare --repo %s retries now)", pr.RepoDir, pr.HeadOid, pr.RepoDir)
 	}

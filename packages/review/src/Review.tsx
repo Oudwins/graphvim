@@ -48,6 +48,22 @@ const connectionLabels = {
 	gone: () => "○ gone",
 };
 
+// The daemon's checkout of the PR, in the status line; "none" is not shown.
+const shownCheckout = (host: Host) => {
+	const checkout = host.checkout?.();
+	return checkout?.state === "none" ? undefined : checkout;
+};
+
+const checkoutLabels = {
+	none: "",
+	queued: "◌ checkout queued",
+	cloning: "◌ cloning",
+	fetching: "◌ fetching",
+	ready: "✓ checkout",
+	failed: "✕ no checkout",
+	removed: "○ checkout removed",
+};
+
 const reviewLabels = {
 	"": "Not reviewed",
 	APPROVED: "✓ Approved",
@@ -487,7 +503,24 @@ function Surface(props: {
 						host.snapshot().hunks,
 						review.isReviewed,
 					);
-					return `${done}/${total} reviewed`;
+					return (
+						<>
+							<Show when={shownCheckout(host)}>
+								{(c) => (
+									<span
+										class="gv-checkout"
+										data-state={c().state}
+										title={
+											c().error ?? `the checkout of ${c().head?.slice(0, 7)}`
+										}
+									>
+										{checkoutLabels[c().state]}
+									</span>
+								)}
+							</Show>
+							{`${done}/${total} reviewed`}
+						</>
+					);
 				}}
 			/>
 		</div>

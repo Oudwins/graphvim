@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { recipesSnapshot } from "./fixtures/blocks.ts";
 import { createFixtureHost, type FixtureOptions } from "./fixtures/host.ts";
 import { reviewKeys } from "./fixtures/keys.ts";
-import { live } from "./fixtures/live.ts";
+import { live, noCheckout } from "./fixtures/live.ts";
 import {
 	heavySnapshot,
 	historySnapshot,
@@ -44,6 +44,17 @@ export const Changed = story({
 // Ten tabs built from blocks: every block type in one document, with an
 // issue on the opening tab.
 export const Recipes = story({ snapshot: recipesSnapshot });
+
+// The daemon is cloning the PR's repository for its checkout.
+export const Checkout = story({
+	checkout: { state: "cloning", head: live.headOid },
+});
+
+// The daemon could not make the PR's checkout: the header says so, and why
+// on hover.
+export const CheckoutFailed = story({
+	checkout: { state: "failed", head: live.headOid, error: noCheckout },
+});
 
 // A large PR: 2,400 changed lines in the Review tab, to time switching tabs.
 export const Heavy = story({ snapshot: heavySnapshot });

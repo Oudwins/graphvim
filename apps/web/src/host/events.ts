@@ -1,4 +1,10 @@
-import type { BaseEvent, DocEvent, Live, View } from "@graphvim/protocol";
+import type {
+	BaseEvent,
+	Checkout,
+	DocEvent,
+	Live,
+	View,
+} from "@graphvim/protocol";
 import type { ConnectionState } from "@graphvim/review";
 
 type EventHandlers = {
@@ -8,6 +14,9 @@ type EventHandlers = {
 	// The page's view state, written by this page or another one.
 	view(view: View): void;
 	failure(message: string): void;
+	// The PR's checkout status: first when the stream opens, then at each
+	// change.
+	checkout(status: Checkout): void;
 	connection(state: Exclude<ConnectionState, "live" | "gone">): void;
 	// A stream opened: the first, or one after a drop, a failed attempt or
 	// a hidden period. Whatever was written before it is not replayed.
@@ -57,6 +66,7 @@ export function connectEvents(url: string, on: EventHandlers) {
 		listen(s, "base", on.base);
 		listen(s, "view", on.view);
 		listen(s, "failure", on.failure);
+		listen(s, "checkout", on.checkout);
 	};
 
 	const close = () => {

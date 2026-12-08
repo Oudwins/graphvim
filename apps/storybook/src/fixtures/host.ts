@@ -1,5 +1,12 @@
 import { createInlineEngines } from "@graphvim/engines/live";
-import type { Comment, Live, Snapshot, Thread, View } from "@graphvim/protocol";
+import type {
+	Checkout,
+	Comment,
+	Live,
+	Snapshot,
+	Thread,
+	View,
+} from "@graphvim/protocol";
 import {
 	type ConnectionState,
 	createViewStorage,
@@ -22,6 +29,8 @@ export type FixtureOptions = {
 	fail?: string;
 	// The config file's keys (see keys.ts).
 	keys?: Keymap;
+	// The daemon's checkout of the PR; absent: the daemon has not said.
+	checkout?: Checkout;
 };
 
 const engines = createInlineEngines();
@@ -101,6 +110,7 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 	return {
 		snapshot,
 		live,
+		checkout: () => options.checkout,
 		connection,
 		engines,
 		storage: storyStorage(options.snapshot ?? fixtureSnapshot),

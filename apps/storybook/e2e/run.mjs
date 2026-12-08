@@ -1280,6 +1280,24 @@ check("stale: the hidden tab cannot be reached", async () => {
 	eq(await count(".gv-palette-item"), 0, "not in the palette");
 });
 
+check(
+	"checkout: the status line says how far the daemon's checkout got",
+	async () => {
+		await page.open("review--default");
+		ok(!(await exists(".gv-checkout")), "nothing until the daemon says");
+		await page.open("review--checkout");
+		eq(await text(".gv-checkout"), "◌ cloning", "cloning");
+		await page.open("review--checkout-failed");
+		eq(await text(".gv-checkout"), "✕ no checkout", "failed");
+		ok(
+			(
+				await js(`document.querySelector(".gv-checkout").getAttribute("title")`)
+			).startsWith("gh repo clone acme/files"),
+			"why, on hover",
+		);
+	},
+);
+
 check("changed: the banner says the page has not caught up", async () => {
 	await page.open("review--changed");
 	ok(
@@ -1366,6 +1384,7 @@ for (const theme of ["light", "dark"])
 					["review--default", "<M-2>]u3jc"],
 					["review--tabs", "<M-2>g?"],
 					["review--recipes", "<M-k>"],
+					["review--checkout-failed", "<M-2>"],
 				]) {
 					await page.open(story, { theme });
 					await page.keys(keys);
@@ -2900,6 +2919,20 @@ check(
 		ok(!(await exists(".gv-chat")), "gc closes the chat");
 	},
 );
+
+check("chat: a failed checkout says the agent has none, and why", async () => {
+	await page.open("chat--default");
+	await page.keys("gc");
+	ok(!(await exists(".gv-chat-note")), "no note with no failure");
+	await page.open("chat--no-checkout");
+	await page.keys("gc");
+	ok(
+		(await text(".gv-chat-note")).startsWith(
+			"No checkout of this PR (gh repo clone acme/files",
+		),
+		"the note",
+	);
+});
 
 check("chat: ⌘K and the page's ⌘ keys work from the composer", async () => {
 	await page.open("chat--default");

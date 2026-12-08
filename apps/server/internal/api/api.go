@@ -109,6 +109,9 @@ func (h *handlers) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.d.Watch.RefreshLater(pr)
+	// Every change after it comes as a "checkout" event (see
+	// AnnounceCheckout).
+	sse.Send("checkout", checkoutEvent(h.d.PRs.Checkout(pr)))
 	for {
 		select {
 		case <-r.Context().Done():

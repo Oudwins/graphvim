@@ -32,6 +32,7 @@ func newHandler(port string, w *watch.Manager, stores *prs.Stores, in *inbox.Ser
 	api.Register(mux, deps)
 	w.AfterRefresh = api.RefreshBase(deps)
 	stores.Announce = api.Announce(deps)
+	stores.AnnounceCheckout = api.AnnounceCheckout(deps)
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", assets.Handler())
 	return httpd.Guard(httpd.AllowedHostsForPort(port), mux)
@@ -68,6 +69,7 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 		srv := &http.Server{Handler: newHandler(port, w, stores, in, ag), ReadHeaderTimeout: 10 * time.Second}
 		in.Prefetch()
 		go w.Poll(ctx)
+		go stores.Provision(ctx)
 		go sweepWorktrees(ctx, stores, ag)
 		go func() {
 			<-ctx.Done()

@@ -138,6 +138,12 @@ export type BaseEvent = {
   diff: "new" | "changed";
 };
 
+export type Checkout = {
+  state: "none" | "queued" | "cloning" | "fetching" | "ready" | "failed" | "removed";
+  head?: string;
+  error?: string;
+};
+
 export type ViewInput = {
   generation: string;
   reviewed?: { [key: string]: boolean };

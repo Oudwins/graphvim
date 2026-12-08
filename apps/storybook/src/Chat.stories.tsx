@@ -6,6 +6,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { recipesSnapshot } from "./fixtures/blocks.ts";
 import { createFixtureChat } from "./fixtures/chat.ts";
 import { createFixtureHost, type FixtureOptions } from "./fixtures/host.ts";
+import { live, noCheckout } from "./fixtures/live.ts";
 import { tabbedSnapshot } from "./fixtures/snapshot.ts";
 
 // The PR page with its agent chat, closed until gc (or gC) opens it; the
@@ -40,6 +41,14 @@ export default meta;
 
 // A new chat: type, Enter, and the script answers.
 export const Default = story();
+
+// The daemon could not make the PR's checkout: the panel says the agent
+// has none, and why.
+export const NoCheckout = story({
+	options: {
+		checkout: { state: "failed", head: live.headOid, error: noCheckout },
+	},
+});
 
 // A chat with answers already in it: text, a tool call, blocks and a
 // citation, as a reload replays them.
