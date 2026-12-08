@@ -77,7 +77,7 @@ func newTestCLI(t *testing.T) *testCLI {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
-	in := inbox.New(t.Context(), filepath.Join(cache, "inbox.json"), filepath.Join(cache, "inbox-read.json"), func(context.Context) (github.Inbox, error) {
+	in := inbox.New(t.Context(), filepath.Join(cache, "inbox.json"), filepath.Join(cache, "inbox-read.json"), filepath.Join(cache, "config.json"), func(context.Context) (github.Inbox, error) {
 		return github.Inbox{}, errors.New("offline")
 	}, stores)
 	srv.Config.Handler = newHandler(u.Port(), w, stores, in)

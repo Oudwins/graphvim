@@ -3,8 +3,9 @@ import { configureKeys } from "@graphvim/vim";
 import * as api from "./api/client.ts";
 import { DEFAULT_KEYS, PAGES } from "./keys.ts";
 
-// The settings a config file may have.
-const SETTINGS = ["keys", "files", "repos"];
+// The settings a config file may have. The daemon reads and checks "inbox"
+// (see GET /api/inbox).
+const SETTINGS = ["keys", "files", "repos", "inbox"];
 
 // What the config file sets: the keys every page runs, and the rules for
 // each PR's files, as the daemon read it when the app started (a reload

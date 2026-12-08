@@ -34,14 +34,43 @@ export const pr = (
 	...rest,
 });
 
+// The daemon's default sections.
+export const GROUPS: Omit<InboxGroup, "prs">[] = [
+	{
+		id: "attention",
+		name: "Needs your attention",
+		description:
+			"Your PRs that nobody has been asked to review yet, or where a reviewer has commented, approved or requested changes and has not been asked again.",
+	},
+	{
+		id: "requested",
+		name: "Review requested",
+		description:
+			"PRs by others where you are asked to review and have not reviewed since.",
+	},
+	{
+		id: "author",
+		name: "Waiting on author",
+		description:
+			"PRs by others where your latest review is a comment or requested changes, and you have not been asked again.",
+	},
+	{
+		id: "approved",
+		name: "Approved",
+		description:
+			"PRs by others that you have approved and that are still open.",
+	},
+];
+
 export const inbox = (
 	groups: Partial<Record<InboxGroup["id"], InboxPR[]>>,
 	rest: Partial<Inbox> = {},
 ): Inbox => ({
 	viewer,
-	groups: (["attention", "requested", "author", "approved"] as const).map(
-		(id) => ({ id, prs: (groups[id] ?? []).map((p) => ({ ...p, group: id })) }),
-	),
+	groups: GROUPS.map((group) => ({
+		...group,
+		prs: (groups[group.id] ?? []).map((p) => ({ ...p, group: group.id })),
+	})),
 	snoozed: [],
 	fetchedAt: "2026-12-03T14:00:00Z",
 	truncated: false,

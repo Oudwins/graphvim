@@ -96,8 +96,9 @@ func (s *Service) prepare(gh *github.Inbox) {
 		log.Printf("inbox: prepare the PRs: %v", err)
 		return
 	}
+	c, _ := LoadConfig(s.config)
 	for _, p := range gh.PRs {
-		pr := build(p, gh.Viewer.Login, "").pr
+		pr := build(p, gh.Viewer.Login, "", c).pr
 		heads[pr.Key] = p
 		if r := s.record(pr.Key, false); r != nil {
 			pr.Woke = r.Woke
@@ -115,7 +116,7 @@ func (s *Service) prepare(gh *github.Inbox) {
 	}
 	s.mu.Unlock()
 	list := []job{}
-	for _, g := range arrange(groups, snoozed) {
+	for _, g := range arrange(c.Sections, groups, snoozed) {
 		for _, pr := range g.PRs {
 			list = append(list, job{pr.Key, heads[pr.Key].HeadRefOid, heads[pr.Key].BaseRefName})
 		}

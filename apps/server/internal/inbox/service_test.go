@@ -44,7 +44,7 @@ type fake struct {
 func newFake(t *testing.T, file string, prs ...github.InboxPR) *fake {
 	t.Helper()
 	f := &fake{gh: github.Inbox{Viewer: rin, PRs: prs}, now: t0, docs: fakeDocs{}}
-	f.Service = New(t.Context(), file, savedFile(file), func(ctx context.Context) (github.Inbox, error) {
+	f.Service = New(t.Context(), file, savedFile(file), configFile(file), func(ctx context.Context) (github.Inbox, error) {
 		f.reads.Add(1)
 		if f.gate != nil {
 			<-f.gate
@@ -64,6 +64,10 @@ func newFake(t *testing.T, file string, prs ...github.InboxPR) *fake {
 }
 
 func savedFile(file string) string { return filepath.Join(filepath.Dir(file), "inbox-read.json") }
+
+// configFile is the config file beside file, which no test writes but
+// TestConfigSections.
+func configFile(file string) string { return filepath.Join(filepath.Dir(file), "config.json") }
 
 // read reads the inbox and waits for a read it started in the background.
 func (f *fake) read(t *testing.T, fresh bool) Inbox {
@@ -201,7 +205,7 @@ func TestSnoozeUntilATime(t *testing.T) {
 	}
 	in := f.read(t, false)
 	want(t, in, "attention: 1; requested:; author:; approved:; snoozed: 2z")
-	if s := in.Snoozed[0]; s.Group != GroupRequested || *s.Snooze != (Snooze{Kind: SnoozeTime, Until: "2026-03-02T10:00:00Z", At: "2026-03-02T09:00:00Z"}) || s.Woke != nil {
+	if s := in.Snoozed[0]; s.Group != "requested" || *s.Snooze != (Snooze{Kind: SnoozeTime, Until: "2026-03-02T10:00:00Z", At: "2026-03-02T09:00:00Z"}) || s.Woke != nil {
 		t.Fatalf("snoozed %+v %+v", s, s.Snooze)
 	}
 	// Once its time is up the PR is back and woke, also with GitHub out of

@@ -56,8 +56,6 @@ import {
 	ref,
 	reviewerShort,
 	reviewerTip,
-	SECTION_IDS,
-	SECTIONS,
 	type SectionId,
 	SIGN,
 	short,
@@ -258,8 +256,9 @@ export function Inbox(props: { host: InboxHost }) {
 		stop?.key ? byKey().get(stop.key) : undefined;
 	const sectionAt = (stop: Stop | null) => {
 		const id = stop?.el.getAttribute("data-section");
-		return SECTION_IDS.find((s) => s === id);
+		return shown().find((s) => s.id === id);
 	};
+	const sectionIds = () => shown().map((s) => s.id);
 	const withPr = (stop: Stop | null, run: (pr: InboxPR) => void) => {
 		const pr = prAt(stop);
 		if (!pr) return flash("Move to a PR first");
@@ -435,7 +434,7 @@ export function Inbox(props: { host: InboxHost }) {
 		wakeAll(items, (woke) => {
 			const [one] = woke;
 			return one && woke.length === 1
-				? `Woke ${ref(one)}: back in ${SECTIONS[one.group].name}`
+				? `Woke ${ref(one)}: back in ${shown().find((s) => s.id === one.group)?.name ?? one.group}`
 				: `Woke ${woke.length} PRs: ${names(woke)}`;
 		});
 	};
@@ -578,7 +577,7 @@ export function Inbox(props: { host: InboxHost }) {
 		if (cursor) last = { ...last, key: cursor };
 		rebuild();
 	};
-	const isFolded = (id: SectionId) => folds()[id] ?? false;
+	const isFolded = (id: SectionId) => folds()[id] === true;
 	const applyFilter = (text: string) => {
 		setFilter(text);
 		rebuild();
@@ -668,19 +667,20 @@ export function Inbox(props: { host: InboxHost }) {
 				),
 			),
 		"inbox.rule": ({ stop }) => {
-			const id = sectionAt(stop);
-			if (id) flash(`${SECTIONS[id].name}: ${SECTIONS[id].rule}`);
+			const section = sectionAt(stop);
+			if (section)
+				flash(section.rule ? `${section.name}: ${section.rule}` : section.name);
 		},
 		// In visual mode too: the selection keeps its rows still shown.
 		"inbox.fold": ({ stop }) => {
-			const id = sectionAt(stop);
+			const id = sectionAt(stop)?.id;
 			if (id) fold([id], !isFolded(id), `sec:${id}`);
 		},
 		"inbox.foldAll": ({ stop }) => {
-			const id = sectionAt(stop);
-			fold(SECTION_IDS, true, id && `sec:${id}`);
+			const id = sectionAt(stop)?.id;
+			fold(sectionIds(), true, id && `sec:${id}`);
 		},
-		"inbox.unfoldAll": () => fold(SECTION_IDS, false),
+		"inbox.unfoldAll": () => fold(sectionIds(), false),
 		// When every PR it acts on is snoozed, s wakes them.
 		"inbox.snooze": ({ stop }) =>
 			withPrs(stop, (prs) =>
@@ -927,11 +927,13 @@ export function Inbox(props: { host: InboxHost }) {
 					open={help}
 					onClose={() => setHelp(false)}
 				>
-					<HelpParts />
+					<HelpParts sections={shown()} />
 				</Help>
 			</Show>
 			<Prompt engine={engine} />
-			<KeysError text={host.keys?.error ?? ""} />
+			<KeysError
+				text={[host.keys?.error, data()?.configError].filter(Boolean).join(" ")}
+			/>
 			<Statusline
 				engine={engine}
 				left={() => (
@@ -941,12 +943,12 @@ export function Inbox(props: { host: InboxHost }) {
 				)}
 				where={(stop) => {
 					const pr = prAt(stop);
-					const id = sectionAt(stop);
+					const section = sectionAt(stop);
 					const at = `${stop.index + 1}/${engine.stops().length}`;
 					return pr
 						? `${ref(pr)} ${at}`
-						: id
-							? `${SECTIONS[id].name} ${at}`
+						: section
+							? `${section.name} ${at}`
 							: "";
 				}}
 				right={right}
@@ -1014,7 +1016,9 @@ function SectionView(props: {
 			>
 				<span>{props.folded ? "+" : "-"}</span>
 				<span class="h">
-					<span data-tip={SECTIONS[id()].rule}>{SECTIONS[id()].name}</span>
+					<span data-tip={props.section.rule || undefined}>
+						{props.section.name}
+					</span>
 					{` (${props.section.prs.length})${props.folded ? ` ${"·".repeat(40)}` : ""}`}
 				</span>
 			</div>
@@ -1237,7 +1241,7 @@ function Legend() {
 // The key list's own parts after the keys: the snooze line, filter words,
 // what each column's marks mean (the legend's texts) and the sections'
 // rules.
-function HelpParts() {
+function HelpParts(props: { sections: readonly Section[] }) {
 	// Keys in kbd; terms (filter words, column names) as plain text.
 	const rows = (items: readonly (readonly string[])[], keys = false) => (
 		<For each={items}>
@@ -1359,7 +1363,7 @@ function HelpParts() {
 				</>,
 			)}
 			<dt class="gv-help-group">Sections</dt>
-			<For each={Object.values(SECTIONS)}>
+			<For each={props.sections}>
 				{(section) => (
 					<div class="gv-help-row">
 						<dt class="gv-inbox-term">

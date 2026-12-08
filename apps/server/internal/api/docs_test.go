@@ -61,7 +61,7 @@ func newEnvIn(t *testing.T, cache string) *env {
 	w.DiffHash = func(context.Context, github.PR) (string, error) { return "", nil }
 	mux := http.NewServeMux()
 	gh := &fakeInbox{err: errors.New("offline")}
-	in := inbox.New(t.Context(), filepath.Join(cache, "inbox.json"), filepath.Join(cache, "inbox-read.json"), gh.fetch, stores)
+	in := inbox.New(t.Context(), filepath.Join(cache, "inbox.json"), filepath.Join(cache, "inbox-read.json"), filepath.Join(cache, "config.json"), gh.fetch, stores)
 	deps := api.Deps{Watch: w, Registry: stores, PRs: stores, Inbox: in, Version: "test"}
 	api.Register(mux, deps)
 	stores.Announce = api.Announce(deps)

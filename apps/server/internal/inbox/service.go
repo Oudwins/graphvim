@@ -52,9 +52,10 @@ type Docs interface {
 // Service keeps the last read of GitHub and the inbox's store, and composes
 // the two at each read.
 type Service struct {
-	file, saved string
-	fetch       func(context.Context) (github.Inbox, error)
-	docs        Docs
+	// config is the config file (see LoadConfig), read at every compose.
+	file, saved, config string
+	fetch               func(context.Context) (github.Inbox, error)
+	docs                Docs
 	// Now is the clock; tests replace it.
 	Now func() time.Time
 	// SetClosed closes a PR on GitHub by its node id, or reopens it
@@ -92,13 +93,14 @@ type closedPR struct {
 }
 
 // New keeps the store in file (see paths.Inbox) and the last good read of
-// GitHub in saved (see paths.InboxRead), and reads GitHub with fetch
+// GitHub in saved (see paths.InboxRead), takes its sections from the config
+// file config (see paths.Config), and reads GitHub with fetch
 // (github.FetchInbox). It starts from the read in saved, if any; a file that
 // cannot be read or parsed counts as no read, and is logged. Reads in the
 // background, and the preparing of the PRs of each good read (see prefetcher),
 // end with ctx.
-func New(ctx context.Context, file, saved string, fetch func(context.Context) (github.Inbox, error), docs Docs) *Service {
-	s := &Service{file: file, saved: saved, fetch: fetch, docs: docs, Now: time.Now, SetClosed: github.SetClosed, ctx: ctx, closed: map[paths.PR]closedPR{}}
+func New(ctx context.Context, file, saved, config string, fetch func(context.Context) (github.Inbox, error), docs Docs) *Service {
+	s := &Service{file: file, saved: saved, config: config, fetch: fetch, docs: docs, Now: time.Now, SetClosed: github.SetClosed, ctx: ctx, closed: map[paths.PR]closedPR{}}
 	s.prefetch = &prefetcher{ctx: ctx, docs: docs, parallel: PrefetchParallel, running: map[paths.PR]bool{}}
 	raw, err := os.ReadFile(saved)
 	var read savedRead
@@ -349,9 +351,13 @@ func (s *Service) compose(gh *github.Inbox, at time.Time, failure string, docs m
 		Viewer: gh.Viewer, Groups: []Group{}, Snoozed: []PR{},
 		FetchedAt: stamp(at), Truncated: gh.Truncated, Failure: failure,
 	}
+	c, err := LoadConfig(s.config)
+	if err != nil {
+		out.ConfigError = err.Error()
+	}
 	groups := map[string][]PR{}
 	for _, p := range gh.PRs {
-		v := build(p, gh.Viewer.Login, docs[paths.NewPR(p.Owner, p.Repo, p.Number)])
+		v := build(p, gh.Viewer.Login, docs[paths.NewPR(p.Owner, p.Repo, p.Number)], c)
 		pr := &v.pr
 		open[pr.Key] = true
 		r := s.record(pr.Key, !s.store.Started)
@@ -395,24 +401,24 @@ func (s *Service) compose(gh *github.Inbox, at time.Time, failure string, docs m
 			return Inbox{}, err
 		}
 	}
-	out.Groups = arrange(groups, out.Snoozed)
+	out.Groups = arrange(c.Sections, groups, out.Snoozed)
 	return out, nil
 }
 
-// arrange orders the PRs as the inbox shows them: groups in Groups order,
-// each with its woke PRs first, then the most recently updated; snoozed
-// (sorted in place) by when each snooze ends.
-func arrange(groups map[string][]PR, snoozed []PR) []Group {
+// arrange orders the PRs as the inbox shows them: groups in the order of
+// sections, each with its woke PRs first, then the most recently updated;
+// snoozed (sorted in place) by when each snooze ends.
+func arrange(sections []Section, groups map[string][]PR, snoozed []PR) []Group {
 	out := []Group{}
-	for _, id := range Groups {
-		prs := groups[id]
+	for _, sec := range sections {
+		prs := groups[sec.ID]
 		if prs == nil {
 			prs = []PR{}
 		}
 		slices.SortStableFunc(prs, func(a, b PR) int {
 			return cmp.Or(cmp.Compare(woke(b), woke(a)), cmp.Compare(b.UpdatedAt, a.UpdatedAt))
 		})
-		out = append(out, Group{ID: id, PRs: prs})
+		out = append(out, Group{ID: sec.ID, Name: sec.Name, Description: sec.Description, PRs: prs})
 	}
 	slices.SortStableFunc(snoozed, func(a, b PR) int {
 		return cmp.Or(cmp.Compare(wakeKey(a.Snooze), wakeKey(b.Snooze)), cmp.Compare(b.UpdatedAt, a.UpdatedAt))
@@ -507,8 +513,9 @@ func (s *Service) setSnooze(pr paths.PR, in SnoozeInput) error {
 	}
 	var found *view
 	if s.last != nil {
+		c, _ := LoadConfig(s.config)
 		for _, p := range s.last.PRs {
-			if v := build(p, s.last.Viewer.Login, ""); v.pr.Key == pr && v.pr.Group != "" {
+			if v := build(p, s.last.Viewer.Login, "", c); v.pr.Key == pr && v.pr.Group != "" {
 				found = &v
 			}
 		}
@@ -559,8 +566,9 @@ func (s *Service) Close(ctx context.Context, pr paths.PR) (Inbox, error) {
 	s.mu.Lock()
 	var found *github.InboxPR
 	if s.last != nil {
+		c, _ := LoadConfig(s.config)
 		for _, p := range s.last.PRs {
-			if v := build(p, s.last.Viewer.Login, ""); v.pr.Key == pr && v.pr.Group != "" {
+			if v := build(p, s.last.Viewer.Login, "", c); v.pr.Key == pr && v.pr.Group != "" {
 				found = &p
 			}
 		}

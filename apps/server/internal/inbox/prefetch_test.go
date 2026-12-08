@@ -169,7 +169,7 @@ func TestPrefetchStartsFromTheSavedReadAndEndsWithTheDaemon(t *testing.T) {
 	f.read(t, false)
 	ctx, stop := context.WithCancel(context.Background())
 	d := &prep{fakeDocs: fakeDocs{}, fail: map[int]int{}, gate: make(chan struct{})}
-	again := New(ctx, file, savedFile(file), nil, d)
+	again := New(ctx, file, savedFile(file), "", nil, d)
 	again.Prefetch()
 	waitFor(t, func() bool { return len(strings.Fields(d.took())) == 2 })
 	stop()

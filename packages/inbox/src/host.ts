@@ -1,7 +1,7 @@
 import type { Inbox, InboxPR, Person, SnoozeInput } from "@graphvim/protocol";
 import type { Keymap } from "@graphvim/vim";
 import { matches } from "./filter.ts";
-import type { SectionId } from "./text.ts";
+import { type SectionId, SNOOZED } from "./text.ts";
 
 // What the page keeps while the user is away on a PR's page: the cursor's
 // row, the folds and the filter.
@@ -41,16 +41,23 @@ export type InboxHost = {
 
 export const DEFAULT_VIEW: View = { folds: { snoozed: true }, filter: "" };
 
-// The sections as the buffer shows them: the daemon's four groups in its
-// order, then Snoozed, each holding the PRs that pass the filter, in the
-// daemon's order.
+// The sections as the buffer shows them: the daemon's groups in its order,
+// then Snoozed, each with its name and rule and holding the PRs that pass
+// the filter, in the daemon's order.
 export const sections = (inbox: Inbox, filter: string, viewer: Person) =>
 	[
-		...inbox.groups.map((group) => ({ id: group.id, prs: group.prs })),
-		{ id: "snoozed" as const, prs: inbox.snoozed },
-	].map(({ id, prs }) => ({
-		id,
-		prs: filter ? prs.filter((pr) => matches(pr, filter, viewer)) : prs,
+		...inbox.groups.map((group) => ({
+			id: group.id as SectionId,
+			name: group.name,
+			rule: group.description ?? "",
+			prs: group.prs,
+		})),
+		{ id: "snoozed" as SectionId, ...SNOOZED, prs: inbox.snoozed },
+	].map((section) => ({
+		...section,
+		prs: filter
+			? section.prs.filter((pr) => matches(pr, filter, viewer))
+			: section.prs,
 	}));
 
 export type Section = ReturnType<typeof sections>[number];

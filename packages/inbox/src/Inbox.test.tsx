@@ -330,7 +330,44 @@ describe("a PR", () => {
 		await mount(base());
 		await press("4jK");
 		expect(message()).toBe(
-			"Review requested: PRs by others where you are a requested reviewer.",
+			"Review requested: PRs by others where you are asked to review and have not reviewed since.",
+		);
+	});
+});
+
+describe("sections", () => {
+	it("are the daemon's, with its names, and Snoozed", async () => {
+		const mine = pr("api", 1, { group: "mine" });
+		const { root } = await mount({
+			...base(),
+			groups: [
+				{ id: "mine", name: "Mine", prs: [mine] },
+				{ id: "review", name: "To review", description: "Asked.", prs: [] },
+			],
+		});
+		const heads = [...root.querySelectorAll('[data-vim-stop="section"]')];
+		expect(heads.map((h) => h.getAttribute("data-section"))).toEqual([
+			"mine",
+			"review",
+			"snoozed",
+		]);
+		expect(heads.map((h) => h.querySelector(".h > span")?.textContent)).toEqual(
+			["Mine", "To review", "Snoozed"],
+		);
+		await press("gg");
+		await press("K");
+		expect(message()).toBe("Mine");
+		await press("]]K");
+		expect(message()).toBe("To review: Asked.");
+	});
+
+	it("say why the daemon left the config file's sections out", async () => {
+		await mount({
+			...base(),
+			configError: "config.json: inbox: sections: empty",
+		});
+		expect(document.querySelector(".gv-keys-error")?.textContent).toBe(
+			"config.json: inbox: sections: empty×",
 		);
 	});
 });
