@@ -2917,6 +2917,38 @@ check(
 );
 
 check(
+	"chat: it follows an answer as it streams, and sending goes back to the end",
+	async () => {
+		await page.open("chat--long");
+		await page.keys("gc");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		const log = `document.querySelector(".gv-chat-log")`;
+		const end = `${log}.scrollTop + ${log}.clientHeight >= ${log}.scrollHeight - 1`;
+		await page.waitFor(end);
+		const sendText = async (text) => {
+			const turns = await js(`document.querySelectorAll(".gv-chat-turn").length`);
+			await page.type(text);
+			await page.keys("<Enter>");
+			await chatAnswered(turns + 1);
+			// The last answer's blocks render a frame after it ends.
+			await page.waitFor(end, 1000).catch(() => {});
+		};
+		await sendText("show me a table and cite it");
+		ok(await js(end), "the answer's end shows");
+		await page.keys("<C-u>");
+		await page.waitFor(`!(${end})`);
+		await sendText("and the test file");
+		ok(await js(end), "sending from higher up goes back to the end");
+		await page.keys("<C-u>");
+		const top = await js(`${log}.scrollTop`);
+		await page.type("slow table");
+		ok(await js(`${log}.scrollTop === ${top}`), "typing does not move it");
+	},
+);
+
+check(
 	"chat: the page tells the agent what it shows, a graph's nodes too",
 	async () => {
 		await page.open("chat--recipes");

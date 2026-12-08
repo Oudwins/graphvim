@@ -325,6 +325,8 @@ export function Chat(props: {
 		if (mentions.length) context.mentions = mentions;
 		setNote("");
 		setDraft("");
+		pinned = true;
+		toEnd();
 		props.host.send(text, context).catch((err: unknown) => {
 			setDraft(text);
 			setNote(errorText(err));
@@ -438,16 +440,16 @@ export function Chat(props: {
 		bindings().find((b) => b.command === command)?.sequence ?? "";
 
 	// The log opens at its end and stays there while what it shows grows
-	// (new output, answers rendering late, the panel's width), unless
-	// scrolled away from it. `followed` is where following last put it: the
-	// scroll event that makes, which can arrive after the log grew again,
-	// leaves it following.
+	// (streamed output, answers rendering late, the panel's width). Only
+	// scrolling up leaves the end, since growth alone never moves the log up;
+	// scrolling back near the end, or sending, follows again.
 	let pinned = true;
-	let followed = -1;
+	let above = 0;
+	const toEnd = () => {
+		if (log) log.scrollTop = log.scrollHeight;
+	};
 	const follow = new ResizeObserver(() => {
-		if (!log || !pinned) return;
-		log.scrollTop = log.scrollHeight;
-		followed = log.scrollTop;
+		if (pinned) toEnd();
 	});
 
 	// Answers render with the review's views; the excerpts they show bring
@@ -512,8 +514,10 @@ export function Chat(props: {
 						}}
 						onScroll={(ev) => {
 							const el = ev.currentTarget;
-							if (el.scrollTop === followed) return;
-							pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+							if (el.scrollHeight - el.clientHeight - el.scrollTop <= 40)
+								pinned = true;
+							else if (el.scrollTop < above) pinned = false;
+							above = el.scrollTop;
 						}}
 					>
 						<div
