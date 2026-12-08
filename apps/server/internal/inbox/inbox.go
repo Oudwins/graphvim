@@ -23,8 +23,12 @@ import (
 // github.InboxPages). Failure is set when the last read of GitHub failed:
 // the rest is then the last good read's. Revalidating is set when a read of
 // GitHub runs in the background: GET /api/inbox?fresh=1 waits for it and
-// answers with its result.
+// answers with its result, and GET /api/inbox/events pushes it. Version
+// orders the inboxes a daemon answers and pushes: one with a higher version
+// is newer, and two with the same show the same read of GitHub. It starts
+// from the clock when the daemon starts, so it grows across restarts too.
 type Inbox struct {
+	Version      int64         `json:"version"`
 	Viewer       github.Person `json:"viewer"`
 	Groups       []Group       `json:"groups"`
 	Snoozed      []PR          `json:"snoozed"`

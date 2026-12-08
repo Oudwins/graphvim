@@ -8,7 +8,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"time"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/httpd"
 	"github.com/Oudwins/graphvim/apps/server/internal/inbox"
 	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 )
@@ -19,6 +21,56 @@ func registerInbox(mux *http.ServeMux, h *handlers) {
 	mux.HandleFunc("DELETE "+prPath+"/snooze", h.wake)
 	mux.HandleFunc("POST "+prPath+"/close", h.setClosed(true))
 	mux.HandleFunc("POST "+prPath+"/reopen", h.setClosed(false))
+	mux.HandleFunc("GET /api/inbox/events", h.inboxEvents)
+}
+
+// inboxEvents streams the inbox. It sends an "inbox" event at once with the
+// inbox as GET /api/inbox answers it, so GitHub is read again in the
+// background when the last read is old. It then sends the whole inbox again
+// after every change (see inbox.Service.Subscribe), and reads the inbox as
+// GET /api/inbox does every inbox.Reuse while open, so the list follows
+// GitHub and snoozes end on time. With no good read of GitHub to show, a
+// "failure" event carries why, as a JSON string.
+func (h *handlers) inboxEvents(w http.ResponseWriter, r *http.Request) {
+	changes, cancel := h.d.Inbox.Subscribe()
+	defer cancel()
+	sse, ok := httpd.OpenSSE(w)
+	if !ok {
+		return
+	}
+	// The version or failure last sent: a change that left the inbox as it
+	// was is not sent again.
+	var sent int64
+	var failed string
+	send := func(out inbox.Inbox, err error) {
+		switch {
+		case errors.Is(err, inbox.ErrNoRead), gaveUp(r):
+		case err != nil:
+			if err.Error() == failed {
+				return
+			}
+			failed = err.Error()
+			data, _ := json.Marshal(failed)
+			sse.Send("failure", data)
+		case out.Version != sent:
+			sent, failed = out.Version, ""
+			data, _ := json.Marshal(out)
+			sse.Send("inbox", data)
+		}
+	}
+	send(h.d.Inbox.Read(r.Context(), false))
+	tick := time.NewTicker(inbox.Reuse)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-changes:
+			send(h.d.Inbox.Stored())
+		case <-tick.C:
+			send(h.d.Inbox.Read(r.Context(), false))
+		}
+	}
 }
 
 // getInbox answers the inbox (see inbox.Service.Read); ?fresh=1 reads GitHub

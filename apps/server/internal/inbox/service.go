@@ -41,6 +41,9 @@ var (
 	ErrNotAllowed = errors.New("GitHub does not let you close it")
 	// ErrNotClosedHere: a reopen of a PR this daemon did not close.
 	ErrNotClosedHere = errors.New("not closed from this inbox")
+	// ErrNoRead: no read of GitHub has ended yet, so there is no inbox to
+	// show and no failure to tell.
+	ErrNoRead = errors.New("GitHub not read yet")
 )
 
 // Docs tells the review doc state of a PR and prepares a PR ahead of its
@@ -86,6 +89,55 @@ type Service struct {
 	// closed holds the PRs Close closed, as the last read had them, with
 	// their records, for Reopen; only while the daemon runs.
 	closed map[paths.PR]closedPR
+	// version grows at every change to what the inbox shows (see publish);
+	// subs are the channels Subscribe handed out.
+	version int64
+	subs    map[chan struct{}]struct{}
+}
+
+// served is what an inbox is built from, taken under s.mu at once: the
+// read of GitHub, when it was made, the failure of the read after it, the
+// version of all that, and whether a read of GitHub runs.
+type served struct {
+	gh      *github.Inbox
+	at      time.Time
+	failure string
+	version int64
+	reading bool
+}
+
+// snap takes what the inbox is built from now. The caller holds s.mu.
+func (s *Service) snap() served {
+	return served{gh: s.last, at: s.lastAt, failure: s.failure, version: s.version, reading: s.reading > 0}
+}
+
+// publish marks a change to what the inbox shows, made while the caller
+// holds s.mu: the version grows, and every subscriber is told.
+func (s *Service) publish() {
+	s.version++
+	for ch := range s.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Subscribe returns a channel that receives after each change to what the
+// inbox shows: a read of GitHub starting or ending (a failed one too), a
+// snooze or wake, a close or reopen, a PR looked at, a snooze a compose
+// ended. A burst of changes may be one receive; Stored then has them all.
+// cancel ends the subscription.
+func (s *Service) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.subs[ch] = struct{}{}
+	s.mu.Unlock()
+	return ch, func() {
+		s.mu.Lock()
+		delete(s.subs, ch)
+		s.mu.Unlock()
+	}
 }
 
 type closedPR struct {
@@ -101,7 +153,9 @@ type closedPR struct {
 // background, and the preparing of the PRs of each good read (see prefetcher),
 // end with ctx.
 func New(ctx context.Context, file, saved, config string, fetch func(context.Context) (github.Inbox, error), docs Docs) *Service {
-	s := &Service{file: file, saved: saved, config: config, fetch: fetch, docs: docs, Now: time.Now, ctx: ctx, closed: map[paths.PR]closedPR{}}
+	s := &Service{file: file, saved: saved, config: config, fetch: fetch, docs: docs, Now: time.Now, ctx: ctx, closed: map[paths.PR]closedPR{},
+		// From the clock, so that an inbox from a daemon started later is later.
+		version: time.Now().UnixMicro(), subs: map[chan struct{}]struct{}{}}
 	s.prefetch = &prefetcher{ctx: ctx, docs: docs, parallel: PrefetchParallel, running: map[paths.PR]bool{}}
 	raw, err := os.ReadFile(saved)
 	var read savedRead
@@ -216,11 +270,11 @@ func (s *Service) record(pr paths.PR, add bool) *record {
 // background; the answer is Revalidating while one runs, and a fresh read
 // asked meanwhile is served by it.
 func (s *Service) Read(ctx context.Context, fresh bool) (Inbox, error) {
-	gh, at, failure, revalidating, err := s.github(ctx, fresh)
+	sv, revalidating, err := s.github(ctx, fresh)
 	if err != nil {
 		return Inbox{}, err
 	}
-	out, err := s.serve(gh, at, failure)
+	out, err := s.serve(sv)
 	out.Revalidating = revalidating
 	return out, err
 }
@@ -229,18 +283,38 @@ func (s *Service) Read(ctx context.Context, fresh bool) (Inbox, error) {
 // so that a write answers at once; only with no read yet is GitHub read.
 func (s *Service) current(ctx context.Context) (Inbox, error) {
 	s.mu.Lock()
-	gh, at, failure := s.last, s.lastAt, s.failure
+	sv := s.snap()
 	s.mu.Unlock()
-	if gh == nil {
+	if sv.gh == nil {
 		return s.Read(ctx, false)
 	}
-	return s.serve(gh, at, failure)
+	return s.serve(sv)
 }
 
-// serve builds the inbox from gh, read at at, and the store.
-func (s *Service) serve(gh *github.Inbox, at time.Time, failure string) (Inbox, error) {
+// Stored returns the inbox from the last read of GitHub, whatever its age,
+// without reading GitHub; it is Revalidating while a read of GitHub runs.
+// With no good read yet it returns the failure of the last read, or
+// ErrNoRead while none has ended or while one runs.
+func (s *Service) Stored() (Inbox, error) {
+	s.mu.Lock()
+	sv := s.snap()
+	s.mu.Unlock()
+	switch {
+	case sv.gh != nil:
+	case sv.failure != "" && !sv.reading:
+		return Inbox{}, errors.New(sv.failure)
+	default:
+		return Inbox{}, ErrNoRead
+	}
+	out, err := s.serve(sv)
+	out.Revalidating = sv.reading
+	return out, err
+}
+
+// serve builds the inbox from sv and the store.
+func (s *Service) serve(sv served) (Inbox, error) {
 	docs := map[paths.PR]string{}
-	for _, p := range gh.PRs {
+	for _, p := range sv.gh.PRs {
 		key := paths.NewPR(p.Owner, p.Repo, p.Number)
 		docs[key] = s.docState(key)
 	}
@@ -249,7 +323,11 @@ func (s *Service) serve(gh *github.Inbox, at time.Time, failure string) (Inbox, 
 	if err := s.load(); err != nil {
 		return Inbox{}, err
 	}
-	return s.compose(gh, at, failure, docs)
+	out, err := s.compose(sv.gh, sv.at, sv.failure, docs)
+	// The version of the read served, not of a change compose made: a later
+	// read may have ended meanwhile.
+	out.Version = sv.version
+	return out, err
 }
 
 func (s *Service) docState(pr paths.PR) string {
@@ -265,36 +343,38 @@ func (s *Service) docState(pr paths.PR) string {
 	return DocNone
 }
 
-// github returns the read of GitHub to serve, when it was made, the failure
-// of the read after it, if any, and whether a read runs in the background
-// (see Read).
-func (s *Service) github(ctx context.Context, fresh bool) (*github.Inbox, time.Time, string, bool, error) {
+// github returns the read of GitHub to serve, with the failure of the read
+// after it, if any, and whether a read runs in the background (see Read).
+func (s *Service) github(ctx context.Context, fresh bool) (served, bool, error) {
 	asked := s.Now()
 	s.mu.Lock()
 	if s.last != nil && !fresh {
 		defer s.mu.Unlock()
 		if s.reading == 0 && asked.Sub(s.triedAt) >= Reuse {
 			s.reading++
+			s.publish()
 			s.background.Add(1)
 			go func() {
 				defer s.background.Done()
 				s.read(s.ctx, asked)
 			}()
 		}
-		return s.last, s.lastAt, s.failure, s.reading > 0, nil
+		return s.snap(), s.reading > 0, nil
 	}
 	s.reading++
+	s.publish()
 	s.mu.Unlock()
-	gh, at, failure, err := s.read(ctx, asked)
-	return gh, at, failure, false, err
+	sv, err := s.read(ctx, asked)
+	return sv, false, err
 }
 
 // read reads GitHub for a caller that asked at asked, which counted itself
 // in s.reading, and keeps a good read, also on disk.
-func (s *Service) read(ctx context.Context, asked time.Time) (*github.Inbox, time.Time, string, error) {
+func (s *Service) read(ctx context.Context, asked time.Time) (served, error) {
 	defer func() {
 		s.mu.Lock()
 		s.reading--
+		s.publish()
 		s.mu.Unlock()
 	}()
 	s.fetchMu.Lock()
@@ -303,14 +383,14 @@ func (s *Service) read(ctx context.Context, asked time.Time) (*github.Inbox, tim
 	// A read that ended while this one waited serves it too.
 	if s.last != nil && s.triedAt.After(asked) {
 		defer s.mu.Unlock()
-		return s.last, s.lastAt, s.failure, nil
+		return s.snap(), nil
 	}
 	s.mu.Unlock()
 	fetchCtx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	res, err := s.fetch(fetchCtx)
 	if errors.Is(ctx.Err(), context.Canceled) {
-		return nil, time.Time{}, "", ctx.Err()
+		return served{}, ctx.Err()
 	}
 	now := s.Now()
 	s.mu.Lock()
@@ -319,16 +399,19 @@ func (s *Service) read(ctx context.Context, asked time.Time) (*github.Inbox, tim
 		defer s.mu.Unlock()
 		log.Printf("inbox: read GitHub: %v", err)
 		s.failure = err.Error()
+		s.publish()
 		if s.last == nil {
-			return nil, time.Time{}, "", err
+			return served{}, err
 		}
-		return s.last, s.lastAt, s.failure, nil
+		return s.snap(), nil
 	}
 	s.last, s.lastAt, s.failure = &res, now, ""
+	s.publish()
+	sv := s.snap()
 	s.mu.Unlock()
 	s.keep(res, now)
 	s.prepare(&res)
-	return &res, now, "", nil
+	return sv, nil
 }
 
 // keep writes a read of GitHub, made at at, to disk.
@@ -398,6 +481,7 @@ func (s *Service) compose(gh *github.Inbox, at time.Time, failure string, docs m
 		s.store.PRs = kept
 	}
 	if changed {
+		s.publish()
 		if err := s.save(); err != nil {
 			return Inbox{}, err
 		}
@@ -470,6 +554,7 @@ func (s *Service) Look(pr paths.PR) error {
 	}
 	r := s.record(pr, true)
 	r.LookedAt, r.Woke = s.Now(), nil
+	s.publish()
 	return s.save()
 }
 
@@ -530,6 +615,7 @@ func (s *Service) setSnooze(pr paths.PR, in SnoozeInput) error {
 	}
 	r := s.record(pr, true)
 	r.Snooze, r.Woke = z, nil
+	s.publish()
 	return s.save()
 }
 
@@ -553,6 +639,7 @@ func (s *Service) endSnooze(pr paths.PR) error {
 		return nil
 	}
 	r.Snooze = nil
+	s.publish()
 	return s.save()
 }
 
@@ -644,5 +731,6 @@ func (s *Service) replace(edit func([]github.InboxPR) []github.InboxPR) {
 	next := *s.last
 	next.PRs = edit(slices.Clone(next.PRs))
 	s.last = &next
+	s.publish()
 	s.keep(next, s.lastAt)
 }

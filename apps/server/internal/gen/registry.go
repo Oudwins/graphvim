@@ -191,6 +191,7 @@ func DefaultRegistry() *Registry {
 	reg.Register("Config", "api", reflect.TypeOf(api.Config{}), nil)
 
 	// The inbox: GET /api/inbox and the answer of PUT and DELETE .../snooze and POST .../close and .../reopen; SnoozeInput is the body of PUT.
+	// GET /api/inbox/events pushes the Inbox as its "inbox" events.
 	reg.Register("Inbox", "inbox", reflect.TypeOf(inbox.Inbox{}), nil)
 	reg.Register("InboxGroup", "inbox", reflect.TypeOf(inbox.Group{}), nil)
 	reg.Register("InboxPR", "inbox", reflect.TypeOf(inbox.PR{}), inboxPRSchema)
