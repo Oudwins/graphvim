@@ -16,6 +16,8 @@ import type {
 	TurnInput,
 	ValidationError,
 	VersionInput,
+	View,
+	ViewInput,
 } from "@graphvim/protocol";
 
 // A PR's coordinates, as in every /api/pr/... route.
@@ -95,6 +97,23 @@ export const warm = async (pr: PrRef, signal: AbortSignal) => {
 	await (await request(prRoute(pr, "doc"), { signal })).body?.cancel();
 };
 export const eventsUrl = (pr: PrRef) => prRoute(pr, "events");
+// Writes the changed entries of the page's view state, and answers with the
+// view written, once it is on disk (a `view` event tells the other pages).
+// keepalive lets the write finish after the page is gone.
+export const patchView = async (
+	pr: PrRef,
+	input: ViewInput,
+	keepalive = false,
+) => {
+	const res = await request(prRoute(pr, "view"), {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(input),
+		keepalive,
+	});
+	const view: View = await res.json();
+	return view;
+};
 
 export const addThread = (pr: PrRef, input: AddThreadInput) =>
 	write("POST", prRoute(pr, "threads"), input);

@@ -22,4 +22,11 @@ export { changedBlocks, progress, visibleTabs } from "./state.ts";
 export { CommentEditor } from "./threads/Editor.tsx";
 export { commitOid } from "./threads/logic.ts";
 export { ThreadView } from "./threads/Thread.tsx";
+export {
+	createViewStorage,
+	memoryStorage,
+	mergeView,
+	type SendView,
+	VIEW_DELAY_MS,
+} from "./view.ts";
 export { cursorContext, screenContext } from "./where.ts";

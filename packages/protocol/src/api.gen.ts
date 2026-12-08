@@ -138,6 +138,15 @@ export type BaseEvent = {
   diff: "new" | "changed";
 };
 
+export type ViewInput = {
+  generation: string;
+  reviewed?: { [key: string]: boolean };
+  folds?: { [key: string]: boolean };
+  tab?: string;
+  cursors?: { [key: string]: string };
+  zooms?: { [key: string]: number };
+};
+
 export type Config = {
   path: string;
   config?: unknown;

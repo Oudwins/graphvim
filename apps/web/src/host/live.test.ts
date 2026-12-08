@@ -12,6 +12,8 @@ let handlers: Parameters<typeof import("./events.ts").connectEvents>[1];
 const closed = vi.fn();
 // The PR each API call was made for.
 const asked: [string, unknown][] = [];
+// The body of each view write.
+const views: unknown[] = [];
 
 vi.mock("../api/client.ts", () => ({
 	ApiError: class extends Error {
@@ -34,6 +36,11 @@ vi.mock("../api/client.ts", () => ({
 	},
 	addComment: async (pr: unknown) => {
 		asked.push(["addComment", pr]);
+	},
+	patchView: (pr: unknown, input: unknown) => {
+		asked.push(["patchView", pr]);
+		views.push(input);
+		return new Promise(() => {});
 	},
 }));
 vi.mock("./events.ts", () => ({
@@ -86,7 +93,7 @@ afterEach(() => {
 	for (const close of opened.splice(0)) close();
 	requests.length = 0;
 	asked.length = 0;
-	localStorage.clear();
+	views.length = 0;
 	vi.useRealTimers();
 });
 
@@ -111,9 +118,27 @@ describe("the live host's PR", () => {
 			["doc", key],
 		]);
 		host.storage.set("reviewed", { h1: true });
-		expect(JSON.parse(localStorage.getItem("graphvim:o/r#7@g1") ?? "")).toEqual(
-			{ reviewed: { h1: true } },
+		expect(asked.at(-1)).toEqual(["patchView", key]);
+		expect(views).toEqual([{ generation: "g1", reviewed: { h1: true } }]);
+	});
+
+	it("keeps the view state the document came with in its storage, and follows the view events", () => {
+		const { host, connect } = createLiveHost(
+			{
+				...snapshot,
+				view: { generation: "g1", rev: 1, reviewed: { h1: true } },
+			},
+			() => {},
+			() => {},
 		);
+		opened.push(connect());
+		expect(host.snapshot().view).toBeUndefined();
+		expect(host.storage.get("reviewed")).toEqual({ h1: true });
+		const changed = vi.fn();
+		host.storage.onChange?.(changed);
+		handlers.view({ generation: "g1", rev: 2, reviewed: { h1: false } });
+		expect(changed).toHaveBeenCalledTimes(1);
+		expect(host.storage.get("reviewed")).toEqual({ h1: false });
 	});
 
 	it("reads no marks saved for the PR before it was built again from nothing", async () => {
@@ -129,7 +154,6 @@ describe("the live host's PR", () => {
 		await settle();
 		expect(changed).toHaveBeenCalledTimes(1);
 		expect(host.storage.get("reviewed")).toBeUndefined();
-		expect(localStorage.getItem("graphvim:o/r#7@g1")).toBeNull();
 	});
 });
 

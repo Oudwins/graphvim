@@ -363,7 +363,7 @@ check("x marks a hunk reviewed: mark, counters, fold, next hunk", async () => {
 		await js(
 			`JSON.parse(localStorage.getItem("graphvim-story:review--default")).reviewed`,
 		),
-		["h1"],
+		{ h1: true },
 		"stored by hunk id",
 	);
 	eq(await at(), "review/diff/h2:head", "on to the next hunk");
@@ -433,6 +433,69 @@ check(
 			),
 			"the editor shows with its row",
 		);
+	},
+);
+
+check(
+	"a hunk marked reviewed is still reviewed after a reload: the daemon keeps it",
+	async () => {
+		await diffTab();
+		await page.keys("]ux");
+		eq(await text(".gv-statusline-right"), "1/7 reviewed", "marked");
+		await page.reload();
+		eq(
+			await text('[data-vim-key="review/diff/h1:head"] .gv-mark'),
+			"✓ reviewed",
+			"mark after reload",
+		);
+		eq(await text(".gv-statusline-right"), "1/7 reviewed", "counter");
+		eq(await folded(), ["review/diff/h1"], "folded");
+		eq(
+			await js(`(() => {
+				const { generation, reviewed } = JSON.parse(localStorage.getItem("graphvim-story:review--default"));
+				return { generation, reviewed };
+			})()`),
+			{ generation: "g1", reviewed: { h1: true } },
+			"on the daemon, for the generation",
+		);
+	},
+);
+
+check(
+	"two pages on one PR stay in sync: a mark made in either shows in the other",
+	async () => {
+		await diffTab();
+		const other = await openPage(browser.cdp, base);
+		const mark = (hunk) =>
+			`document.querySelector('[data-vim-key="review/diff/${hunk}:head"] .gv-mark')?.textContent`;
+		const status = `document.querySelector(".gv-statusline-right")?.textContent`;
+		try {
+			await other.send("Page.navigate", {
+				url: `${base}/iframe.html?id=review--default&viewMode=story&globals=theme:light`,
+			});
+			await other.waitFor(
+				"document.querySelector('.gv-review [data-cursor]')",
+				10000,
+			);
+			await other.settle();
+			await other.keys("<M-2>");
+			// B marks h1; A, open all along, shows it.
+			await page.send("Page.bringToFront");
+			await page.keys("]ux");
+			eq(await text(".gv-statusline-right"), "1/7 reviewed", "B marked h1");
+			await other.send("Page.bringToFront");
+			await other.waitFor(`${mark("h1")} === "✓ reviewed"`);
+			eq(await other.evaluate(status), "1/7 reviewed", "A's counter");
+			// A marks the next one; B shows it.
+			await other.keys("gg]ux");
+			eq(await other.evaluate(mark("h2")), "✓ reviewed", "A marked h2");
+			await page.send("Page.bringToFront");
+			await page.waitFor(`${mark("h2")} === "✓ reviewed"`);
+			eq(await text(".gv-statusline-right"), "2/7 reviewed", "B's counter");
+			eq(other.errors, [], "uncaught errors in A");
+		} finally {
+			await other.close();
+		}
 	},
 );
 

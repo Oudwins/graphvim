@@ -1,10 +1,12 @@
-import type { BaseEvent, DocEvent, Live } from "@graphvim/protocol";
+import type { BaseEvent, DocEvent, Live, View } from "@graphvim/protocol";
 import type { ConnectionState } from "@graphvim/review";
 
 type EventHandlers = {
 	snapshot(live: Live): void;
 	doc(event: DocEvent): void;
 	base(event: BaseEvent): void;
+	// The page's view state, written by this page or another one.
+	view(view: View): void;
 	failure(message: string): void;
 	connection(state: Exclude<ConnectionState, "live" | "gone">): void;
 	// A stream opened: the first, or one after a drop, a failed attempt or
@@ -53,6 +55,7 @@ export function connectEvents(url: string, on: EventHandlers) {
 		listen(s, "snapshot", on.snapshot);
 		listen(s, "doc", on.doc);
 		listen(s, "base", on.base);
+		listen(s, "view", on.view);
 		listen(s, "failure", on.failure);
 	};
 

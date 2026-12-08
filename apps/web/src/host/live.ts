@@ -10,6 +10,10 @@ import { imageMarkdown } from "./markdown.ts";
 import { applyDoc, keepSame } from "./snapshot.ts";
 import { createPrStorage } from "./storage.ts";
 
+// The view state the document comes with is the storage's (see
+// createPrStorage), which keeps it current; the snapshot holds the rest.
+const withoutView = ({ view: _, ...snapshot }: Snapshot) => snapshot;
+
 // The host for one PR against the daemon: the snapshot fetched by the route,
 // kept current by the events stream. Every route is built from the PR's key,
 // the coordinates the daemon stores it under, not from GitHub's spelling,
@@ -25,8 +29,7 @@ export function createLiveHost(
 	config?: Config,
 ) {
 	const pr = initial.pr.key;
-	const [snapshot, setSnapshot] = createSignal(initial);
-	const { storage, follow } = createPrStorage(initial.pr);
+	const [snapshot, setSnapshot] = createSignal(withoutView(initial));
 	const [live, setLive] = createSignal<Live>();
 	const [connection, setConnection] =
 		createSignal<ConnectionState>("connecting");
@@ -34,6 +37,7 @@ export function createLiveHost(
 	// Returns what each listener gave to take its message down.
 	const fail = (message: string) =>
 		[...failures].map((listener) => listener(message));
+	const view = createPrStorage(initial, fail);
 
 	// Counts every change to the document: a refetch, a `doc` event, the
 	// close. A fetched document is applied only if nothing came after the
@@ -65,8 +69,8 @@ export function createLiveHost(
 				fetching = false;
 				failed = 0;
 				for (const take of withdraw.splice(0)) take?.();
-				setSnapshot((current) => keepSame(current, next));
-				follow(next.pr);
+				setSnapshot((current) => keepSame(current, withoutView(next)));
+				view.follow(next);
 				if (open) setConnection("live");
 			},
 			(err: Error) => {
@@ -99,14 +103,16 @@ export function createLiveHost(
 			snapshot: (next) => setLive(next),
 			doc: (event) => {
 				changes++;
+				// A doc event never brings another generation: a PR built again
+				// from nothing is a base event, and the document refetched.
 				setSnapshot((current) => applyDoc(current, event));
-				follow(event.pr);
 				// The refetch in flight was asked before this event and is now
 				// dropped; asked again, it still brings the files and hunks it
 				// was for, with this event in them.
 				if (fetching) refetch();
 			},
 			base: refetch,
+			view: view.receive,
 			failure: fail,
 			connection: (state) => {
 				open = false;
@@ -123,11 +129,13 @@ export function createLiveHost(
 			// passing error from a PR GitHub says does not exist.
 			closed: refetch,
 		});
+		const unlisten = view.listen();
 		disconnect = () => {
 			disconnect = undefined;
 			changes++;
 			stopRetry();
 			close();
+			unlisten();
 		};
 		return disconnect;
 	};
@@ -137,7 +145,7 @@ export function createLiveHost(
 		live,
 		connection,
 		engines: liveEngines(),
-		storage,
+		storage: view.storage,
 		onFailure: (listener) => {
 			failures.add(listener);
 			return () => failures.delete(listener);

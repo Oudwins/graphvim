@@ -150,6 +150,12 @@ func DefaultRegistry() *Registry {
 	reg.Register("DocEvent", "api", reflect.TypeOf(api.DocEvent{}), nil)
 	reg.Register("BaseEvent", "api", reflect.TypeOf(api.BaseEvent{}), baseEventSchema)
 
+	// The page's view state: in the document (Snapshot.view), the "view" SSE
+	// event, and the body of PATCH .../view.
+	reg.Register("View", "doc", reflect.TypeOf(doc.View{}), nil)
+	reg.Register("ViewState", "doc", reflect.TypeOf(doc.ViewState{}), nil)
+	reg.Register("ViewInput", "api", reflect.TypeOf(api.ViewInput{}), nil)
+
 	// GET /api/config: the user's config file, passed through.
 	reg.Register("Config", "api", reflect.TypeOf(api.Config{}), nil)
 

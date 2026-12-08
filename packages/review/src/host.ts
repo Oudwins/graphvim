@@ -7,6 +7,7 @@ import type {
 	ResolveThreadInput,
 	Snapshot,
 	SubmitReviewInput,
+	ViewState,
 } from "@graphvim/protocol";
 import type { Keymap } from "@graphvim/vim";
 import type { FileRules } from "./files.ts";
@@ -59,28 +60,20 @@ export type Mutations = {
 	showVersion(tab: string, version: number): Promise<void>;
 };
 
-// Per-PR UI state the surface keeps between visits.
-export type UiState = {
-	// Hunk id → reviewed, for hunks the user marked; any other hunk follows
-	// its file's rule (see files.ts). The server keeps a hunk's id while its
-	// content stays the same and never reuses one, so a mark lasts until the
-	// hunk changes.
-	reviewed: Record<string, boolean>;
-	// Fold key → folded, for folds the user changed.
-	folds: Record<string, boolean>;
-	// Active tab id.
-	tab: string;
-	// Tab id → cursor stop key.
-	cursors: Record<string, string>;
-	// Graph id → zoom.
-	zooms: Record<string, number>;
-};
+// Per-PR UI state the surface keeps between visits, as the daemon keeps it
+// (doc.ViewState): hunk id → reviewed, for hunks the user marked (any other
+// hunk follows its file's rule, see files.ts; the server keeps a hunk's id
+// while its content stays the same and never reuses one, so a mark lasts
+// until the hunk changes); fold key → folded, for folds the user changed;
+// the active tab id; tab id → cursor stop key; graph id → zoom.
+export type UiState = Required<ViewState>;
 
 export type Storage = {
 	get<K extends keyof UiState>(key: K): UiState[K] | undefined;
 	set<K extends keyof UiState>(key: K, value: UiState[K]): void;
-	// Calls back when another page (another browser tab) changed the stored
-	// state. Returns an unsubscribe. Absent when nothing else can write it.
+	// Calls back when the stored state changed under the page (another page
+	// on the PR wrote it). Returns an unsubscribe. Absent when nothing else
+	// can write it.
 	onChange?(listener: () => void): () => void;
 };
 

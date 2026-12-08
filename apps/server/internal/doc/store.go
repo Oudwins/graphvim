@@ -78,7 +78,9 @@ func Open(dir string, source Source) (*Store, error) {
 // builds the base (diff to hunks, file list); doc owns persistence, not git.
 // A missing doc.json stays missing. A store with no base has no written
 // tabs: tabs name the hunk ids of the base they were written against, so a
-// doc.json left from an earlier base is removed in the same step.
+// doc.json left from an earlier base is removed in the same step. Its view
+// (see View) goes too, once the base is written; one left behind is of
+// another generation and read as none.
 func (s *Store) SetBase(b Base, markStale bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,7 +88,8 @@ func (s *Store) SetBase(b Base, markStale bool) error {
 	docPath := filepath.Join(s.dir, "doc.json")
 	previous, err := os.ReadFile(docPath)
 	hasDoc := !errors.Is(err, os.ErrNotExist)
-	dropping := hasDoc && s.current() == nil
+	fresh := s.current() == nil
+	dropping := hasDoc && fresh
 	marking := markStale && hasDoc && !dropping
 	if dropping {
 		// Removed before the base is written, and put back if it cannot be.
@@ -120,6 +123,9 @@ func (s *Store) SetBase(b Base, markStale bool) error {
 		return err
 	}
 	s.base = &b
+	if fresh {
+		os.Remove(s.viewPath())
+	}
 	return nil
 }
 
@@ -253,6 +259,10 @@ func (s *Store) Snapshot() (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
+	view, err := s.readView()
+	if err != nil {
+		return Snapshot{}, err
+	}
 	snap := Snapshot{
 		Pr:      s.base.Pr.SnapshotPr,
 		Files:   s.base.Files,
@@ -262,6 +272,7 @@ func (s *Store) Snapshot() (Snapshot, error) {
 		Issues:  issues,
 		Stale:   stale,
 		History: history,
+		View:    &view,
 	}
 	catalog.Normalize(&snap)
 	return snap, nil

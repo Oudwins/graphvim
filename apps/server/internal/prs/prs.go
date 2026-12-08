@@ -160,6 +160,26 @@ func (s *Stores) Write(pr paths.PR, fn func(*doc.Store) error) (doc.Snapshot, er
 	return snap, nil
 }
 
+// WriteView writes patch over pr's view of generation (see
+// doc.Store.PatchView) and runs then with the view written, as one step
+// under the PR's events lock, so what then sends leaves in the order of the
+// writes.
+func (s *Stores) WriteView(pr paths.PR, generation string, patch doc.ViewState, then func(doc.View)) (doc.View, error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return doc.View{}, err
+	}
+	defer release()
+	e.events.Lock()
+	defer e.events.Unlock()
+	v, err := e.store.PatchView(generation, patch)
+	if err != nil {
+		return doc.View{}, err
+	}
+	then(v)
+	return v, nil
+}
+
 func (s *Stores) announce(pr paths.PR, snap doc.Snapshot, diff Diff, err error) {
 	if s.Announce != nil {
 		s.Announce(pr, snap, diff, err)

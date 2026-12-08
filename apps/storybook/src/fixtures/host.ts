@@ -1,6 +1,11 @@
 import { createInlineEngines } from "@graphvim/engines/live";
-import type { Comment, Live, Snapshot, Thread } from "@graphvim/protocol";
-import type { ConnectionState, Host, Storage } from "@graphvim/review";
+import type { Comment, Live, Snapshot, Thread, View } from "@graphvim/protocol";
+import {
+	type ConnectionState,
+	createViewStorage,
+	type Host,
+	mergeView,
+} from "@graphvim/review";
 import type { Keymap } from "@graphvim/vim";
 import { createSignal } from "solid-js";
 import { live as fixtureLive } from "./live.ts";
@@ -21,30 +26,35 @@ export type FixtureOptions = {
 
 const engines = createInlineEngines();
 
-// The story's UI state in localStorage under the story id, kept the way the
-// app keeps a PR's (apps/web/src/host/storage.ts, which Storybook may not
-// import): every read and write starts from what is stored now, a write
-// changes only its own name, and another browser tab's write on the same
-// story reaches this one through the `storage` event.
-function storyStorage(): Storage {
+// The story's UI state on a daemon in the browser, kept as the app's daemon
+// keeps a PR's (apps/web/src/host/storage.ts, which Storybook may not
+// import, wires the same createViewStorage to it): localStorage under the
+// story id is its disk, so a reload reads the view back; a write is merged
+// as the daemon merges it, one rev on, and goes to the story's other pages
+// (other browser tabs) through a BroadcastChannel, as the daemon's `view`
+// events do. What waits is sent as the page goes away, as the app does.
+function storyStorage(snapshot: Snapshot) {
 	const key = `graphvim-story:${new URLSearchParams(location.search).get("id")}`;
-	const read = () => JSON.parse(localStorage.getItem(key) ?? "{}");
-	return {
-		get: (name) => read()[name],
-		set: (name, value) =>
-			localStorage.setItem(key, JSON.stringify({ ...read(), [name]: value })),
-		onChange: (listener) => {
-			const changed = (ev: StorageEvent) => {
-				if (
-					ev.storageArea === localStorage &&
-					(ev.key === key || ev.key === null)
-				)
-					listener();
-			};
-			window.addEventListener("storage", changed);
-			return () => window.removeEventListener("storage", changed);
-		},
+	const { generation } = snapshot.pr;
+	const read = () => {
+		const stored: View | null = JSON.parse(localStorage.getItem(key) ?? "null");
+		return stored?.generation === generation ? stored : undefined;
 	};
+	const channel = new BroadcastChannel(key);
+	const view = createViewStorage(
+		{ pr: snapshot.pr, view: read() },
+		async ({ generation: written, ...patch }) => {
+			if (written !== generation) return undefined;
+			const stored = read() ?? { generation, rev: 0 };
+			const next = mergeView({ ...stored, rev: stored.rev + 1 }, patch);
+			localStorage.setItem(key, JSON.stringify(next));
+			channel.postMessage(next);
+			return next;
+		},
+	);
+	channel.onmessage = (ev) => view.receive(ev.data);
+	window.addEventListener("pagehide", () => view.flush(true));
+	return view.storage;
 }
 
 // An in-memory host: inline engines, local storage, and mutations that
@@ -93,7 +103,7 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 		live,
 		connection,
 		engines,
-		storage: storyStorage(),
+		storage: storyStorage(options.snapshot ?? fixtureSnapshot),
 		onFailure: (listener) => {
 			failures.add(listener);
 			return () => failures.delete(listener);

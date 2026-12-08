@@ -99,6 +99,7 @@ export type Snapshot = {
   issues: SnapshotIssue[];
   stale: boolean;
   history?: { [key: string]: TabHistory };
+  view?: View;
 };
 
 export type SnapshotIssue = {
@@ -115,4 +116,22 @@ export type TabHistory = {
 
 export type TabVersion = {
   tab?: Tab;
+};
+
+export type View = {
+  generation: string;
+  rev: number;
+  reviewed?: { [key: string]: boolean };
+  folds?: { [key: string]: boolean };
+  tab?: string;
+  cursors?: { [key: string]: string };
+  zooms?: { [key: string]: number };
+};
+
+export type ViewState = {
+  reviewed?: { [key: string]: boolean };
+  folds?: { [key: string]: boolean };
+  tab?: string;
+  cursors?: { [key: string]: string };
+  zooms?: { [key: string]: number };
 };
