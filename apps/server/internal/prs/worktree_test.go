@@ -137,3 +137,31 @@ func TestSweepWorktrees(t *testing.T) {
 		t.Fatalf("the checkout still lists it: %s", list)
 	}
 }
+
+// A clone cut short (the daemon stopped during it) is not taken for one:
+// the next try clones again.
+func TestCloneCutShortIsMadeAgain(t *testing.T) {
+	f := prstest.NewFixture(t)
+	clones := 0
+	f.GitHub.BeforeClone = func(dir string) {
+		clones++
+		if clones == 1 {
+			os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+			f.GitHub.CloneErr = errors.New("signal: killed")
+		}
+	}
+	s := prs.New(t.TempDir(), f.GitHub.Reader())
+	ctx := context.Background()
+	if err := s.EnsureBase(ctx, prstest.PR); err != nil {
+		t.Fatal(err)
+	}
+	s.Worktree(ctx, prstest.PR)
+	if c := s.Checkout(prstest.PR); c.State != prs.CheckoutFailed {
+		t.Fatalf("after the cut: %+v", c)
+	}
+	f.GitHub.CloneErr = nil
+	s.Worktree(ctx, prstest.PR)
+	if c := s.Checkout(prstest.PR); c.State != prs.CheckoutReady || clones != 2 {
+		t.Fatalf("after the second try: %+v, %d clones", c, clones)
+	}
+}

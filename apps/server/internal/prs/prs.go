@@ -840,12 +840,20 @@ func (s *Stores) repoFor(ctx context.Context, pr paths.PR, own string, meta gith
 	if _, err := os.Stat(filepath.Join(clone, ".git")); err == nil {
 		return git.Repo{Dir: clone}, nil
 	}
-	// What a clone that failed left.
-	if err := os.RemoveAll(clone); err != nil {
+	// The clone is made beside its place and moved there once whole, so a
+	// clone the daemon's stop cut short is never taken for one.
+	partial := clone + ".partial"
+	if err := os.RemoveAll(partial); err != nil {
 		return git.Repo{}, err
 	}
 	cloning()
-	if err := s.GitHub.Clone(ctx, meta.Owner, meta.Repo, clone); err != nil {
+	if err := s.GitHub.Clone(ctx, meta.Owner, meta.Repo, partial); err != nil {
+		return git.Repo{}, err
+	}
+	if err := os.RemoveAll(clone); err != nil {
+		return git.Repo{}, err
+	}
+	if err := os.Rename(partial, clone); err != nil {
 		return git.Repo{}, err
 	}
 	return git.Repo{Dir: clone}, nil

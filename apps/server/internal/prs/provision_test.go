@@ -308,7 +308,7 @@ func TestProvisionRepositoriesInParallel(t *testing.T) {
 			t.Fatalf("clones started together: %v", clones)
 		}
 	}
-	want := map[string]bool{filepath.Join(root, "acme", "widgets", "clone"): true, filepath.Join(root, "acme", "gadgets", "clone"): true}
+	want := map[string]bool{filepath.Join(root, "acme", "widgets", "clone.partial"): true, filepath.Join(root, "acme", "gadgets", "clone.partial"): true}
 	if !maps.Equal(clones, want) {
 		t.Fatalf("clones %v, want %v", clones, want)
 	}
