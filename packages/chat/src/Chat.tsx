@@ -391,14 +391,18 @@ export function Chat(props: {
 	const key = (command: string) =>
 		bindings().find((b) => b.command === command)?.sequence ?? "";
 
-	// Follows new output while the log is scrolled to its end.
+	// The log opens at its end and stays there while what it shows grows
+	// (new output, answers rendering late, the panel's width), unless
+	// scrolled away from it. `followed` is where following last put it: the
+	// scroll event that makes, which can arrive after the log grew again,
+	// leaves it following.
 	let pinned = true;
-	createEffect(
-		() => view().seq,
-		() => {
-			if (log && pinned) log.scrollTop = log.scrollHeight;
-		},
-	);
+	let followed = -1;
+	const follow = new ResizeObserver(() => {
+		if (!log || !pinned) return;
+		log.scrollTop = log.scrollHeight;
+		followed = log.scrollTop;
+	});
 
 	// Answers render with the review's views; the excerpts they show bring
 	// their lines along.
@@ -459,34 +463,43 @@ export function Chat(props: {
 						}}
 						onScroll={(ev) => {
 							const el = ev.currentTarget;
+							if (el.scrollTop === followed) return;
 							pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
 						}}
 					>
-						<Show
-							when={view().turns.length}
-							fallback={
-								<p class="gv-chat-empty">
-									Ask about the PR or the line under the cursor, ask for a tab
-									of the review, or for a diagram. Enter sends,{" "}
-									{key("chat.leave")} goes back to the page.
-								</p>
-							}
+						<div
+							ref={(el) => {
+								pinned = true;
+								follow.disconnect();
+								follow.observe(el);
+							}}
 						>
-							<For each={view().turns}>
-								{(turn) => (
-									<TurnView
-										turn={turn}
-										onCite={(c) => props.engine && jump(props.engine, c)}
-									/>
-								)}
-							</For>
-						</Show>
-						<Show when={view().chat.session && !view().chat.workdir}>
-							<p class="gv-chat-note">
-								No checkout of this PR: the agent reads it through graphvim's
-								tools only. graphvim prepare --repo gives it the code.
-							</p>
-						</Show>
+							<Show
+								when={view().turns.length}
+								fallback={
+									<p class="gv-chat-empty">
+										Ask about the PR or the line under the cursor, ask for a tab
+										of the review, or for a diagram. Enter sends,{" "}
+										{key("chat.leave")} goes back to the page.
+									</p>
+								}
+							>
+								<For each={view().turns}>
+									{(turn) => (
+										<TurnView
+											turn={turn}
+											onCite={(c) => props.engine && jump(props.engine, c)}
+										/>
+									)}
+								</For>
+							</Show>
+							<Show when={view().chat.session && !view().chat.workdir}>
+								<p class="gv-chat-note">
+									No checkout of this PR: the agent reads it through graphvim's
+									tools only. graphvim prepare --repo gives it the code.
+								</p>
+							</Show>
+						</div>
 					</div>
 				</ReviewProvider>
 				<div class="gv-chat-compose">

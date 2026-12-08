@@ -2870,7 +2870,7 @@ check("chat: ⌘K and the page's ⌘ keys work from the composer", async () => {
 	ok(await exists(".gv-palette"), "with the palette open");
 });
 
-check("chat: Ctrl-d and Ctrl-u scroll the chat half a page", async () => {
+check("chat: it opens at its end; Ctrl-d and Ctrl-u scroll it half a page", async () => {
 	await page.open("chat--long");
 	await page.keys("gc");
 	await page.waitFor(
@@ -2881,6 +2881,15 @@ check("chat: Ctrl-d and Ctrl-u scroll the chat half a page", async () => {
 		await js(`${log}.scrollHeight > ${log}.clientHeight * 1.5`),
 		"the chat is taller than the panel",
 	);
+	const end = `${log}.scrollTop + ${log}.clientHeight >= ${log}.scrollHeight - 1`;
+	await page.waitFor(end);
+	await page.keys("<Escape>");
+	await page.keys("gc");
+	await page.keys("gc");
+	await page.waitFor(
+		`document.activeElement?.classList.contains("gv-chat-input")`,
+	);
+	ok(await js(end), "it opens at its end, every time");
 	await js(`${log}.scrollTop = 0`);
 	const half = await js(`Math.round(${log}.clientHeight / 2)`);
 	await page.keys("<C-d>");
