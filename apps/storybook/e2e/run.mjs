@@ -2928,7 +2928,9 @@ check(
 		const end = `${log}.scrollTop + ${log}.clientHeight >= ${log}.scrollHeight - 1`;
 		await page.waitFor(end);
 		const sendText = async (text) => {
-			const turns = await js(`document.querySelectorAll(".gv-chat-turn").length`);
+			const turns = await js(
+				`document.querySelectorAll(".gv-chat-turn").length`,
+			);
 			await page.type(text);
 			await page.keys("<Enter>");
 			await chatAnswered(turns + 1);
