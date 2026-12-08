@@ -15,23 +15,31 @@ export type View = {
 // writes, where a PR opens, and where the view is kept. The app builds it
 // from the HTTP API and its router; stories from fixtures.
 export type InboxHost = {
-	// The inbox; fresh asks for a new read of GitHub. Rejects with the
+	// Follows the daemon's inbox: `inbox` gets it as soon as the daemon
+	// sends it, then again at every change (a read of GitHub, a write, a PR
+	// looked at), never older than the one before; `failure` gets why there
+	// is nothing to show. Returns the function that stops following.
+	follow(on: {
+		inbox(inbox: Inbox): void;
+		failure(message: string): void;
+	}): () => void;
+	// Reads GitHub again whatever the age of the last read. Resolves once
+	// the read ended, its inbox given to `follow` first; rejects with the
 	// daemon's message when there is nothing to show.
-	read(fresh: boolean): Promise<Inbox>;
-	// The writes answer with the inbox, the PR moved, without a new read of
-	// GitHub.
-	snooze(pr: InboxPR, input: SnoozeInput): Promise<Inbox>;
-	wake(pr: InboxPR): Promise<Inbox>;
-	// Close and reopen the PR on GitHub, a write there; they answer with the
-	// inbox too, a closed PR gone from it. Reopen takes only a PR this
-	// daemon closed.
-	close(pr: InboxPR): Promise<Inbox>;
-	reopen(pr: InboxPR): Promise<Inbox>;
+	refresh(): Promise<void>;
+	// The writes resolve once the daemon made them, the inbox they leave
+	// given to `follow` first; they reject with the daemon's message.
+	snooze(pr: InboxPR, input: SnoozeInput): Promise<void>;
+	wake(pr: InboxPR): Promise<void>;
+	// Close and reopen the PR on GitHub, a write there; a closed PR leaves
+	// the inbox. Reopen takes only a PR this daemon closed.
+	close(pr: InboxPR): Promise<void>;
+	reopen(pr: InboxPR): Promise<void>;
 	open(pr: InboxPR): void;
 	// Has the daemon prepare the PR's page, so opening it finds it ready;
 	// it changes nothing the inbox shows. signal cancels it.
 	warm(pr: InboxPR, signal: AbortSignal): void;
-	// The last inbox read, shown at once while the next read runs.
+	// The last inbox the daemon gave, shown at once until `follow` gives one.
 	last(): Inbox | undefined;
 	view: { get(): View | undefined; set(view: View): void };
 	// The keys from the config file (the inbox group), and why they were not

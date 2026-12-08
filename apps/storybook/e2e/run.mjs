@@ -1968,6 +1968,41 @@ check(
 );
 
 check(
+	"inbox: a snooze moves its PR before the daemon answers; a refused one comes back with the daemon's message",
+	async () => {
+		const inAttention = `document.querySelector('[data-section="attention"][data-vim-key="pr:acme/api#412"]')`;
+		const snooze = async () => {
+			await page.keys("j");
+			eq(await row(), "pr:acme/api#412", "on a PR");
+			await page.keys("s");
+			await page.type("3d");
+			const start = Date.now();
+			await page.keys("<Enter>");
+			const gone = await page.waitFor(`!${inAttention}`, 300);
+			const ms = Date.now() - start;
+			ok(gone && ms <= 300, `left its group in ${ms} ms`);
+			eq(await text(".gv-statusline-right"), "5 snoozed", "counted as snoozed");
+		};
+		// The write takes 2 s: the PR stays moved through it and after.
+		await inbox("inbox--slow-write");
+		await snooze();
+		await wait(2300);
+		await page.settle();
+		ok(!(await js(`Boolean(${inAttention})`)), "still out of its group");
+		eq(await text(".gv-statusline-right"), "5 snoozed", "the daemon agrees");
+		// Refused after 1 s: the PR comes back, and the page says why.
+		await inbox("inbox--refused");
+		await snooze();
+		ok(
+			await page.waitFor(`Boolean(${inAttention})`, 2000),
+			"back in its group",
+		);
+		eq(await message(), "acme/api#412 is not in the inbox", "the reason");
+		eq(await text(".gv-statusline-right"), "4 snoozed", "not snoozed");
+	},
+);
+
+check(
 	"inbox: an old read shows at once, says GitHub is read again, and the new list keeps the cursor on its PR",
 	async () => {
 		const start = Date.now();

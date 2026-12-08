@@ -36,8 +36,19 @@ export const Truncated = story({ truncated: true });
 export const Loading = story({ loading: true });
 
 // Every read of the inbox takes 3 s, as a fresh read of GitHub does: a
-// snooze still moves its PR at once, from the write's answer.
+// snooze still moves its PR at once.
 export const SlowRead = story({ readMs: 3000 });
+
+// Every write takes 2 s: a snooze moves its PR at once, before the daemon
+// answers.
+export const SlowWrite = story({ writeMs: 2000 });
+
+// The daemon refuses every write after 1 s: the PR moves at once, then
+// comes back, and the page says why.
+export const Refused = story({
+	writeMs: 1000,
+	refuse: "acme/api#412 is not in the inbox",
+});
 
 // The daemon's last read of GitHub is old: the list shows at once while
 // GitHub is read again, and the new list comes in 2 s later.

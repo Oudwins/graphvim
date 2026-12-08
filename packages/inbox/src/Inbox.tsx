@@ -30,6 +30,13 @@ import {
 	SNOOZE_LINE_HELP,
 } from "./keys.ts";
 import {
+	closeMove,
+	type Move,
+	reopenMove,
+	snoozeMove,
+	wakeMove,
+} from "./moves.ts";
+import {
 	type Choice,
 	describe,
 	parseWhen,
@@ -66,7 +73,6 @@ import {
 	wokeWhy,
 } from "./text.ts";
 
-const POLL = 60_000;
 const TICK = 30_000;
 // How long the cursor rests on a PR before its page is prepared.
 const WARM = 200;
@@ -96,9 +102,19 @@ type Undo =
 export function Inbox(props: { host: InboxHost }) {
 	const host = props.host;
 	const saved = host.view.get() ?? DEFAULT_VIEW;
-	const [data, setData] = createSignal(host.last());
+	// The daemon's inbox, and the writes not answered yet, each moving its
+	// PR at once: the page shows the one with the others applied.
+	const [daemon, setDaemon] = createSignal(host.last());
+	const [moves, setMoves] = createSignal<{ apply: Move }[]>([]);
+	const data = createMemo(() => {
+		const inbox = daemon();
+		return inbox && moves().reduce((shown, move) => move.apply(shown), inbox);
+	});
 	const [error, setError] = createSignal("");
-	const [reading, setReading] = createSignal(0);
+	// How many R reads run.
+	const [refreshing, setRefreshing] = createSignal(0);
+	const reading = () =>
+		refreshing() > 0 || (daemon() ? daemon()?.revalidating === true : !error());
 	const [folds, setFolds] = createSignal(saved.folds);
 	const [filter, setFilter] = createSignal(saved.filter);
 	const [now, setNow] = createSignal(Date.now());
@@ -282,114 +298,108 @@ export function Inbox(props: { host: InboxHost }) {
 	// ------------------------------------------------------------ reads
 
 	let alive = true;
-	let inflight = 0;
-	// An inbox that answers after a later one keeps the later one when that
-	// holds a newer read of GitHub.
+	// The daemon's inbox: the first, then one at every change.
 	const take = (next: InboxData) => {
-		const current = data();
-		if (
-			!current ||
-			Date.parse(next.fetchedAt) >= Date.parse(current.fetchedAt)
-		) {
-			setData(next);
-			setError("");
-			rebuild();
-		}
+		if (!alive) return;
+		setDaemon(next);
+		setError("");
+		rebuild();
 	};
-	// An answer that says GitHub is being read again in the background is
-	// followed by a fresh read, which the daemon serves with that read; it
-	// shows as reading, like R, and says nothing when it ends.
-	const read = async (fresh: boolean, follow = false) => {
-		inflight++;
-		const loud = fresh || !data();
-		if (loud) setReading((n) => n + 1);
+	// R: the new inbox comes through follow before this ends.
+	const refresh = async () => {
+		setRefreshing((n) => n + 1);
 		try {
-			const next = await host.read(fresh);
-			if (!alive) return;
-			take(next);
-			if (next.revalidating) read(true, true);
-			if (fresh && !follow)
+			await host.refresh();
+			const inbox = daemon();
+			if (alive && inbox)
 				flash(
-					next.failure
-						? `Could not read GitHub: ${next.failure}`
-						: `Read GitHub at ${hm(new Date(next.fetchedAt))}`,
+					inbox.failure
+						? `Could not read GitHub: ${inbox.failure}`
+						: `Read GitHub at ${hm(new Date(inbox.fetchedAt))}`,
 				);
 		} catch (err) {
 			if (!alive) return;
-			if (data()) flash(`Could not read the inbox: ${errorText(err)}`);
+			if (daemon()) flash(`Could not read the inbox: ${errorText(err)}`);
 			else setError(errorText(err));
 		} finally {
-			inflight--;
-			if (loud) setReading((n) => n - 1);
+			setRefreshing((n) => n - 1);
 		}
 	};
 
 	// ------------------------------------------------------------ writes
 
 	let undo: Undo | undefined;
-	// One write per item, one after another; the inbox shown is the last
-	// answer. Each failure keeps its reason.
+	// Before the writes: the visual selection ends, and the cursor goes to
+	// `cursor` if given.
+	const begin = (cursor?: string) => {
+		engine.clearVisual();
+		if (cursor) last = { ...last, key: cursor };
+	};
+	// Every item's move shows at once; then one write per item, one after
+	// another, each move dropped once its write is answered: the daemon's
+	// inbox then has it, or, refused, the PR goes back. Each failure keeps
+	// its reason.
 	const each = async <T extends { pr: InboxPR }>(
 		items: readonly T[],
-		run: (item: T) => Promise<InboxData>,
+		move: (item: T) => Move,
+		run: (item: T) => Promise<void>,
 	) => {
+		const pending = items.map((item) => ({
+			item,
+			move: { apply: move(item) },
+		}));
+		setMoves((m) => [...m, ...pending.map((p) => p.move)]);
+		rebuild();
 		const done: T[] = [];
 		const failed: { pr: InboxPR; why: string }[] = [];
-		let inbox: InboxData | undefined;
-		for (const item of items) {
+		for (const { item, move } of pending) {
 			try {
-				inbox = await run(item);
+				await run(item);
 				done.push(item);
 			} catch (err) {
 				failed.push({ pr: item.pr, why: errorText(err) });
 			}
+			if (!alive) continue;
+			setMoves((m) => m.filter((other) => other !== move));
+			rebuild();
 		}
-		return { done, failed, inbox };
-	};
-	// After the writes: the visual selection ends, `u` takes `next` when
-	// given, and the last answer shows, the cursor on `cursor` if given.
-	const finish = (
-		inbox: InboxData | undefined,
-		text: string,
-		next?: Undo | null,
-		cursor?: string,
-	) => {
-		if (!alive) return;
-		if (next !== undefined) undo = next ?? undefined;
-		engine.clearVisual();
-		flash(text);
-		if (!inbox) return;
-		if (cursor) last = { ...last, key: cursor };
-		take(inbox);
+		return { done, failed };
 	};
 	// What a write says of the PRs it could not change: one PR's reason
 	// alone, or each PR with its reason.
 	const failures = (failed: readonly { pr: InboxPR; why: string }[]) =>
 		failed.map((f) => `${ref(f.pr)}: ${f.why}`).join("; ");
 
-	// `said` says what was snoozed; `tail` ends the message.
+	// The PRs move and `said` says so at once; a refusal is said once
+	// answered. `tail` ends the message.
 	const snoozeAll = async (
 		items: { pr: InboxPR; input: SnoozeInput }[],
 		said: (prs: InboxPR[]) => string,
 		cursor?: string,
 		tail = "",
 	) => {
-		const { done, failed, inbox } = await each(items, (item) =>
-			host.snooze(item.pr, item.input),
+		const before = undo;
+		const at = new Date().toISOString();
+		begin(cursor);
+		undo = { did: "snooze", items };
+		flash(`${said(items.map((item) => item.pr))}${tail}`);
+		const { done, failed } = await each(
+			items,
+			(item) => snoozeMove(item.pr, item.input, at),
+			(item) => host.snooze(item.pr, item.input),
 		);
-		const prs = done.map((item) => item.pr);
-		if (!done.length)
-			return finish(
-				undefined,
+		if (!alive || !failed.length) return;
+		if (!done.length) {
+			undo = before;
+			return flash(
 				items.length === 1
 					? (failed[0]?.why ?? "")
 					: `Not snoozed: ${failures(failed)}`,
 			);
-		finish(
-			inbox,
-			`${said(prs)}${failed.length ? ` Not snoozed: ${failures(failed)}.` : ""}${tail}`,
-			{ did: "snooze", items: done },
-			cursor,
+		}
+		undo = { did: "snooze", items: done };
+		flash(
+			`${said(done.map((item) => item.pr))} Not snoozed: ${failures(failed)}.${tail}`,
 		);
 	};
 	// Each item's input is the snooze it ends, for `u` to give back.
@@ -398,21 +408,27 @@ export function Inbox(props: { host: InboxHost }) {
 		said: (prs: InboxPR[]) => string,
 		cursor?: string,
 	) => {
-		const { done, failed, inbox } = await each(items, (item) =>
-			host.wake(item.pr),
+		const before = undo;
+		begin(cursor);
+		undo = { did: "wake", items };
+		flash(said(items.map((item) => item.pr)));
+		const { done, failed } = await each(
+			items,
+			(item) => wakeMove(item.pr),
+			(item) => host.wake(item.pr),
 		);
-		if (!done.length)
-			return finish(
-				undefined,
+		if (!alive || !failed.length) return;
+		if (!done.length) {
+			undo = before;
+			return flash(
 				items.length === 1
 					? (failed[0]?.why ?? "")
 					: `Not woken: ${failures(failed)}`,
 			);
-		finish(
-			inbox,
-			`${said(done.map((item) => item.pr))}${failed.length ? ` Not woken: ${failures(failed)}` : ""}`,
-			{ did: "wake", items: done },
-			cursor,
+		}
+		undo = { did: "wake", items: done };
+		flash(
+			`${said(done.map((item) => item.pr))} Not woken: ${failures(failed)}`,
 		);
 	};
 	const wakeNow = (prs: InboxPR[]) => {
@@ -487,11 +503,14 @@ export function Inbox(props: { host: InboxHost }) {
 			closeAll(allowed, refused);
 		});
 	const closeAll = async (allowed: InboxPR[], refused: InboxPR[]) => {
+		begin();
 		flash(`Closing ${counted(allowed)} on GitHub…`);
-		const { done, failed, inbox } = await each(
+		const { done, failed } = await each(
 			allowed.map((pr) => ({ pr })),
+			({ pr }) => closeMove(pr),
 			({ pr }) => host.close(pr),
 		);
+		if (!alive) return;
 		const closed = done.map(({ pr }) => pr);
 		const parts = [
 			`closed ${closed.length}`,
@@ -511,10 +530,9 @@ export function Inbox(props: { host: InboxHost }) {
 			"inbox.undo",
 			`reopens ${closed.length === 1 ? "it" : "them"}`,
 		);
-		finish(
-			inbox,
+		if (closed.length) undo = { did: "close", prs: closed };
+		flash(
 			`${summary.charAt(0).toUpperCase()}${summary.slice(1)}${closed.length && reopens ? ` ·${reopens}` : ""}`,
-			closed.length ? { did: "close", prs: closed } : undefined,
 		);
 	};
 
@@ -550,20 +568,23 @@ export function Inbox(props: { host: InboxHost }) {
 	// Reopens on GitHub the PRs the last close closed. `u` then has nothing
 	// to undo: closing again needs dd and its question.
 	const reopen = async (prs: InboxPR[]) => {
+		const [first] = prs;
+		begin(first && prKey(first));
 		flash(`Reopening ${counted(prs)} on GitHub…`);
-		const { done, failed, inbox } = await each(
+		const { done, failed } = await each(
 			prs.map((pr) => ({ pr })),
+			({ pr }) => reopenMove(pr),
 			({ pr }) => host.reopen(pr),
 		);
+		if (!alive) return;
 		const back = done.map(({ pr }) => pr);
-		const [first] = back;
-		finish(
-			inbox,
+		undo = failed.length
+			? { did: "close", prs: failed.map((f) => f.pr) }
+			: undefined;
+		flash(
 			back.length
 				? `Reopened ${counted(back)} on GitHub${back.length > 1 ? `: ${names(back)}` : ""}.${failed.length ? ` Not reopened: ${failures(failed)}` : ""}`
 				: `Not reopened: ${failures(failed)}`,
-			failed.length ? { did: "close", prs: failed.map((f) => f.pr) } : null,
-			first && prKey(first),
 		);
 	};
 
@@ -720,7 +741,7 @@ export function Inbox(props: { host: InboxHost }) {
 		},
 		"inbox.ex": () => openLine(""),
 		"inbox.refresh": () => {
-			read(true);
+			refresh();
 		},
 		"inbox.help": () => setHelp((open) => !open),
 		"inbox.palette": () => setPalette((open) => !open),
@@ -741,7 +762,7 @@ export function Inbox(props: { host: InboxHost }) {
 		wake: wakeCommand,
 		close: closeCommand,
 		refresh: () => {
-			read(true);
+			refresh();
 		},
 		noh: () => {
 			applyFilter("");
@@ -782,15 +803,19 @@ export function Inbox(props: { host: InboxHost }) {
 		buffer?.addEventListener("dblclick", onDoubleClick);
 		engine.mount();
 		restore();
-		read(false);
-		const poll = setInterval(() => {
-			if (document.visibilityState === "visible" && !inflight) read(false);
-		}, POLL);
+		// The daemon reads GitHub again while the inbox is followed: no read
+		// here but R.
+		const unfollow = host.follow({
+			inbox: take,
+			failure: (message) => {
+				if (!alive) return;
+				if (daemon()) flash(`Could not read the inbox: ${message}`);
+				else setError(message);
+			},
+		});
 		const tick = setInterval(() => setNow(Date.now()), TICK);
 		const visible = () => {
-			if (document.visibilityState !== "visible") return;
-			setNow(Date.now());
-			read(false);
+			if (document.visibilityState === "visible") setNow(Date.now());
 		};
 		document.addEventListener("visibilitychange", visible);
 		// The reviews column's width comes from the stylesheet, which narrows
@@ -811,7 +836,7 @@ export function Inbox(props: { host: InboxHost }) {
 			for (const off of offs) off();
 			buffer?.removeEventListener("click", onClick);
 			buffer?.removeEventListener("dblclick", onDoubleClick);
-			clearInterval(poll);
+			unfollow();
 			clearInterval(tick);
 			document.removeEventListener("visibilitychange", visible);
 			engine.unmount();

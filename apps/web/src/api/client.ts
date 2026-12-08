@@ -93,6 +93,9 @@ export const config = () => get<Config>("/api/config");
 // The inbox; fresh asks the daemon for a new read of GitHub.
 export const inbox = (fresh = false) =>
 	get<Inbox>(fresh ? "/api/inbox?fresh=1" : "/api/inbox");
+// The inbox's stream: "inbox" events with the whole inbox, "failure" ones
+// with why there is none to show.
+export const inboxEventsUrl = "/api/inbox/events";
 export const doc = (pr: PrRef) => get<Snapshot>(prRoute(pr, "doc"));
 // Has the daemon build the PR's document, as `doc` does, without reading it.
 export const warm = async (pr: PrRef, signal: AbortSignal) => {
