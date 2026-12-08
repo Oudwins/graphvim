@@ -20,7 +20,7 @@ import (
 // the session's token in its environment (GRAPHVIM_PR, GRAPHVIM_CHAT_TOKEN;
 // see newAgents). Reading tools and document writes run this CLI's own
 // commands, so the agent reads and writes what `graphvim diff`, `show` and
-// `tab put` would; the chat's tools (threads, show, cite, comment, reply) go to
+// `tab put` would; the chat's tools (threads, screen, show, cite, comment, reply) go to
 // the daemon with the token, which names the PR.
 func setupMCP(fs *flag.FlagSet) func(*app, []string) error {
 	return func(a *app, pos []string) error {
@@ -133,7 +133,7 @@ func (a *app) mcpAnswer(pr, token string, msg rpcMessage) (any, *rpcError) {
 // of its guide, from the catalog.
 func mcpInstructions(pr string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "graphvim's review page for the pull request %s. A message starts with where the reviewer's cursor is when it has moved since the message before. Read the PR with diff, doc and threads; answer in the chat with show (blocks) and cite (lines); comment on the PR with comment and reply, which go to the reviewer's pending review; write the review document with tab_put, block_put, block_rm and tab_rm. Every block is checked against the PR's diff; a refused one comes back as `path: message` lines to fix. Call guide with a type for its fields and JSON Schema before using it.\n\nBlock types:\n", pr)
+	fmt.Fprintf(&b, "graphvim's review page for the pull request %s. A message starts with where the reviewer's cursor is when it has moved since the message before. Read the PR with diff, doc and threads, and what the reviewer's page shows now with screen; answer in the chat with show (blocks) and cite (lines); comment on the PR with comment and reply, which go to the reviewer's pending review; write the review document with tab_put, block_put, block_rm and tab_rm. Every block is checked against the PR's diff; a refused one comes back as `path: message` lines to fix. Call guide with a type for its fields and JSON Schema before using it.\n\nBlock types:\n", pr)
 	for _, t := range catalog.Types() {
 		fmt.Fprintf(&b, "- %s: %s\n", t, guideSummary(catalog.Get(t).Guide))
 	}
@@ -277,6 +277,14 @@ var mcpTools = []mcpTool{
 		InputSchema: object(map[string]any{}),
 		run: func(a *app, _, token string, _ json.RawMessage) (string, bool) {
 			return a.daemon("GET", "/api/mcp/threads", token, nil, "")
+		},
+	},
+	{
+		Name:        "screen",
+		Description: "What the reviewer's page shows now: the tab, whether the chat hides it (full screen), and in view the blocks (ids, as doc names them), the diff lines of each file and side, and each graph's nodes with the one selected and the one under the cursor. Read what they hold with doc and diff.",
+		InputSchema: object(map[string]any{}),
+		run: func(a *app, _, token string, _ json.RawMessage) (string, bool) {
+			return a.daemon("GET", "/api/mcp/screen", token, nil, "")
 		},
 	},
 	{

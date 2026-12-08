@@ -67,6 +67,28 @@ export type Cite = {
   lines: number[];
 };
 
+export type Screen = {
+  tab?: string;
+  chat: string;
+  blocks: string[];
+  lines: ScreenLines[];
+  graphs: ScreenGraph[];
+};
+
+export type ScreenLines = {
+  path: string;
+  side: string;
+  lines: number[];
+  hunks: string[];
+};
+
+export type ScreenGraph = {
+  block: string;
+  nodes: string[];
+  selected?: string;
+  cursor?: string;
+};
+
 export type TurnInput = {
   text: string;
   context: TurnContext;

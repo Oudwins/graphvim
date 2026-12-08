@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Oudwins/graphvim/apps/server/internal/agents"
 	"github.com/Oudwins/graphvim/apps/server/internal/catalog"
@@ -30,9 +31,11 @@ func registerChat(mux *http.ServeMux, h *handlers) {
 	mux.HandleFunc("PUT "+prPath+"/chat/agent", h.chatAgent)
 	mux.HandleFunc("PUT "+prPath+"/tabs/{tab}/version", h.tabVersion)
 	mux.HandleFunc("PUT "+prPath+"/chat/pins/{tab}", h.pin)
+	mux.HandleFunc("PUT "+prPath+"/chat/screen", h.chatScreen)
 	// What the agent's graphvim MCP server asks: the PR is the one its
 	// session's token names.
 	mux.HandleFunc("GET /api/mcp/threads", h.mcpThreads)
+	mux.HandleFunc("GET /api/mcp/screen", h.mcpScreen)
 	mux.HandleFunc("POST /api/mcp/show", h.mcpShow)
 	mux.HandleFunc("POST /api/mcp/cite", h.mcpCite)
 	mux.HandleFunc("POST /api/mcp/comment", h.mcpComment)
@@ -223,6 +226,47 @@ func (h *handlers) pin(w http.ResponseWriter, r *http.Request) {
 	h.write(w, r, err, func(s *doc.Store) error {
 		return s.PutTab(doc.Tab{ID: r.PathValue("tab"), Title: in.Title, Blocks: in.Blocks}, -1)
 	})
+}
+
+// chatScreen keeps what the page shows, for the agent's screen tool.
+func (h *handlers) chatScreen(w http.ResponseWriter, r *http.Request) {
+	pr, ok := h.pr(w, r)
+	if !ok {
+		return
+	}
+	var in agents.Screen
+	if err := decodeStrict(r.Body, &in); failed(w, err) {
+		return
+	}
+	if err := h.d.Agents.SetScreen(pr, in); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// MCPScreen is GET /api/mcp/screen: what the page last said it shows, and
+// how many seconds ago.
+type MCPScreen struct {
+	Screen  agents.Screen `json:"screen"`
+	Seconds int           `json:"seconds"`
+}
+
+func (h *handlers) mcpScreen(w http.ResponseWriter, r *http.Request) {
+	pr, ok := h.mcpPR(w, r)
+	if !ok {
+		return
+	}
+	s, at, err := h.d.Agents.Screen(pr)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if at.IsZero() {
+		http.Error(w, "the reviewer's page has not said what it shows: it is not open", http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusOK, MCPScreen{Screen: s, Seconds: int(time.Since(at).Seconds())})
 }
 
 // mcpPR is the PR the request's bearer token names, or a 403.

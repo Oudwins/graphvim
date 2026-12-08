@@ -1,4 +1,4 @@
-import type { Block, TurnContext } from "@graphvim/protocol";
+import type { Block, Screen, TurnContext } from "@graphvim/protocol";
 import type { ChatView } from "./reducer.ts";
 
 // Everything the chat needs from outside itself, for one PR's chat. The
@@ -16,6 +16,8 @@ export type ChatHost = {
 	// Starts the agent ahead of the first message, so its models show.
 	warm(): Promise<void>;
 	setAgent(harness: string, model: string): Promise<void>;
+	// Tells the daemon what the page shows, for the agent's screen tool.
+	screen(screen: Screen): Promise<void>;
 	// Puts blocks as a new tab of the review document (gP).
 	pin(tab: {
 		id: string;

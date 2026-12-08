@@ -3,6 +3,7 @@ import type {
 	ChatEvent,
 	ChatItem,
 	ChatState,
+	Screen,
 	TurnContext,
 } from "@graphvim/protocol";
 import { createSignal } from "solid-js";
@@ -147,7 +148,8 @@ export function createFixtureChat(
 	};
 	const sent: { text: string; context: TurnContext }[] = [];
 	const pinned: unknown[] = [];
-	Object.assign(window, { graphvimChat: { sent, pinned } });
+	const screens: Screen[] = [];
+	Object.assign(window, { graphvimChat: { sent, pinned, screens } });
 	let running: string | undefined;
 	return {
 		view,
@@ -178,6 +180,9 @@ export function createFixtureChat(
 		setAgent: async (harness, model) => state({ harness, model }),
 		// The script's agent is there from the start.
 		warm: async () => {},
+		screen: async (screen) => {
+			screens.push(screen);
+		},
 		pin: async (tab) => {
 			pinned.push(tab);
 		},

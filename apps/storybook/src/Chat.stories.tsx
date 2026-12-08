@@ -3,6 +3,7 @@ import { Review } from "@graphvim/review";
 import type { Engine } from "@graphvim/vim";
 import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { recipesSnapshot } from "./fixtures/blocks.ts";
 import { createFixtureChat } from "./fixtures/chat.ts";
 import { createFixtureHost, type FixtureOptions } from "./fixtures/host.ts";
 import { tabbedSnapshot } from "./fixtures/snapshot.ts";
@@ -112,3 +113,7 @@ export const Long = story({
 		})),
 	},
 });
+
+// The chat over every recipe tab, a graph among them, for what the page
+// tells the agent it shows.
+export const Recipes = story({ options: { snapshot: recipesSnapshot } });

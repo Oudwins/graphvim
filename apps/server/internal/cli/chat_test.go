@@ -164,6 +164,7 @@ func TestChatEndToEnd(t *testing.T) {
 				call(13, "comment", `{"path":"a.go","side":"RIGHT","lines":[2,3],"body":"Prefer a switch here."}`),
 				call(14, "comment", `{"path":"a.go","side":"RIGHT","lines":[3,3],"body":" "}`),
 				call(15, "reply", `{"thread":"PRRT_nope","body":"Agreed."}`),
+				call(16, "screen", `{}`),
 			)
 		}, Events: fake.Text("a1", "Done.")}
 	}}
@@ -183,6 +184,14 @@ func TestChatEndToEnd(t *testing.T) {
 	t.Setenv("GV_GH_LOG", ghLog)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
+	// The page says what it shows; the agent's screen tool reads it.
+	if code, body := c.page("PUT", "/api/pr/acme/widgets/7/chat/screen", `{"tab":"review","chat":"panel","blocks":["default-review"],"lines":[{"path":"a.go","side":"RIGHT","lines":[1,9],"hunks":["h1"]}],"graphs":[{"block":"g","nodes":["a","b"],"selected":"a"}]}`); code != http.StatusNoContent {
+		t.Fatalf("screen: %d %s", code, body)
+	}
+	if code, _ := c.page("PUT", "/api/pr/acme/widgets/7/chat/screen", `{"nope":1}`); code != http.StatusBadRequest {
+		t.Fatalf("a screen with an unknown field: %d", code)
+	}
+
 	if code, body := c.page("POST", "/api/pr/acme/widgets/7/chat/turns", `{"text":"what does it do?","context":{"tab":"review","path":"a.go","side":"RIGHT","lines":[3,3]}}`); code != http.StatusAccepted {
 		t.Fatalf("send: %d %s", code, body)
 	}
@@ -190,7 +199,7 @@ func TestChatEndToEnd(t *testing.T) {
 
 	checks := map[int]string{
 		1:  "- prose: One short markdown section",
-		2:  "diff doc threads guide show cite comment reply tab_put tab_rm block_put block_rm",
+		2:  "diff doc threads screen guide show cite comment reply tab_put tab_rm block_put block_rm",
 		4:  "h1 a.go @@",
 		5:  "shown in the chat",
 		6:  "isError: refused; fix these and call it again:\nblocks[0].items[0].severity: string must be one of [high medium low]",
@@ -203,6 +212,7 @@ func TestChatEndToEnd(t *testing.T) {
 		13: "added to the reviewer's pending review",
 		14: "isError: refused; fix these and call it again:\nbody: body is empty",
 		15: `isError: refused; fix these and call it again:` + "\n" + `thread: not a thread of the PR: "PRRT_nope"`,
+		16: `"selected": "a"`,
 	}
 	for id, want := range checks {
 		if !strings.Contains(answers[id], want) {

@@ -38,6 +38,7 @@ export function createLiveChatHost(pr: PrKey) {
 		interrupt: () => api.interrupt(pr),
 		warm: () => api.warmChat(pr),
 		setAgent: (harness, model) => api.setAgent(pr, { harness, model }),
+		screen: (screen) => api.putScreen(pr, screen),
 		pin: (tab) =>
 			api.pin(pr, tab.id, { title: tab.title, blocks: [...tab.blocks] }),
 	};

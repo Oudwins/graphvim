@@ -109,6 +109,36 @@ type Model struct {
 	Name string `json:"name"`
 }
 
+// Screen is what the reviewer's page shows, as it last said: the tab, how
+// the chat is open ("closed", "panel" or "full", which hides the page), and
+// in view on the page the blocks (their ids), the diff lines of each file's
+// side and the nodes of each graph.
+type Screen struct {
+	Tab    string        `json:"tab,omitempty"`
+	Chat   string        `json:"chat"`
+	Blocks []string      `json:"blocks"`
+	Lines  []ScreenLines `json:"lines"`
+	Graphs []ScreenGraph `json:"graphs"`
+}
+
+// ScreenLines is the lines in view of one side of a file, [first, last],
+// and the hunks they are in.
+type ScreenLines struct {
+	Path  string   `json:"path"`
+	Side  string   `json:"side"`
+	Lines []int    `json:"lines"`
+	Hunks []string `json:"hunks"`
+}
+
+// ScreenGraph is a graph block in view: its nodes in view, the one the
+// inspector shows and the one under the cursor.
+type ScreenGraph struct {
+	Block    string   `json:"block"`
+	Nodes    []string `json:"nodes"`
+	Selected string   `json:"selected,omitempty"`
+	Cursor   string   `json:"cursor,omitempty"`
+}
+
 // TurnContext is where the page's cursor was when the message was sent:
 // the tab shown, the block under the cursor, and the diff line or visual
 // selection (path, side, lines as [start, end]) when there was one, plus

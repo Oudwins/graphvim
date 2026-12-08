@@ -9,6 +9,7 @@ import type {
 	Inbox,
 	PinInput,
 	ResolveThreadInput,
+	Screen,
 	Snapshot,
 	SnoozeInput,
 	SubmitReviewInput,
@@ -155,3 +156,5 @@ export const warmChat = (pr: PrRef) =>
 	write("POST", prRoute(pr, "chat", "warm"), {});
 export const setAgent = (pr: PrRef, input: AgentInput) =>
 	write("PUT", prRoute(pr, "chat", "agent"), input);
+export const putScreen = (pr: PrRef, screen: Screen) =>
+	write("PUT", prRoute(pr, "chat", "screen"), screen);

@@ -5,6 +5,7 @@ import {
 	type Host,
 	Markdown,
 	ReviewProvider,
+	screenContext,
 	visibleTabs,
 } from "@graphvim/review";
 import {
@@ -40,6 +41,7 @@ export function Chat(props: {
 	const [note, setNote] = createSignal("");
 	let composer: HTMLTextAreaElement | undefined;
 	let log: HTMLDivElement | undefined;
+	let aside: HTMLElement | undefined;
 	const bindings = () => props.bindings ?? CHAT_BINDINGS;
 	const view = () => props.host.view();
 
@@ -68,6 +70,50 @@ export function Chat(props: {
 		document.documentElement.classList.toggle("gv-chat-open", m === "panel");
 		return () => document.documentElement.classList.remove("gv-chat-open");
 	});
+
+	// Tells the daemon what the page shows, for the agent's screen tool: a
+	// moment after what can change it (scrolling, keys, clicks, the wheel,
+	// the window's size, the chat opening or closing), when it changed. In
+	// full screen the chat hides the page.
+	createEffect(
+		() => ({ engine: props.engine, mode: mode() }),
+		({ engine, mode }) => {
+			if (!engine) return;
+			let last = "";
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const report = () => {
+				clearTimeout(timer);
+				timer = setTimeout(() => {
+					const page =
+						mode === "full"
+							? {
+									tab: engine.scope() || undefined,
+									blocks: [],
+									lines: [],
+									graphs: [],
+								}
+							: screenContext(
+									engine,
+									aside?.getBoundingClientRect().left ?? innerWidth,
+								);
+					const screen = { ...page, chat: mode };
+					const json = JSON.stringify(screen);
+					if (json === last) return;
+					last = json;
+					props.host.screen(screen).catch(() => {});
+				}, 300);
+			};
+			const events = ["scroll", "resize", "keyup", "pointerup", "wheel"];
+			for (const name of events)
+				window.addEventListener(name, report, { capture: true, passive: true });
+			report();
+			return () => {
+				clearTimeout(timer);
+				for (const name of events)
+					window.removeEventListener(name, report, { capture: true });
+			};
+		},
+	);
 	// Full screen covers the page below its top bar, so its tabs stay in
 	// sight. The page's keys are held back, but for the chat's and the
 	// tabs', which leave full screen (a tab key, or a click on a tab, then
@@ -423,6 +469,9 @@ export function Chat(props: {
 	return (
 		<Show when={mode() !== "closed"}>
 			<aside
+				ref={(el) => {
+					aside = el;
+				}}
 				class="gv-chat"
 				data-mode={mode()}
 				aria-label="Agent chat"

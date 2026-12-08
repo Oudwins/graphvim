@@ -83,6 +83,9 @@ type chat struct {
 	// turns: the harness changed, or the old session could not be resumed.
 	handover bool
 	idle     *time.Timer
+	// What the page last said it shows, and when.
+	screen   Screen
+	screenAt time.Time
 	// The text delta gathering for the item it names.
 	delta      Event
 	deltaTimer *time.Timer
@@ -791,6 +794,31 @@ func (m *Manager) dropToken(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.tokens, hashToken(token))
+}
+
+// SetScreen keeps what pr's page says it shows, for the agent's screen
+// tool; it is not logged.
+func (m *Manager) SetScreen(pr paths.PR, s Screen) error {
+	c, err := m.get(pr)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.screen, c.screenAt = s, m.now()
+	return nil
+}
+
+// Screen is what pr's page last said it shows and when, a zero time when it
+// has said nothing since the daemon started.
+func (m *Manager) Screen(pr paths.PR) (Screen, time.Time, error) {
+	c, err := m.get(pr)
+	if err != nil {
+		return Screen{}, time.Time{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.screen, c.screenAt, nil
 }
 
 // PROf is the PR whose session holds token. Only hashes are kept.

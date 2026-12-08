@@ -2870,48 +2870,90 @@ check("chat: ⌘K and the page's ⌘ keys work from the composer", async () => {
 	ok(await exists(".gv-palette"), "with the palette open");
 });
 
-check("chat: it opens at its end; Ctrl-d and Ctrl-u scroll it half a page", async () => {
-	await page.open("chat--long");
-	await page.keys("gc");
-	await page.waitFor(
-		`document.activeElement?.classList.contains("gv-chat-input")`,
-	);
-	const log = `document.querySelector(".gv-chat-log")`;
-	ok(
-		await js(`${log}.scrollHeight > ${log}.clientHeight * 1.5`),
-		"the chat is taller than the panel",
-	);
-	const end = `${log}.scrollTop + ${log}.clientHeight >= ${log}.scrollHeight - 1`;
-	await page.waitFor(end);
-	await page.keys("<Escape>");
-	await page.keys("gc");
-	await page.keys("gc");
-	await page.waitFor(
-		`document.activeElement?.classList.contains("gv-chat-input")`,
-	);
-	ok(await js(end), "it opens at its end, every time");
-	await js(`${log}.scrollTop = 0`);
-	const half = await js(`Math.round(${log}.clientHeight / 2)`);
-	await page.keys("<C-d>");
-	await page.waitFor(`Math.abs(${log}.scrollTop - ${half}) <= 1`);
-	ok(
-		await js(`document.activeElement?.classList.contains("gv-chat-input")`),
-		"from the composer, which keeps focus",
-	);
-	await page.keys("<C-u>");
-	await page.waitFor(`${log}.scrollTop === 0`);
-	await page.keys("<Escape>");
-	await page.keys("gC");
-	await page.waitFor(`document.querySelector(".gv-chat[data-mode=full]")`);
-	await js(`document.activeElement.blur()`);
-	await js(`${log}.scrollTop = 0`);
-	await page.keys("<C-d>");
-	await page.waitFor(`${log}.scrollTop > 0`);
-	ok(
-		await exists(".gv-chat[data-mode=full]"),
-		"and in full screen outside the composer, staying there",
-	);
-});
+check(
+	"chat: it opens at its end; Ctrl-d and Ctrl-u scroll it half a page",
+	async () => {
+		await page.open("chat--long");
+		await page.keys("gc");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		const log = `document.querySelector(".gv-chat-log")`;
+		ok(
+			await js(`${log}.scrollHeight > ${log}.clientHeight * 1.5`),
+			"the chat is taller than the panel",
+		);
+		const end = `${log}.scrollTop + ${log}.clientHeight >= ${log}.scrollHeight - 1`;
+		await page.waitFor(end);
+		await page.keys("<Escape>");
+		await page.keys("gc");
+		await page.keys("gc");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		ok(await js(end), "it opens at its end, every time");
+		await js(`${log}.scrollTop = 0`);
+		const half = await js(`Math.round(${log}.clientHeight / 2)`);
+		await page.keys("<C-d>");
+		await page.waitFor(`Math.abs(${log}.scrollTop - ${half}) <= 1`);
+		ok(
+			await js(`document.activeElement?.classList.contains("gv-chat-input")`),
+			"from the composer, which keeps focus",
+		);
+		await page.keys("<C-u>");
+		await page.waitFor(`${log}.scrollTop === 0`);
+		await page.keys("<Escape>");
+		await page.keys("gC");
+		await page.waitFor(`document.querySelector(".gv-chat[data-mode=full]")`);
+		await js(`document.activeElement.blur()`);
+		await js(`${log}.scrollTop = 0`);
+		await page.keys("<C-d>");
+		await page.waitFor(`${log}.scrollTop > 0`);
+		ok(
+			await exists(".gv-chat[data-mode=full]"),
+			"and in full screen outside the composer, staying there",
+		);
+	},
+);
+
+check(
+	"chat: the page tells the agent what it shows, a graph's nodes too",
+	async () => {
+		await page.open("chat--recipes");
+		const last = `window.graphvimChat.screens.at(-1)`;
+		await js(
+			`[...document.querySelectorAll(".gv-tabbar button")].find((b) => b.textContent.includes("Architecture")).click()`,
+		);
+		await page.waitFor(`${last}?.graphs?.[0]?.nodes?.length > 0`);
+		const screen = await js(last);
+		eq(screen.chat, "closed", "with the chat closed");
+		eq(screen.blocks, ["architecture"], "the graph block is in view");
+		eq(
+			screen.graphs[0].block,
+			"architecture",
+			"the graph is named by its block",
+		);
+		ok(screen.graphs[0].nodes.includes("client"), "its nodes in view");
+		await page.keys("gc");
+		await page.waitFor(`${last}?.chat === "panel"`);
+		await page.keys("<Escape>");
+		await page.keys("gC");
+		await page.waitFor(
+			`${last}?.chat === "full" && ${last}.graphs.length === 0`,
+		);
+		const sent = await js("window.graphvimChat.screens.length");
+		await page.keys("<Escape>");
+		await page.keys("<Escape>");
+		await page.waitFor(`${last}?.chat === "panel"`);
+		await js(`window.dispatchEvent(new Event("resize"))`);
+		await wait(500);
+		eq(
+			await js("window.graphvimChat.screens.length"),
+			sent + 1,
+			"an unchanged page is not told again",
+		);
+	},
+);
 
 check("chat: go opens the folds around a cited line", async () => {
 	await page.open("chat--default");
