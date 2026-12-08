@@ -2870,6 +2870,40 @@ check("chat: ⌘K and the page's ⌘ keys work from the composer", async () => {
 	ok(await exists(".gv-palette"), "with the palette open");
 });
 
+check("chat: Ctrl-d and Ctrl-u scroll the chat half a page", async () => {
+	await page.open("chat--long");
+	await page.keys("gc");
+	await page.waitFor(
+		`document.activeElement?.classList.contains("gv-chat-input")`,
+	);
+	const log = `document.querySelector(".gv-chat-log")`;
+	ok(
+		await js(`${log}.scrollHeight > ${log}.clientHeight * 1.5`),
+		"the chat is taller than the panel",
+	);
+	await js(`${log}.scrollTop = 0`);
+	const half = await js(`Math.round(${log}.clientHeight / 2)`);
+	await page.keys("<C-d>");
+	await page.waitFor(`Math.abs(${log}.scrollTop - ${half}) <= 1`);
+	ok(
+		await js(`document.activeElement?.classList.contains("gv-chat-input")`),
+		"from the composer, which keeps focus",
+	);
+	await page.keys("<C-u>");
+	await page.waitFor(`${log}.scrollTop === 0`);
+	await page.keys("<Escape>");
+	await page.keys("gC");
+	await page.waitFor(`document.querySelector(".gv-chat[data-mode=full]")`);
+	await js(`document.activeElement.blur()`);
+	await js(`${log}.scrollTop = 0`);
+	await page.keys("<C-d>");
+	await page.waitFor(`${log}.scrollTop > 0`);
+	ok(
+		await exists(".gv-chat[data-mode=full]"),
+		"and in full screen outside the composer, staying there",
+	);
+});
+
 check("chat: go opens the folds around a cited line", async () => {
 	await page.open("chat--default");
 	await page.keys("<M-2>");

@@ -102,3 +102,13 @@ export const Answered = story({
 		],
 	},
 });
+
+// A chat many screens tall, to scroll.
+export const Long = story({
+	chat: {
+		history: Array.from({ length: 30 }, (_, i) => ({
+			text: `question ${i + 1}`,
+			items: [{ id: `a${i}`, kind: "text", text: `Answer ${i + 1}.` }],
+		})),
+	},
+});

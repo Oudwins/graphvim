@@ -44,6 +44,14 @@ export function Chat(props: {
 	const view = () => props.host.view();
 
 	const focusComposer = () => requestAnimationFrame(() => composer?.focus());
+	// Scrolls the log half its height for chat.scrollDown and chat.scrollUp,
+	// and says whether the command was one of them.
+	const scroll = (command: string) => {
+		const step = { "chat.scrollDown": 1, "chat.scrollUp": -1 }[command];
+		if (!step) return false;
+		log?.scrollBy({ top: (step * log.clientHeight) / 2 });
+		return true;
+	};
 	const toPage = () => {
 		composer?.blur();
 		if (mode() === "full") setMode("panel");
@@ -122,6 +130,8 @@ export function Chat(props: {
 					return;
 				}
 				pending = [];
+				const own = bindings().find((b) => b.sequence === typed.at(-1));
+				if (own && scroll(own.command)) return ev.preventDefault();
 				if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey)
 					composer?.focus();
 			};
@@ -375,7 +385,7 @@ export function Chat(props: {
 			return void stop();
 		}
 		ev.preventDefault();
-		toPage();
+		if (!scroll(binding.command)) toPage();
 	};
 
 	const key = (command: string) =>

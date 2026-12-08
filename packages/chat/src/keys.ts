@@ -16,9 +16,17 @@ export const CHAT_BINDINGS: Binding[] = [
 	bind("Ctrl-h", "chat.focusLeft", "In the composer: back to the page"),
 	bind("Escape", "chat.leave", "In the composer: back to the page"),
 	bind("Ctrl-c", "chat.stop", "In the composer: stop the agent"),
+	bind("Ctrl-d", "chat.scrollDown", "In the chat: scroll half a page down"),
+	bind("Ctrl-u", "chat.scrollUp", "In the chat: scroll half a page up"),
 	bind("go", "chat.jumpCite", "Go to the next line the newest answer cites"),
 	bind("gP", "chat.pin", "Make the newest answer a tab"),
 ];
 
 // The commands whose keys the composer reads.
-export const COMPOSER = new Set(["chat.focusLeft", "chat.leave", "chat.stop"]);
+export const COMPOSER = new Set([
+	"chat.focusLeft",
+	"chat.leave",
+	"chat.stop",
+	"chat.scrollDown",
+	"chat.scrollUp",
+]);
