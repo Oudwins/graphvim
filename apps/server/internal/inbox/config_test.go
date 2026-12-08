@@ -96,6 +96,9 @@ func TestConfigSections(t *testing.T) {
 	// No decision from GitHub: an approval by someone else counts.
 	undecided := halfApproved
 	undecided.ReviewDecision = ""
+	// Asked again after approving: the approval still stands.
+	undecidedReAsked := undecided
+	undecidedReAsked.Requests = []github.ReviewRequest{{Login: me}, {Login: mira.Login}}
 	undecidedUnreviewed := asked
 	undecidedUnreviewed.ReviewDecision = ""
 	approved := pr(1, kai)
@@ -118,6 +121,7 @@ func TestConfigSections(t *testing.T) {
 		{"theirs, asked, approved by others", approvedByOthers, "optional"},
 		{"theirs, asked, short of approvals", halfApproved, "review"},
 		{"theirs, asked, no decision, approved by someone", undecided, "optional"},
+		{"theirs, asked, no decision, approver asked again", undecidedReAsked, "optional"},
 		{"theirs, asked, no decision, no approval", undecidedUnreviewed, "review"},
 		{"theirs, changes requested", changes, "waiting"},
 		{"theirs, approved", approved, ""},

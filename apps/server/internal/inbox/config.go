@@ -231,7 +231,7 @@ func (c Config) group(p github.InboxPR, viewer string, reviewers []Reviewer) str
 			others = append(others, r.State)
 		}
 	}
-	decision := approval(p, others)
+	decision := approval(p, viewer)
 	if len(others) == 0 {
 		others = []string{ReviewNone}
 	}
@@ -267,9 +267,10 @@ func myReview(p github.InboxPR, viewer string) string {
 
 // approval is GitHub's review decision on p as an Approval value. With no
 // decision (its branch rules ask for no review, or GitHub gives none), it is
-// told by the states of its reviewers other than the viewer: a change
-// request, else an approval, else none.
-func approval(p github.InboxPR, states []string) string {
+// told by the standing reviews of its reviewers other than the viewer, the
+// author and bots, whether or not they are asked again: a change request,
+// else an approval, else none.
+func approval(p github.InboxPR, viewer string) string {
 	switch p.ReviewDecision {
 	case "APPROVED":
 		return ApprovalApproved
@@ -277,6 +278,12 @@ func approval(p github.InboxPR, states []string) string {
 		return ApprovalRequired
 	case "CHANGES_REQUESTED":
 		return ApprovalChangesRequested
+	}
+	states := []string{}
+	for _, r := range slices.Concat(p.Latest, p.Opinionated) {
+		if !r.Bot && r.By.Login != viewer && r.By.Login != p.Author.Login {
+			states = append(states, standing(p, r.By.Login))
+		}
 	}
 	switch {
 	case slices.Contains(states, ReviewChangesRequested):
