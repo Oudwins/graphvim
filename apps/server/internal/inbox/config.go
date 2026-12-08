@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -126,6 +127,12 @@ func LoadConfig(path string) (Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return DefaultConfig, fmt.Errorf("%s: inbox: %w", path, err)
 	}
+	// A null decodes as a setting left out; say so rather than take it.
+	var raw any
+	_ = json.Unmarshal(file.Inbox, &raw)
+	if err := noNull("", raw); err != nil {
+		return DefaultConfig, fmt.Errorf("%s: inbox: %w", path, err)
+	}
 	if err := c.check(); err != nil {
 		return DefaultConfig, fmt.Errorf("%s: inbox: %w", path, err)
 	}
@@ -165,6 +172,34 @@ func (c Config) check() error {
 		errs = append(errs, values(at+".author", s.Author, authors), values(at+".myReview", s.MyReview, reviewStates), values(at+".reviewers", s.Reviewers, reviewStates), values(at+".approval", s.Approval, approvals))
 	}
 	return errors.Join(errs...)
+}
+
+// noNull is the first null in v, at its path from at.
+func noNull(at string, v any) error {
+	switch v := v.(type) {
+	case nil:
+		if at == "" {
+			return errors.New("null; leave it out for the defaults")
+		}
+		return fmt.Errorf("%s: null; leave it out instead", at)
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			child := k
+			if at != "" {
+				child = at + "." + k
+			}
+			if err := noNull(child, v[k]); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, x := range v {
+			if err := noNull(fmt.Sprintf("%s[%d]", at, i), x); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func values(at string, got, allowed []string) error {
@@ -217,19 +252,17 @@ func repoMatches(pattern, owner, repo string) bool {
 	return strings.EqualFold(o, owner) && (r == "*" || strings.EqualFold(r, repo))
 }
 
-// myReview is where the viewer's review of p stands: requested when asked
-// directly, or through a team before reviewing; else their standing review,
+// myReview is where the viewer's review of p stands: requested when a review
+// is asked of them, directly or through a team; else their standing review,
 // or ReviewNone.
 func myReview(p github.InboxPR, viewer string) string {
-	s := standing(p, viewer)
-	direct := slices.ContainsFunc(p.Requests, func(r github.ReviewRequest) bool { return !r.Team && r.Login == viewer })
-	switch {
-	case direct || (p.ReviewRequested && s == ""):
+	if p.ReviewRequested || slices.ContainsFunc(p.Requests, func(r github.ReviewRequest) bool { return !r.Team && r.Login == viewer }) {
 		return ReviewRequested
-	case s == "":
-		return ReviewNone
 	}
-	return s
+	if s := standing(p, viewer); s != "" {
+		return s
+	}
+	return ReviewNone
 }
 
 // approval is GitHub's review decision on p as an Approval value. With no

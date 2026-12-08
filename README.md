@@ -35,7 +35,7 @@ graphvim prepare <pr url | owner/repo#N | N> --repo <checkout>   # prints the pa
 `http://127.0.0.1:4222/` is your inbox: your open PRs and those you are asked to review, drawn as a vim buffer in sections. With no config, there are four. Review bots never count as reviewers.
 
 - **Needs your attention**: your PRs that nobody has been asked to review yet, or where a reviewer has commented, approved or requested changes and has not been asked again.
-- **Review requested**: others' PRs that ask you for a review, directly, or through a team before you reviewed.
+- **Review requested**: others' PRs that ask you for a review, directly or through a team.
 - **Waiting on author**: others' PRs where your standing review is not an approval (changes requested, only comments, a dismissed approval), and you have not been asked again.
 - **Approved**: others' PRs you approved.
 
@@ -230,7 +230,7 @@ The config file's `inbox` setting chooses the repositories the inbox lists and i
 - `sections` is the sections in order. A PR is in the first one it matches, and is not listed when it matches none: above, PRs you approved. Left out: the four sections above. Snoozed always comes last.
 - A section has an `id` (lower-case letters, digits and dashes, not `snoozed`), a `name`, an optional `description` (shown by `K` and the help), and up to four conditions. A PR matches when every condition the section has holds, each by any one of its values. A section with no conditions takes every PR left.
   - `author`: `me` (you wrote the PR) or `others`.
-  - `myReview`: where your own review stands: `requested` (asked directly, or through a team before you reviewed), `approved`, `changes_requested`, `commented` (comments only, or a dismissed verdict) or `none`.
+  - `myReview`: where your own review stands: `requested` (asked directly or through a team, and not reviewed since), `approved`, `changes_requested`, `commented` (comments only, or a dismissed verdict) or `none`.
   - `reviewers`: holds when a reviewer other than you and the author, and not a bot, is in one of the states `myReview` takes; `none` holds when there is no such reviewer. A reviewer asked again after reviewing is `requested`.
   - `approval`: whether the PR has the approval it needs: `approved`, `required` (it needs one or more) or `changes_requested`, as GitHub decides it from the branch rules. When GitHub gives no decision (the rules ask for no review), a standing change request by someone other than you (not a bot) makes it `changes_requested`, else an approval `approved`, else `required`. A section `{ "myReview": ["requested"], "approval": ["approved"] }` before one with only `"myReview": ["requested"]` splits optional reviews from the ones a merge waits for.
 - The daemon reads this setting again on every read of the inbox. When it is wrong (an unknown key, a bad value, an empty list), the inbox shows the default sections of every repository, and the box above the status line says why. The daemon prepares only the PRs the inbox lists.

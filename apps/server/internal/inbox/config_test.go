@@ -46,6 +46,10 @@ func TestLoadConfig(t *testing.T) {
 		{"bad state", `{"sections": [{"id": "a", "name": "A", "myReview": ["waiting"]}]}`, `sections[0].myReview: "waiting"`},
 		{"empty list", `{"sections": [{"id": "a", "name": "A", "reviewers": []}]}`, "sections[0].reviewers: empty"},
 		{"bad approval", `{"sections": [{"id": "a", "name": "A", "approval": ["merged"]}]}`, `sections[0].approval: "merged" is not one of approved, required, changes_requested`},
+		{"null inbox", `null`, "inbox: null; leave it out"},
+		{"null repos", `{"repos": null}`, "inbox: repos: null"},
+		{"null sections", `{"sections": null}`, "inbox: sections: null"},
+		{"null condition", `{"sections": [{"id": "a", "name": "A", "author": null}]}`, "inbox: sections[0].author: null"},
 		{"unknown section key", `{"sections": [{"id": "a", "name": "A", "draft": true}]}`, `unknown field "draft"`},
 	} {
 		raw := `{"inbox": ` + c.inbox + `}`

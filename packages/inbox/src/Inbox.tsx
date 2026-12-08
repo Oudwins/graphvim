@@ -577,7 +577,7 @@ export function Inbox(props: { host: InboxHost }) {
 		if (cursor) last = { ...last, key: cursor };
 		rebuild();
 	};
-	const isFolded = (id: SectionId) => folds()[id] ?? false;
+	const isFolded = (id: SectionId) => folds()[id] === true;
 	const applyFilter = (text: string) => {
 		setFilter(text);
 		rebuild();

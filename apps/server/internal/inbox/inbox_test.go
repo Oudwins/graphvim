@@ -62,7 +62,7 @@ func TestGroups(t *testing.T) {
 	dismissed.Opinionated = []github.Review{review(rin, "DISMISSED", 1)}
 	// Asked again after requesting changes: the request comes first.
 	reRequested := asked(reviewed(pr(1, kai), review(rin, "CHANGES_REQUESTED", 1)), me)
-	// Reviewed, while the review is also asked of a team of the viewer.
+	// Reviewed, then asked again through a team of the viewer.
 	teamAfterReview := reviewed(viaTeam, review(rin, "COMMENTED", 1))
 	// Only review bots reviewed or were asked.
 	bot := github.Review{By: github.Person{Login: "cursor"}, State: "COMMENTED", At: at(1), Bot: true}
@@ -85,7 +85,7 @@ func TestGroups(t *testing.T) {
 		{"mine, only my own comment, a reviewer asked", reviewed(asked(pr(1, rin), "kai"), review(rin, "COMMENTED", 1)), ""},
 		{"theirs, asked directly", asked(pr(1, kai), me), "requested"},
 		{"theirs, asked through a team", viaTeam, "requested"},
-		{"theirs, asked through a team, reviewed", teamAfterReview, "author"},
+		{"theirs, reviewed, asked again through a team", teamAfterReview, "requested"},
 		{"theirs, asked again after changes requested", reRequested, "requested"},
 		{"theirs, changes requested", reviewed(pr(1, kai), review(rin, "CHANGES_REQUESTED", 1)), "author"},
 		{"theirs, only commented", reviewed(pr(1, kai), review(rin, "COMMENTED", 1)), "author"},
