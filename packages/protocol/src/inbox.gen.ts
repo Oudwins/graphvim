@@ -51,6 +51,7 @@ export type InboxPR = {
   snooze: Snooze | null;
   woke: Woke | null;
   viewerCanClose: boolean;
+  stack: InboxStack | null;
 };
 
 export type Reviewer = {
@@ -81,6 +82,13 @@ export type Woke = {
   reason: "time" | "activity";
   at: string;
   activity?: Activity;
+};
+
+export type InboxStack = {
+  number: number;
+  position: number;
+  size: number;
+  merged: number;
 };
 
 export type SnoozeInput = {

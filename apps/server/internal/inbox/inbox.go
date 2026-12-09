@@ -57,30 +57,32 @@ type Group struct {
 // section the PR is in, or returns to when snoozed. Snooze is null when the
 // PR is not snoozed; Woke is set when a snooze ended on its own, until the PR is next looked at.
 // ViewerCanClose is GitHub's word on whether the viewer may close the PR.
+// Stack is where the PR sits in its GitHub stack, null when it is in none.
 type PR struct {
-	Key            paths.PR      `json:"key"`
-	Owner          string        `json:"owner"`
-	Repo           string        `json:"repo"`
-	Number         int           `json:"number"`
-	Title          string        `json:"title"`
-	URL            string        `json:"url"`
-	BaseRefName    string        `json:"baseRefName"`
-	IsDraft        bool          `json:"isDraft"`
-	Additions      int           `json:"additions"`
-	Deletions      int           `json:"deletions"`
-	Author         github.Person `json:"author"`
-	Reviewers      []Reviewer    `json:"reviewers"`
-	CI             string        `json:"ci"`
-	Merge          string        `json:"merge"`
-	Blocked        *Blocked      `json:"blocked"`
-	Doc            string        `json:"doc"`
-	Activity       *Activity     `json:"activity"`
-	UpdatedAt      string        `json:"updatedAt"`
-	New            bool          `json:"new"`
-	Group          string        `json:"group"`
-	Snooze         *Snooze       `json:"snooze"`
-	Woke           *Woke         `json:"woke"`
-	ViewerCanClose bool          `json:"viewerCanClose"`
+	Key            paths.PR           `json:"key"`
+	Owner          string             `json:"owner"`
+	Repo           string             `json:"repo"`
+	Number         int                `json:"number"`
+	Title          string             `json:"title"`
+	URL            string             `json:"url"`
+	BaseRefName    string             `json:"baseRefName"`
+	IsDraft        bool               `json:"isDraft"`
+	Additions      int                `json:"additions"`
+	Deletions      int                `json:"deletions"`
+	Author         github.Person      `json:"author"`
+	Reviewers      []Reviewer         `json:"reviewers"`
+	CI             string             `json:"ci"`
+	Merge          string             `json:"merge"`
+	Blocked        *Blocked           `json:"blocked"`
+	Doc            string             `json:"doc"`
+	Activity       *Activity          `json:"activity"`
+	UpdatedAt      string             `json:"updatedAt"`
+	New            bool               `json:"new"`
+	Group          string             `json:"group"`
+	Snooze         *Snooze            `json:"snooze"`
+	Woke           *Woke              `json:"woke"`
+	ViewerCanClose bool               `json:"viewerCanClose"`
+	Stack          *github.InboxStack `json:"stack"`
 }
 
 // Reviewer is a person (Kind "user") or team (Kind "team", Login org/slug,
@@ -207,6 +209,7 @@ func build(p github.InboxPR, viewer, doc string, c Config) view {
 		UpdatedAt: stamp(p.UpdatedAt),
 
 		ViewerCanClose: p.ViewerCanClose,
+		Stack:          p.Stack,
 	}
 	out.Group = c.group(p, viewer, out.Reviewers)
 	out.Merge, out.Blocked = merge(p, out.CI)

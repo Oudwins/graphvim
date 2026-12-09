@@ -44,6 +44,7 @@ import {
 	rejection,
 	snoozeInput,
 } from "./snooze.ts";
+import { type Line, lines, type StackGroup } from "./stacks.ts";
 import {
 	ago,
 	CI,
@@ -270,6 +271,11 @@ export function Inbox(props: { host: InboxHost }) {
 
 	const prAt = (stop: Stop | null) =>
 		stop?.key ? byKey().get(stop.key) : undefined;
+	// A stack heading's first PR, the one on the line below it.
+	const firstAt = (stop: Stop | null) =>
+		stop?.kind === "stack"
+			? byKey().get(stop.el.getAttribute("data-first") ?? "")
+			: undefined;
 	const sectionAt = (stop: Stop | null) => {
 		const id = stop?.el.getAttribute("data-section");
 		return shown().find((s) => s.id === id);
@@ -676,7 +682,7 @@ export function Inbox(props: { host: InboxHost }) {
 		"inbox.nextNew": jump(1, isNew, "No more PRs with new activity"),
 		"inbox.prevNew": jump(-1, isNew, "No more PRs with new activity"),
 		"inbox.activate": ({ stop }) => {
-			const pr = prAt(stop);
+			const pr = prAt(stop) ?? firstAt(stop);
 			if (pr) return host.open(pr);
 			engine.execute("inbox.fold");
 		},
@@ -785,7 +791,7 @@ export function Inbox(props: { host: InboxHost }) {
 	const onDoubleClick = (ev: MouseEvent) => {
 		if (
 			ev.target instanceof Element &&
-			ev.target.closest('[data-vim-stop="pr"]')
+			ev.target.closest('[data-vim-stop="pr"], [data-vim-stop="stack"]')
 		)
 			engine.execute("inbox.activate");
 	};
@@ -968,13 +974,12 @@ export function Inbox(props: { host: InboxHost }) {
 				)}
 				where={(stop) => {
 					const pr = prAt(stop);
+					const first = firstAt(stop);
 					const section = sectionAt(stop);
 					const at = `${stop.index + 1}/${engine.stops().length}`;
-					return pr
-						? `${ref(pr)} ${at}`
-						: section
-							? `${section.name} ${at}`
-							: "";
+					if (pr) return `${ref(pr)} ${at}`;
+					if (first) return `${first.owner}/${first.repo} stack ${at}`;
+					return section ? `${section.name} ${at}` : "";
 				}}
 				right={right}
 			/>
@@ -1060,10 +1065,13 @@ function SectionView(props: {
 						/>
 					}
 				>
-					<For each={props.section.prs} keyed={prKey}>
-						{(pr) => (
-							<Row
-								pr={pr()}
+					<For
+						each={lines(id(), props.section.prs)}
+						keyed={(line) => ("pr" in line ? prKey(line.pr) : line.group.key)}
+					>
+						{(line) => (
+							<SectionLine
+								line={line()}
 								section={id()}
 								viewer={props.viewer}
 								now={props.now}
@@ -1077,8 +1085,81 @@ function SectionView(props: {
 	);
 }
 
+// One of a section's lines: a PR, or a GitHub stack's heading with its PRs
+// in the section below it.
+function SectionLine(props: {
+	line: Line;
+	section: SectionId;
+	viewer: Person;
+	now: number;
+	reviews: number;
+}) {
+	const pr = () => ("pr" in props.line ? props.line.pr : undefined);
+	const group = () => ("group" in props.line ? props.line.group : undefined);
+	const row = (pr: () => InboxPR, member?: () => { last: boolean }) => (
+		<Row
+			pr={pr()}
+			member={member?.()}
+			section={props.section}
+			viewer={props.viewer}
+			now={props.now}
+			reviews={props.reviews}
+		/>
+	);
+	return (
+		<>
+			<Show when={pr()}>{(pr) => row(pr)}</Show>
+			<Show when={group()}>
+				{(group) => (
+					<>
+						<StackHead group={group()} section={props.section} />
+						<For each={group().prs} keyed={prKey}>
+							{(pr, i) =>
+								row(pr, () => ({ last: i() === group().prs.length - 1 }))
+							}
+						</For>
+					</>
+				)}
+			</Show>
+		</>
+	);
+}
+
+// A GitHub stack's heading in a section: its repository, how many PRs the
+// stack has and how many of them are merged. Enter opens the PR below it.
+function StackHead(props: { group: StackGroup; section: SectionId }) {
+	const first = () => props.group.prs[0];
+	return (
+		<div
+			class="ln stack"
+			data-vim-stop="stack"
+			data-vim-key={props.group.key}
+			data-section={props.section}
+			data-first={first() && prKey(first())}
+		>
+			<span />
+			<span class="stk">
+				<span class="name">
+					{props.group.owner}/{props.group.repo}
+				</span>{" "}
+				<span class="size">stack {props.group.stack.size}</span>
+				<Show when={props.group.stack.merged}>
+					{(merged) => (
+						<>
+							<span class="size"> · </span>
+							<span class="merged">{merged()} merged</span>
+						</>
+					)}
+				</Show>
+			</span>
+		</div>
+	);
+}
+
 function Row(props: {
 	pr: InboxPR;
+	// Set for a PR under its stack's heading: whether it is the last there.
+	member?: { last: boolean };
 	section: SectionId;
 	viewer: Person;
 	now: number;
@@ -1113,7 +1194,24 @@ function Row(props: {
 				{pr().isDraft ? DRAFT.mark : " "}
 			</span>
 			<span class="rf" data-tip={ref(pr())}>
-				<span class="rp">{pr().repo}</span>#{pr().number}
+				<Show
+					when={props.member && pr().stack}
+					fallback={
+						<>
+							<span class="rp">{pr().repo}</span>#{pr().number}
+						</>
+					}
+				>
+					{(stack) => (
+						<>
+							<span class="tree">{props.member?.last ? "└─ " : "├─ "}</span>
+							<span class="pos">
+								{stack().position}/{stack().size}
+							</span>
+							<span> #{pr().number}</span>
+						</>
+					)}
+				</Show>
 			</span>
 			<Show when={pr().woke} fallback={<span class="ttl">{pr().title}</span>}>
 				{(woke) => (

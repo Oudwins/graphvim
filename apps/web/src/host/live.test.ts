@@ -75,6 +75,7 @@ const setup = () => {
 		snapshot,
 		() => {},
 		() => {},
+		() => {},
 	);
 	const failures: string[] = [];
 	// The messages not taken down again.
@@ -108,6 +109,7 @@ describe("the live host's PR", () => {
 			renamed,
 			() => {},
 			() => {},
+			() => {},
 		);
 		opened.push(connect());
 		await host.mutations?.addComment({ id: "w1", body: "x" });
@@ -129,6 +131,7 @@ describe("the live host's PR", () => {
 				...snapshot,
 				view: { generation: "g1", rev: 1, reviewed: { h1: true } },
 			},
+			() => {},
 			() => {},
 			() => {},
 		);

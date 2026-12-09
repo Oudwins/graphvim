@@ -111,6 +111,33 @@
 	font-weight: 700;
 }
 
+/* A GitHub stack's heading in a section, over the stack's PRs there. */
+.gv-inbox .ln.stack {
+	grid-template-columns: 4ch 2ch minmax(0, 1fr);
+	background: color-mix(in srgb, var(--gv-bg-raised) 85%, transparent);
+}
+
+.gv-inbox .ln.stack .name {
+	font-weight: 700;
+}
+
+.gv-inbox .ln.stack .size {
+	color: var(--gv-muted);
+}
+
+.gv-inbox .ln.stack .merged {
+	color: var(--gv-merged);
+}
+
+/* A stacked PR's place under its heading: ├─ 3/5. */
+.gv-inbox .rf .tree {
+	color: var(--gv-muted);
+}
+
+.gv-inbox .rf .pos {
+	color: var(--gv-accent);
+}
+
 .gv-inbox .ln.closed {
 	color: var(--gv-muted);
 	background: color-mix(in srgb, var(--gv-border) 35%, transparent);

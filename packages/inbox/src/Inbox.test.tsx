@@ -390,6 +390,90 @@ describe("a PR", () => {
 	});
 });
 
+describe("a GitHub stack", () => {
+	// acme/auth's stack 7 of five PRs, one merged: #42 and #43 need
+	// attention, #44 is in no section; acme/web's stack 9 is split across two.
+	const stack = (
+		number: number,
+		position: number,
+		size: number,
+		merged = 0,
+	) => ({
+		number,
+		position,
+		size,
+		merged,
+	});
+	const s42 = pr("auth", 42, { stack: stack(7, 2, 5, 1) });
+	const s43 = pr("auth", 43, { stack: stack(7, 3, 5, 1) });
+	const w1 = pr("web", 10, { stack: stack(9, 1, 3) });
+	const w3 = pr("web", 12, { stack: stack(9, 3, 3) });
+	const stacked = () =>
+		inbox({
+			attention: [a[0] as InboxPR, s42, s43],
+			requested: [w1, r[0] as InboxPR],
+			author: [w3],
+		});
+	const heading = (section: string, repo: string, number: number) =>
+		`stk:${section}:acme/${repo}#${number}`;
+	const text = (k: string) =>
+		document
+			.querySelector(`[data-vim-key="${k}"]`)
+			?.textContent?.replace(/\s+/g, " ")
+			.trim();
+
+	it("shows its PRs in a section under one heading, the top of the stack first, each with its place", async () => {
+		await mount(stacked(), OPEN);
+		expect(keys()).toEqual([
+			"sec:attention",
+			key(a[0] as InboxPR),
+			heading("attention", "auth", 7),
+			key(s43),
+			key(s42),
+			"sec:requested",
+			heading("requested", "web", 9),
+			key(w1),
+			key(r[0] as InboxPR),
+			"sec:author",
+			heading("author", "web", 9),
+			key(w3),
+			"sec:approved",
+			"sec:snoozed",
+		]);
+		expect(text(heading("attention", "auth", 7))).toBe(
+			"acme/auth stack 5 · 1 merged",
+		);
+		expect(text(heading("requested", "web", 9))).toBe("acme/web stack 3");
+		const ref = (p: InboxPR) =>
+			document
+				.querySelector(`[data-vim-key="${key(p)}"] .rf`)
+				?.textContent?.replace(/\s+/g, " ");
+		expect(ref(s43)).toBe("├─ 3/5 #43");
+		expect(ref(s42)).toBe("└─ 2/5 #42");
+		expect(ref(w3)).toBe("└─ 3/3 #12");
+	});
+
+	it("opens its first PR with Enter on its heading, and moves on to it with j", async () => {
+		const { host } = await mount(stacked(), OPEN);
+		await press("j");
+		expect(at()).toBe(heading("attention", "auth", 7));
+		expect(
+			document.querySelector(".gv-statusline-where")?.textContent,
+		).toContain("acme/auth stack");
+		await press("<Enter>");
+		expect(host.open).toHaveBeenLastCalledWith(s43);
+		await press("j");
+		expect(at()).toBe(key(s43));
+	});
+
+	it("keeps the cursor on its heading across a read", async () => {
+		const { push } = await mount(stacked(), OPEN);
+		await press("j");
+		await push(stacked());
+		expect(at()).toBe(heading("attention", "auth", 7));
+	});
+});
+
 describe("sections", () => {
 	it("are the daemon's, with its names, and Snoozed", async () => {
 		const mine = pr("api", 1, { group: "mine" });
@@ -885,7 +969,7 @@ describe("the palette", () => {
 			"Commands: Wake the snoozed PR under the cursor, or the selected ones [:wake]",
 			"PR: Close the PR on GitHub at once (also :close); u reopens it [dd]",
 			"Snooze: Undo the last snooze, wake or close (a close is undone by reopening on GitHub) [u]",
-			"PR: Open the PR; on a section heading, fold it [Enter]",
+			"PR: Open the PR; on a stack's heading, its first PR; on a section heading, fold it [Enter]",
 			"PR: Yank the PR's link [y]",
 			"Other: Read GitHub again now (also :refresh) [R]",
 			"Filter: Filter as you type. Enter keeps it, Esc clears it [/]",

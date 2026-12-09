@@ -36,6 +36,11 @@ var (
 	liveSchema = z.Struct(z.Shape{
 		"viewerReview": z.String().OneOf([]string{"", "PENDING", "COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED"}),
 	})
+	stackEntrySchema = z.Struct(z.Shape{
+		"state":          z.String().OneOf([]string{"OPEN", "MERGED", "CLOSED"}),
+		"reviewDecision": z.String().OneOf([]string{"", "APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"}),
+		"checks":         z.String().OneOf([]string{"", "SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED"}),
+	})
 	threadSchema = z.Struct(z.Shape{
 		"diffSide": z.String().OneOf(diffSide),
 	})
@@ -150,6 +155,8 @@ func DefaultRegistry() *Registry {
 
 	// Live review state from GitHub and the bodies of the routes that change it.
 	reg.Register("Live", "api", reflect.TypeOf(github.Snapshot{}), liveSchema)
+	reg.Register("Stack", "api", reflect.TypeOf(github.Stack{}), nil)
+	reg.Register("StackEntry", "api", reflect.TypeOf(github.StackEntry{}), stackEntrySchema)
 	reg.Register("Thread", "api", reflect.TypeOf(github.Thread{}), threadSchema)
 	reg.Register("ThreadComments", "api", reflect.TypeOf(github.ThreadComments{}), nil)
 	reg.Register("Comment", "api", reflect.TypeOf(github.Comment{}), commentSchema)
@@ -196,6 +203,7 @@ func DefaultRegistry() *Registry {
 	reg.Register("InboxGroup", "inbox", reflect.TypeOf(inbox.Group{}), nil)
 	reg.Register("InboxPR", "inbox", reflect.TypeOf(inbox.PR{}), inboxPRSchema)
 	reg.Register("Person", "inbox", reflect.TypeOf(github.Person{}), nil)
+	reg.Register("InboxStack", "inbox", reflect.TypeOf(github.InboxStack{}), nil)
 	reg.Register("Reviewer", "inbox", reflect.TypeOf(inbox.Reviewer{}), reviewerSchema)
 	reg.Register("Blocked", "inbox", reflect.TypeOf(inbox.Blocked{}), blockedSchema)
 	reg.Register("Activity", "inbox", reflect.TypeOf(inbox.Activity{}), activitySchema)

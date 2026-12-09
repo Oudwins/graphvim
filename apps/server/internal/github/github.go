@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
@@ -133,7 +134,90 @@ type Snapshot struct {
 	ViewerReview    string   `json:"viewerReview"`
 	PendingReviewID string   `json:"pendingReviewId"`
 	Threads         []Thread `json:"threads"`
+	Stack           *Stack   `json:"stack"`
 	Info            Info     `json:"-"`
+}
+
+// Stack is the GitHub stack a PR is in (GitHub's PullRequestStack), null
+// when it is in none: the stack's number in its repository, the branch its
+// PRs target, how many PRs it has, and its PRs by position, 1 being the one
+// on that branch. Each entry is in
+// GitHub's terms: State is OPEN, MERGED or CLOSED; ReviewDecision is
+// APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or "" (no review required);
+// Checks is the status check rollup of its latest commit, "" with none.
+type Stack struct {
+	Number      int          `json:"number"`
+	BaseRefName string       `json:"baseRefName"`
+	Size        int          `json:"size"`
+	Entries     []StackEntry `json:"entries"`
+}
+
+type StackEntry struct {
+	Position       int    `json:"position"`
+	Number         int    `json:"number"`
+	Title          string `json:"title"`
+	State          string `json:"state"`
+	IsDraft        bool   `json:"isDraft"`
+	ReviewDecision string `json:"reviewDecision"`
+	Checks         string `json:"checks"`
+}
+
+// MaxStack is how many PRs of a stack are read; GitHub stacks are far
+// smaller.
+const MaxStack = 100
+
+// stackSelection reads Stack on a pullRequest, into a stackNode.
+var stackSelection = fmt.Sprintf(`stack { number baseRefName size entries(first: %d) { nodes { position pullRequest {
+        number title state isDraft reviewDecision
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }`, MaxStack)
+
+type stackNode struct {
+	Number      int    `json:"number"`
+	BaseRefName string `json:"baseRefName"`
+	Size        int    `json:"size"`
+	Entries     struct {
+		Nodes []struct {
+			Position    int `json:"position"`
+			PullRequest *struct {
+				Number         int    `json:"number"`
+				Title          string `json:"title"`
+				State          string `json:"state"`
+				IsDraft        bool   `json:"isDraft"`
+				ReviewDecision string `json:"reviewDecision"`
+				Commits        struct {
+					Nodes []struct {
+						Commit struct {
+							StatusCheckRollup *struct {
+								State string `json:"state"`
+							} `json:"statusCheckRollup"`
+						} `json:"commit"`
+					} `json:"nodes"`
+				} `json:"commits"`
+			} `json:"pullRequest"`
+		} `json:"nodes"`
+	} `json:"entries"`
+}
+
+// stack returns n as a Stack, by position; an entry whose PR the viewer
+// cannot see is left out.
+func (n *stackNode) stack() *Stack {
+	if n == nil {
+		return nil
+	}
+	s := &Stack{Number: n.Number, BaseRefName: n.BaseRefName, Size: n.Size, Entries: []StackEntry{}}
+	for _, e := range n.Entries.Nodes {
+		p := e.PullRequest
+		if p == nil {
+			continue
+		}
+		entry := StackEntry{Position: e.Position, Number: p.Number, Title: p.Title, State: p.State, IsDraft: p.IsDraft, ReviewDecision: p.ReviewDecision}
+		if c := p.Commits.Nodes; len(c) > 0 && c[0].Commit.StatusCheckRollup != nil {
+			entry.Checks = c[0].Commit.StatusCheckRollup.State
+		}
+		s.Entries = append(s.Entries, entry)
+	}
+	slices.SortFunc(s.Entries, func(a, b StackEntry) int { return a.Position - b.Position })
+	return s
 }
 
 // Info is what a page shows of a PR that GitHub can change without a
@@ -247,12 +331,13 @@ type Author struct {
 	Login string `json:"login"`
 }
 
-const snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+var snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       id
       ` + infoSelection + `
+      ` + stackSelection + `
       headRefOid
       baseRefName
       baseRefOid
@@ -316,6 +401,7 @@ type snapshotPage struct {
 			ViewerLatestReview *struct {
 				State string `json:"state"`
 			} `json:"viewerLatestReview"`
+			Stack   *stackNode `json:"stack"`
 			Reviews struct {
 				Nodes []struct {
 					ID string `json:"id"`
@@ -360,6 +446,7 @@ func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, str
 		snap.HeadOid = p.HeadRefOid
 		snap.BaseRefName = p.BaseRefName
 		snap.BaseRefOid = p.BaseRefOid
+		snap.Stack = p.Stack.stack()
 		if p.ViewerLatestReview != nil {
 			snap.ViewerReview = p.ViewerLatestReview.State
 		}

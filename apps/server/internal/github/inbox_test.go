@@ -232,6 +232,18 @@ func TestFetchInboxReadsAPR(t *testing.T) {
 	if fmt.Sprint(p.Timeline) != fmt.Sprint(want) {
 		t.Fatalf("timeline\n%v\nwant\n%v", p.Timeline, want)
 	}
+	if p.Stack != nil {
+		t.Fatalf("stack of a PR in none: %+v", p.Stack)
+	}
+	// A PR in a GitHub stack knows its place, the stack's size and how many
+	// of its PRs are merged (an entry the viewer cannot see still counts in
+	// the size).
+	t.Setenv("GV_FAKE_GH_NODES", `{"P5":`+inboxNodeJSON("api", 5, `,"stackEntry":{"position":3},"stack":{"number":7,"size":5,"entries":{"nodes":[
+		{"pullRequest":{"state":"MERGED"}},{"pullRequest":{"state":"OPEN"}},{"pullRequest":{"state":"OPEN"}},{"pullRequest":null},{"pullRequest":{"state":"MERGED"}}]}}`)+`}`)
+	in, err = FetchInbox(context.Background())
+	if err != nil || len(in.PRs) != 1 || fmt.Sprint(in.PRs[0].Stack) != fmt.Sprint(&InboxStack{Number: 7, Position: 3, Size: 5, Merged: 2}) {
+		t.Fatalf("stack: %+v, %v", in.PRs, err)
+	}
 	// A URL that is not a github.com pull request, or an id that is not a
 	// node id, is refused.
 	t.Setenv("GV_FAKE_GH_NODES", `{"P5":`+strings.Replace(node, "https://github.com/acme/api/pull/5", "javascript:x", 1)+`}`)

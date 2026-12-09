@@ -268,6 +268,40 @@ func TestFetchSnapshotPagesComments(t *testing.T) {
 	}
 }
 
+// The snapshot carries the PR's GitHub stack by position, each entry with
+// its state, review decision and checks; an entry the viewer cannot see is
+// left out, and a PR in no stack has none.
+func TestFetchSnapshotReadsStack(t *testing.T) {
+	stack := `null`
+	gql := func(_ context.Context, query string, vars map[string]any, out any) error {
+		if !strings.Contains(query, "stack { number baseRefName size entries(") {
+			t.Fatalf("query reads no stack: %s", query)
+		}
+		return json.Unmarshal([]byte(`{"viewer":{"login":"me"},"repository":{"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","stack":`+stack+`,"reviews":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`), out)
+	}
+	snap, err := fetchSnapshot(context.Background(), pr, gql)
+	if err != nil || snap.Stack != nil {
+		t.Fatalf("no stack: %+v, %v", snap.Stack, err)
+	}
+	stack = `{"number":7,"baseRefName":"main","size":4,"entries":{"nodes":[
+		{"position":2,"pullRequest":{"number":42,"title":"Refresh","state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}},
+		{"position":1,"pullRequest":{"number":41,"title":"Store","state":"MERGED","isDraft":false,"reviewDecision":null,"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}}},
+		{"position":3,"pullRequest":null},
+		{"position":4,"pullRequest":{"number":45,"title":"Delete","state":"OPEN","isDraft":true,"reviewDecision":"REVIEW_REQUIRED","commits":{"nodes":[]}}}]}}`
+	snap, err = fetchSnapshot(context.Background(), pr, gql)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &Stack{Number: 7, BaseRefName: "main", Size: 4, Entries: []StackEntry{
+		{Position: 1, Number: 41, Title: "Store", State: "MERGED"},
+		{Position: 2, Number: 42, Title: "Refresh", State: "OPEN", ReviewDecision: "APPROVED", Checks: "SUCCESS"},
+		{Position: 4, Number: 45, Title: "Delete", State: "OPEN", IsDraft: true, ReviewDecision: "REVIEW_REQUIRED"},
+	}}
+	if fmt.Sprint(snap.Stack) != fmt.Sprint(want) {
+		t.Fatalf("stack\n%+v\nwant\n%+v", snap.Stack, want)
+	}
+}
+
 // Thread, comment and review ids reach request paths on the page: one
 // that is not a node id is rejected where it is read.
 func TestRejectsMalformedNodeIDs(t *testing.T) {

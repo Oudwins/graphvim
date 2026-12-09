@@ -85,6 +85,7 @@ const pr = ({ repo, number, author, age, ...rest }: Spec): InboxPR => ({
 	snooze: null,
 	woke: null,
 	viewerCanClose: true,
+	stack: null,
 	...rest,
 });
 

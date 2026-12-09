@@ -41,7 +41,7 @@ export const BINDINGS: Binding[] = [
 		"Enter",
 		"inbox.activate",
 		"PR",
-		"Open the PR; on a section heading, fold it",
+		"Open the PR; on a stack's heading, its first PR; on a section heading, fold it",
 	),
 	bind("o", "inbox.activate", "PR", "Same as Enter"),
 	bind("y", "inbox.yank", "PR", "Yank the PR's link"),

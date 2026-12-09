@@ -226,3 +226,16 @@ func TestActivity(t *testing.T) {
 		t.Fatalf("only the viewer's activity: %+v", got)
 	}
 }
+
+// A PR's place in its GitHub stack is passed on as GitHub gave it; a PR in
+// no stack has none.
+func TestStack(t *testing.T) {
+	p := pr(43, rin)
+	if got := build(p, me, DocNone, DefaultConfig).pr.Stack; got != nil {
+		t.Fatalf("stack of a PR in none: %+v", got)
+	}
+	p.Stack = &github.InboxStack{Number: 7, Position: 3, Size: 5, Merged: 1}
+	if got := build(p, me, DocNone, DefaultConfig).pr.Stack; !reflect.DeepEqual(got, p.Stack) {
+		t.Fatalf("stack = %+v", got)
+	}
+}

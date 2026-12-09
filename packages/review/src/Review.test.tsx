@@ -1,5 +1,11 @@
 import { GRAPH_BINDINGS } from "@graphvim/graph";
-import type { AddThreadInput, Hunk, Live, Snapshot } from "@graphvim/protocol";
+import type {
+	AddThreadInput,
+	Hunk,
+	Live,
+	Snapshot,
+	StackEntry,
+} from "@graphvim/protocol";
 import { configureKeys, defaultBindings } from "@graphvim/vim";
 import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
@@ -110,6 +116,7 @@ const live: Live = {
 	diffHash: "hash",
 	viewerReview: "",
 	pendingReviewId: "",
+	stack: null,
 	threads: [
 		{
 			id: "t1",
@@ -1175,6 +1182,140 @@ describe("Review", () => {
 		const { root } = mount({ tab: "more", cursors: { more: "more/p:1" } });
 		await settle();
 		expect(cursor(root)?.textContent).toBe("second");
+	});
+});
+
+describe("a GitHub stack", () => {
+	// #7 is second of three in stack 4 on main: #6 below it, merged, and #8
+	// above it, a draft.
+	const entry = (
+		position: number,
+		number: number,
+		rest: Partial<StackEntry> = {},
+	): StackEntry => ({
+		position,
+		number,
+		title: `PR ${number}`,
+		state: "OPEN",
+		isDraft: false,
+		reviewDecision: "REVIEW_REQUIRED",
+		checks: "SUCCESS",
+		...rest,
+	});
+	const stacked: Live = {
+		...live,
+		stack: {
+			number: 4,
+			baseRefName: "main",
+			size: 3,
+			entries: [
+				entry(1, 6, { state: "MERGED", reviewDecision: "APPROVED" }),
+				entry(2, 7, { reviewDecision: "CHANGES_REQUESTED", checks: "FAILURE" }),
+				entry(3, 8, { isDraft: true, checks: "" }),
+			],
+		},
+	};
+	const withDescription: Snapshot = {
+		...snapshot,
+		tabs: [
+			{
+				id: "description",
+				title: "Description",
+				blocks: [{ id: "d", type: "description" }],
+			},
+			...snapshot.tabs,
+		],
+	};
+	const message = (root: Element) =>
+		root.querySelector(".gv-statusline-message")?.textContent;
+	const flat = (el: Element | null | undefined) =>
+		el?.textContent?.replace(/\s+/g, " ").trim();
+
+	it("shows the PR's place next to its number, with the PRs below and above it", async () => {
+		const openPr = vi.fn();
+		const { root } = mount({}, { live: () => stacked, openPr });
+		await settle();
+		expect(flat(root.querySelector(".gv-header .gv-stack"))).toBe(
+			"2/3 ↓#6 ↑#8",
+		);
+		root
+			.querySelector<HTMLButtonElement>(".gv-stack button:last-child")
+			?.click();
+		expect(openPr).toHaveBeenLastCalledWith(8);
+	});
+
+	it("goes up with ]s and down with [s, and says when there is no PR there", async () => {
+		const openPr = vi.fn();
+		mount({}, { live: () => stacked, openPr });
+		await settle();
+		await press("]", "s");
+		expect(openPr).toHaveBeenLastCalledWith(8);
+		await press("[", "s");
+		expect(openPr).toHaveBeenLastCalledWith(6);
+		for (const fn of cleanups.splice(0)) fn();
+		const top: Live = {
+			...stacked,
+			stack: stacked.stack && {
+				...stacked.stack,
+				entries: stacked.stack.entries.slice(0, 2),
+				size: 2,
+			},
+		};
+		const { root } = mount({}, { live: () => top, openPr });
+		await settle();
+		await press("]", "s");
+		expect(message(root)).toBe("#7 is the top of its stack");
+		expect(flat(root.querySelector(".gv-stack"))).toBe("2/2 ↓#6 ↑top");
+		expect(openPr).toHaveBeenCalledTimes(2);
+	});
+
+	it("says a PR in no stack has none, and shows no stack line", async () => {
+		const openPr = vi.fn();
+		const { root } = mount({}, { openPr });
+		await settle();
+		expect(root.querySelector(".gv-stack")).toBeNull();
+		await press("]", "s");
+		expect(message(root)).toBe("This PR is in no GitHub stack");
+		expect(openPr).not.toHaveBeenCalled();
+	});
+
+	it("lists the whole stack beside the description, top first, and opens a PR clicked", async () => {
+		const openPr = vi.fn();
+		const { root } = mount(
+			{},
+			{ snapshot: () => withDescription, live: () => stacked, openPr },
+		);
+		await settle();
+		const rungs = [...root.querySelectorAll(".gv-ladder li")];
+		expect(
+			rungs.map((rung) =>
+				[...rung.querySelectorAll(".gv-ladder-pr, .gv-ladder-state")]
+					.map(flat)
+					.join(" | "),
+			),
+		).toEqual([
+			"3/3 #8 PR 8 | ◌ draft",
+			"2/3 #7 PR 7 | changes requested ✕",
+			"1/3 #6 PR 6 | merged ✓",
+			"main",
+		]);
+		expect(rungs[1]?.classList.contains("is-on")).toBe(true);
+		rungs[2]?.querySelector("button")?.click();
+		expect(openPr).toHaveBeenLastCalledWith(6);
+		// The PR shown is not a link to itself.
+		expect(rungs[1]?.querySelector("button")?.disabled).toBe(true);
+	});
+
+	it("has no ]s or [s, and no links, where no other PR's page opens", async () => {
+		const { root } = mount({}, { live: () => stacked });
+		await settle();
+		expect(root.querySelector(".gv-stack button")).toBeNull();
+		expect(flat(root.querySelector(".gv-stack"))).toBe("2/3 ↓#6 ↑#8");
+		await press("g", "?");
+		const keys = [...root.querySelectorAll(".gv-help kbd")].map(
+			(el) => el.textContent,
+		);
+		expect(keys).not.toContain("]s");
 	});
 });
 

@@ -94,6 +94,7 @@ const live = (over: Partial<Live>): Live => ({
 	diffHash: "hash-1",
 	viewerReview: "",
 	pendingReviewId: "",
+	stack: null,
 	threads: [],
 	...over,
 });

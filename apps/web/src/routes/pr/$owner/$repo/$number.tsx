@@ -101,10 +101,17 @@ function PrView(props: { initial: Snapshot }) {
 		if (brief) fade = setTimeout(() => setExporting(""), 4000);
 	};
 	const navigate = useNavigate();
+	// A PR up or down the stack is in this repository, addressed as this one.
+	const key = untrack(() => props.initial.pr.key);
 	const { host, connect } = createLiveHost(
 		untrack(() => props.initial),
 		onExport,
 		() => navigate({ to: "/" }),
+		(number) =>
+			navigate({
+				to: "/pr/$owner/$repo/$number",
+				params: { owner: key.owner, repo: key.repo, number: String(number) },
+			}),
 		untrack(root.useLoaderData()),
 	);
 	onSettled(connect);
