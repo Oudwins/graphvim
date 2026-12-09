@@ -542,14 +542,27 @@ func (c *chat) refreshWorkdir(ctx context.Context) {
 func (c *chat) ensure(ctx context.Context) (Session, error) {
 	c.starting.Lock()
 	defer c.starting.Unlock()
-	c.mu.Lock()
-	session := c.session
-	c.mu.Unlock()
-	if session != nil {
-		return session, nil
+	for {
+		c.mu.Lock()
+		session := c.session
+		c.mu.Unlock()
+		if session != nil {
+			return session, nil
+		}
+		session, err := c.start(ctx)
+		if !errors.Is(err, errSwitched) {
+			return session, err
+		}
 	}
-	return c.start(ctx)
 }
+
+// errSwitched: the chat's harness was switched while start started the
+// one before, which it closed.
+var errSwitched = errors.New("agents: the harness was switched while it started")
+
+// startTimeout bounds a harness's start, so one that hangs does not hold
+// the chat's turns behind it.
+const startTimeout = 2 * time.Minute
 
 // Warm starts pr's agent, when it has none and no turn is running, so the
 // panel can show its models before the first message. A failure is the
@@ -615,7 +628,9 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	h := c.m.NewHarness(state.Harness, hc)
 	opts := StartOptions{Cwd: dir, MCPServers: []MCPServer{c.m.MCP(c.pr, token)}, Model: state.Model, Resume: state.Session}
 	c.m.addToken(token, c.pr)
-	session, err := h.Start(ctx, opts, c.emit)
+	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
+	session, err := h.Start(startCtx, opts, c.emit)
+	cancel()
 	if err != nil {
 		c.m.dropToken(token)
 		return nil, fmt.Errorf("start %s (%s): %w", state.Harness, strings.Join(hc.Command, " "), err)
@@ -634,6 +649,11 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.state.Harness != state.Harness {
+		c.session, c.token = session, token
+		c.closeSession()
+		return nil, errSwitched
+	}
 	c.session, c.token, c.model = session, token, model
 	// A new session's id is kept once it had its first prompt (see
 	// prompt): resumed before that, it would not get the preamble.

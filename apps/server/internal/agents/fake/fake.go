@@ -34,6 +34,8 @@ type Harness struct {
 	Models    []agents.Model
 	// StartErr fails every Start.
 	StartErr error
+	// Hold, when set, holds every Start until it is closed.
+	Hold chan struct{}
 
 	mu      sync.Mutex
 	starts  []agents.StartOptions
@@ -43,10 +45,10 @@ type Harness struct {
 }
 
 // Start starts a session.
-func (h *Harness) Start(_ context.Context, o agents.StartOptions, emit func(agents.Event)) (agents.Session, error) {
+func (h *Harness) Start(ctx context.Context, o agents.StartOptions, emit func(agents.Event)) (agents.Session, error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.StartErr != nil {
+		h.mu.Unlock()
 		return nil, h.StartErr
 	}
 	h.starts = append(h.starts, o)
@@ -54,6 +56,14 @@ func (h *Harness) Start(_ context.Context, o agents.StartOptions, emit func(agen
 	resumed := id != "" && h.Resumable
 	if !resumed {
 		id = fmt.Sprintf("fake-%d", len(h.starts))
+	}
+	h.mu.Unlock()
+	if h.Hold != nil {
+		select {
+		case <-h.Hold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return &session{h: h, id: id, resumed: resumed, emit: emit, cancel: make(chan struct{}, 1), done: make(chan struct{})}, nil
 }

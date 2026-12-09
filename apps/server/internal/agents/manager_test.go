@@ -499,6 +499,28 @@ func TestWarmStartsTheAgentWithAModel(t *testing.T) {
 	})
 }
 
+// A harness switched to while the one before starts (the panel warming
+// it) gets the next message; the one before is closed unprompted.
+func TestHarnessSwitchedWhileStarting(t *testing.T) {
+	claude := &fake.Harness{Hold: make(chan struct{})}
+	codex := &fake.Harness{}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": codex})
+	if err := e.m.Warm(pr); err != nil {
+		t.Fatal(err)
+	}
+	e.wait(t, func([]agents.Event) bool { return len(claude.Starts()) == 1 })
+	if err := e.m.SetAgent(pr, "codex", ""); err != nil {
+		t.Fatal(err)
+	}
+	close(claude.Hold)
+	e.m.Send(pr, "", "hi", agents.TurnContext{})
+	e.wait(t, ended(1))
+	if len(claude.Prompts()) != 0 || len(codex.Prompts()) != 1 {
+		t.Fatalf("claude %q, codex %q", claude.Prompts(), codex.Prompts())
+	}
+	e.wait(t, func([]agents.Event) bool { return claude.Closed() == 1 })
+}
+
 func TestHarnessChangeRefusedWhileRunning(t *testing.T) {
 	claude := &fake.Harness{Script: func(string) fake.Reply { return fake.Reply{Hold: true} }}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": {}})
