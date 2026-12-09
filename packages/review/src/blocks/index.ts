@@ -5,6 +5,7 @@ import { ExcerptBlockView } from "./Excerpt.tsx";
 import { FindingsView } from "./Findings.tsx";
 import { GraphView } from "./Graph.tsx";
 import { HighlightsView } from "./Highlights.tsx";
+import { HtmlView } from "./Html.tsx";
 import { InterfacesView } from "./Interfaces.tsx";
 import { ProseView } from "./Prose.tsx";
 import { PseudocodeView } from "./Pseudocode.tsx";
@@ -24,6 +25,7 @@ export const blockViews: BlockViews = {
 	findings: FindingsView,
 	graph: GraphView,
 	highlights: HighlightsView,
+	html: HtmlView,
 	interfaces: InterfacesView,
 	pseudocode: PseudocodeView,
 	table: TableView,

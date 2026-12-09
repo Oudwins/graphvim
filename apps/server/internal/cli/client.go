@@ -34,9 +34,17 @@ func (e issuesError) Error() string { return catalog.Issues(e).Error() }
 // do sends a request and decodes a JSON response into out (when non-nil).
 // Writes carry the Origin and Content-Type httpd.Guard requires.
 func (c *client) do(method, path string, body []byte, out any) error {
+	return c.doWith(method, path, body, out, nil)
+}
+
+// doWith is do with extra request headers.
+func (c *client) doWith(method, path string, body []byte, out any, headers map[string]string) error {
 	req, err := http.NewRequest(method, c.url(path), bytes.NewReader(body))
 	if err != nil {
 		return err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	if method != http.MethodGet {
 		req.Header.Set("Origin", "http://"+c.addr)
@@ -61,7 +69,7 @@ func (c *client) do(method, path string, body []byte, out any) error {
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("%s: %s", res.Status, bytes.TrimSpace(data))
 	}
-	if out == nil {
+	if out == nil || len(data) == 0 {
 		return nil
 	}
 	return json.Unmarshal(data, out)

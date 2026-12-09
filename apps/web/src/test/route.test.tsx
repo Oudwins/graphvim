@@ -15,9 +15,15 @@ import { snapshot } from "./fixtures.ts";
 let version = 0;
 let spelling: { owner: string; repo: string } | undefined;
 const streams: unknown[] = [];
+// The chat has its own stream and tests (packages/chat, host/chat.ts).
+vi.mock("../host/chat.ts", () => ({
+	createLiveChatHost: () => ({ host: {}, connect: () => () => {} }),
+}));
+vi.mock("@graphvim/chat", () => ({ Chat: () => null, CHAT_BINDINGS: [] }));
 vi.mock("../api/client.ts", () => ({
 	config: async () => ({ path: "/home/rin/.config/graphvim/config.json" }),
 	prs: async () => [],
+	inboxEventsUrl: "/api/inbox/events",
 	eventsUrl: (pr: unknown) => {
 		streams.push(pr);
 		return "/events";
@@ -32,6 +38,13 @@ vi.mock("../api/client.ts", () => ({
 }));
 // No stream opens, so whatever the page shows came from the route's loader.
 vi.mock("../host/events.ts", () => ({ connectEvents: () => () => {} }));
+// The inbox's stream, between the visits, sends nothing.
+vi.stubGlobal(
+	"EventSource",
+	class extends EventTarget {
+		close() {}
+	},
+);
 vi.mock("../host/engines.ts", () => ({ liveEngines: () => ({}) }));
 // An export reports through the status it was given, when the test likes.
 let exportStatus: ExportStatus = () => {};
@@ -42,6 +55,12 @@ vi.mock("../export/download.ts", () => ({
 }));
 vi.mock("@graphvim/review", () => ({
 	configureFiles: () => ({ forRepo: () => undefined }),
+	createViewStorage: () => ({
+		storage: { get: () => undefined, set: () => {} },
+		receive: () => {},
+		follow: () => {},
+		flush: () => {},
+	}),
 	REVIEW_BINDINGS: [],
 	Review: (props: { host: Host }) => (
 		<>

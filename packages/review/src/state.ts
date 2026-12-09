@@ -1,4 +1,10 @@
-import type { Block, Hunk, Snapshot, Tab } from "@graphvim/protocol";
+import type {
+	Block,
+	Hunk,
+	Snapshot,
+	Tab,
+	TabHistory,
+} from "@graphvim/protocol";
 
 export function progress(
 	hunks: readonly Hunk[],
@@ -57,3 +63,22 @@ export const visibleTabs = (snapshot: Pick<Snapshot, "tabs" | "issues">) =>
 		const blocks = visibleBlocks(tab, snapshot.issues);
 		return blocks.length ? [{ ...tab, blocks }] : [];
 	});
+
+// The ids of a tab's top-level blocks that its shown version changed from
+// the version before it: added, or not the same JSON. Derived from the
+// history, never stored.
+export function changedBlocks(history: TabHistory | undefined) {
+	const shown = history?.versions[history.shown]?.tab;
+	if (!history || !shown || history.shown < 1) return new Set<string>();
+	const before = new Map(
+		(history.versions[history.shown - 1]?.tab?.blocks ?? []).map((block) => [
+			block.id,
+			JSON.stringify(block),
+		]),
+	);
+	return new Set(
+		shown.blocks
+			.filter((block) => before.get(block.id) !== JSON.stringify(block))
+			.map((block) => block.id),
+	);
+}

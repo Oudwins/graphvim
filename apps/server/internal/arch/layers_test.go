@@ -17,30 +17,34 @@ var frontDoors = []string{"api", "cli", "httpd"}
 
 // leaf is what a package that needs no other internal package must never
 // import.
-var leaf = append([]string{"atomicfile", "catalog", "doc", "git", "github", "inbox", "paths", "prs", "watch"}, frontDoors...)
+var leaf = append([]string{"atomicfile", "catalog", "doc", "git", "github", "inbox", "outbox", "paths", "prs", "watch"}, frontDoors...)
 
 // mustNotReach is the one statement of the import directions: each package
 // (with its subpackages) never imports the listed packages (or their
 // subpackages), directly or through another package. Every package under
 // internal/ has an entry, even an empty one.
 var mustNotReach = map[string][]string{
-	"api":        {"cli"},
-	"arch":       nil, // tests only
-	"assets":     {"api", "cli"},
-	"atomicfile": leaf,
-	"catalog":    append([]string{"doc", "prs", "github", "watch"}, frontDoors...),
-	"cli":        nil, // the top: wires everything together
-	"doc":        frontDoors,
-	"gen":        {"cli"},
-	"git":        append([]string{"github", "doc"}, frontDoors...),
-	"github":     append([]string{"git", "doc"}, frontDoors...),
-	"httpd":      {"api", "cli"},
-	"inbox":      frontDoors,
-	"paths":      leaf,
-	"prs":        frontDoors,
-	"recipes":    leaf,
-	"skill":      leaf,
-	"watch":      frontDoors,
+	"agents":      append([]string{"github", "prs", "watch"}, frontDoors...),
+	"agents/acp":  {"doc", "prs"},
+	"agents/fake": {"doc", "prs"},
+	"api":         {"cli"},
+	"arch":        nil, // tests only
+	"assets":      {"api", "cli"},
+	"atomicfile":  leaf,
+	"catalog":     append([]string{"doc", "prs", "github", "watch"}, frontDoors...),
+	"cli":         nil, // the top: wires everything together
+	"doc":         frontDoors,
+	"gen":         {"cli"},
+	"git":         append([]string{"github", "doc"}, frontDoors...),
+	"github":      append([]string{"git", "doc"}, frontDoors...),
+	"httpd":       {"api", "cli"},
+	"inbox":       frontDoors,
+	"outbox":      append([]string{"agents", "doc", "git", "inbox", "prs", "watch"}, frontDoors...),
+	"paths":       leaf,
+	"prs":         frontDoors,
+	"recipes":     leaf,
+	"skill":       leaf,
+	"watch":       frontDoors,
 }
 
 // Every package needs a rule, so a new one cannot be left out silently.

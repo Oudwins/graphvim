@@ -23,6 +23,9 @@ importers:
 
   apps/storybook:
     dependencies:
+      '@graphvim/chat':
+        specifier: workspace:*
+        version: link:../../packages/chat
       '@graphvim/engines':
         specifier: workspace:*
         version: link:../../packages/engines
@@ -69,6 +72,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@graphvim/chat':
+        specifier: workspace:*
+        version: link:../../packages/chat
       '@graphvim/engines':
         specifier: workspace:*
         version: link:../../packages/engines
@@ -127,6 +133,37 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.7)(happy-dom@20.14.6)(vite@8.3.8(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0))
+
+  packages/chat:
+    dependencies:
+      '@graphvim/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@graphvim/review':
+        specifier: workspace:*
+        version: link:../review
+      '@graphvim/ui':
+        specifier: workspace:*
+        version: link:../ui
+      '@graphvim/vim':
+        specifier: workspace:*
+        version: link:../vim
+      '@solidjs/web':
+        specifier: ^2.0.3
+        version: 2.0.3(solid-js@2.0.3)
+      solid-js:
+        specifier: ^2.0.3
+        version: 2.0.3
+    devDependencies:
+      '@solidjs/vite-plugin':
+        specifier: ^3.0.1
+        version: 3.0.1(@babel/core@7.29.13)(@solidjs/web@2.0.3(solid-js@2.0.3))(@testing-library/jest-dom@6.9.1)(solid-js@2.0.3)(vite@8.3.8(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0))
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+      vite:
+        specifier: ^8.0.0
+        version: 8.3.8(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)
 
   packages/engines:
     dependencies:

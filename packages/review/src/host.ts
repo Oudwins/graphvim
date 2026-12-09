@@ -3,10 +3,14 @@ import type {
 	AddCommentInput,
 	AddReplyInput,
 	AddThreadInput,
+	Checkout,
+	DeleteCommentInput,
 	Live,
+	Outbox,
 	ResolveThreadInput,
 	Snapshot,
 	SubmitReviewInput,
+	ViewState,
 } from "@graphvim/protocol";
 import type { Keymap } from "@graphvim/vim";
 import type { FileRules } from "./files.ts";
@@ -42,42 +46,42 @@ export type Engines = {
 	>;
 };
 
-// Writes to GitHub. Each resolves once the server accepted it; the change
-// itself arrives through `live`. A rejection's message is shown to the user.
+// Writes to GitHub, each under an id the page makes. The page shows each at
+// once (see outbox.ts). Each resolves once the daemon keeps it in its
+// outbox, which `outbox` shows by then; GitHub's answer comes later, through
+// `outbox` and `live`. A rejection's message is shown to the user.
 export type Mutations = {
 	addThread(input: AddThreadInput): Promise<void>;
 	addReply(threadId: string, input: AddReplyInput): Promise<void>;
 	resolveThread(threadId: string, input: ResolveThreadInput): Promise<void>;
-	deleteComment(commentId: string): Promise<void>;
+	deleteComment(commentId: string, input: DeleteCommentInput): Promise<void>;
 	addComment(input: AddCommentInput): Promise<void>;
 	submitReview(input: SubmitReviewInput): Promise<void>;
+	// Drops a failed write from the outbox, or sends it again.
+	dismiss(id: string): Promise<void>;
+	retry(id: string): Promise<void>;
 	// Uploads a pasted or dropped file; resolves to the markdown to insert
 	// (`![name](url)` for an image).
 	attach(file: File): Promise<string>;
+	// Puts a version of a tab's history back (undo, redo); the document
+	// arrives through `snapshot`.
+	showVersion(tab: string, version: number): Promise<void>;
 };
 
-// Per-PR UI state the surface keeps between visits.
-export type UiState = {
-	// Hunk id → reviewed, for hunks the user marked; any other hunk follows
-	// its file's rule (see files.ts). The server keeps a hunk's id while its
-	// content stays the same and never reuses one, so a mark lasts until the
-	// hunk changes.
-	reviewed: Record<string, boolean>;
-	// Fold key → folded, for folds the user changed.
-	folds: Record<string, boolean>;
-	// Active tab id.
-	tab: string;
-	// Tab id → cursor stop key.
-	cursors: Record<string, string>;
-	// Graph id → zoom.
-	zooms: Record<string, number>;
-};
+// Per-PR UI state the surface keeps between visits, as the daemon keeps it
+// (doc.ViewState): hunk id → reviewed, for hunks the user marked (any other
+// hunk follows its file's rule, see files.ts; the server keeps a hunk's id
+// while its content stays the same and never reuses one, so a mark lasts
+// until the hunk changes); fold key → folded, for folds the user changed;
+// the active tab id; tab id → cursor stop key; graph id → zoom.
+export type UiState = Required<ViewState>;
 
 export type Storage = {
 	get<K extends keyof UiState>(key: K): UiState[K] | undefined;
 	set<K extends keyof UiState>(key: K, value: UiState[K]): void;
-	// Calls back when another page (another browser tab) changed the stored
-	// state. Returns an unsubscribe. Absent when nothing else can write it.
+	// Calls back when the stored state changed under the page (another page
+	// on the PR wrote it). Returns an unsubscribe. Absent when nothing else
+	// can write it.
 	onChange?(listener: () => void): () => void;
 };
 
@@ -92,6 +96,13 @@ export type Host = {
 	// Live GitHub state; undefined until the first one arrives, or forever
 	// in an exported file.
 	live(): Live | undefined;
+	// The daemon's checkout of the PR, which excerpts and the agent's
+	// worktree need; undefined until the daemon says, or forever in an
+	// exported file.
+	checkout?(): Checkout | undefined;
+	// The PR's writes to GitHub not yet in `live`: being sent, done, or
+	// failed with GitHub's message. Absent with no daemon.
+	outbox?(): Outbox | undefined;
 	connection(): ConnectionState;
 	engines: Engines;
 	storage: Storage;

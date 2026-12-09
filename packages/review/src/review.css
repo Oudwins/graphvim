@@ -96,8 +96,17 @@
 
 .gv-review-state,
 .gv-readonly,
-.gv-connection {
+.gv-connection,
+.gv-sending {
 	color: var(--gv-muted);
+}
+
+.gv-checkout {
+	margin-right: 12px;
+}
+
+.gv-checkout[data-state="failed"] {
+	color: var(--gv-danger);
 }
 
 .gv-review-state[data-state="APPROVED"],
@@ -146,6 +155,28 @@
 	font-size: 13px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* A write GitHub refused: its message, then Retry and Dismiss. */
+.gv-write-failed {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	background: var(--gv-danger);
+}
+
+.gv-write-failed span {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.gv-write-failed button {
+	padding: 0 8px;
+	border: 1px solid #1b1b1b;
+	background: transparent;
+	color: inherit;
+	font-size: 12px;
 }
 
 /* A tab written for an earlier version of the PR. */
@@ -763,6 +794,43 @@
 	font-family: var(--gv-sans);
 }
 
+/* ------------------------------------------------------------------- html */
+
+.gv-html {
+	padding: 4px 16px 8px;
+}
+
+.gv-html-head {
+	display: flex;
+	gap: 12px;
+	align-items: baseline;
+	padding: 2px 0;
+	font-size: 13px;
+}
+
+.gv-html-title {
+	font-weight: 600;
+}
+
+.gv-html-hint {
+	color: var(--gv-muted);
+	font-size: 12px;
+}
+
+/* The frame is transparent; its content takes the page's theme. */
+.gv-html-frame {
+	display: block;
+	width: 100%;
+	border: 1px solid var(--gv-border);
+	border-radius: 6px;
+	background: transparent;
+}
+
+.gv-html-frame:focus {
+	outline: 2px solid var(--gv-accent);
+	outline-offset: 1px;
+}
+
 /* ------------------------------------------------------------------ table */
 
 .gv-table-wrap {
@@ -1004,4 +1072,26 @@
 .gv-type-recursive {
 	padding-left: 28px;
 	color: var(--gv-muted);
+}
+
+/* A tab's history, and the blocks its last change made. */
+.gv-history {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 1rem;
+	align-items: center;
+	margin: 0 0 0.75rem;
+	padding: 0.25rem 0.5rem;
+	border: 1px solid var(--gv-border);
+	border-radius: 4px;
+	background: var(--gv-bg-raised);
+	color: var(--gv-muted);
+	font-size: 0.8125rem;
+}
+.gv-history-keys {
+	margin-left: auto;
+}
+.gv-block[data-changed] {
+	box-shadow: inset 3px 0 0 var(--gv-accent);
+	background: color-mix(in srgb, var(--gv-accent) 6%, transparent);
 }

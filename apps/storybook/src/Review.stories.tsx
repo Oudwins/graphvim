@@ -3,9 +3,10 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { recipesSnapshot } from "./fixtures/blocks.ts";
 import { createFixtureHost, type FixtureOptions } from "./fixtures/host.ts";
 import { reviewKeys } from "./fixtures/keys.ts";
-import { live } from "./fixtures/live.ts";
+import { live, noCheckout } from "./fixtures/live.ts";
 import {
 	heavySnapshot,
+	historySnapshot,
 	staleSnapshot,
 	tabbedSnapshot,
 } from "./fixtures/snapshot.ts";
@@ -28,6 +29,16 @@ export const Tabs = story({ snapshot: tabbedSnapshot });
 // hidden and a bar says so.
 export const Stale = story({ snapshot: staleSnapshot });
 
+// A tab an agent changed twice: the history bar, the changed block marked,
+// u, Ctrl-r and gb.
+export const History = story({ snapshot: historySnapshot });
+
+// GitHub refuses every write: each shows at once, then rolls back with
+// GitHub's message, which offers to retry or dismiss it.
+export const Refused = story({
+	fail: "Pull request review thread line must be part of the diff",
+});
+
 // No server: an exported file.
 export const ReadOnly = story({ live: null, readOnly: true });
 
@@ -39,6 +50,17 @@ export const Changed = story({
 // Ten tabs built from blocks: every block type in one document, with an
 // issue on the opening tab.
 export const Recipes = story({ snapshot: recipesSnapshot });
+
+// The daemon is cloning the PR's repository for its checkout.
+export const Checkout = story({
+	checkout: { state: "cloning", head: live.headOid },
+});
+
+// The daemon could not make the PR's checkout: the header says so, and why
+// on hover.
+export const CheckoutFailed = story({
+	checkout: { state: "failed", head: live.headOid, error: noCheckout },
+});
 
 // A large PR: 2,400 changed lines in the Review tab, to time switching tabs.
 export const Heavy = story({ snapshot: heavySnapshot });

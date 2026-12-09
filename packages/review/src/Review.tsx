@@ -1,5 +1,5 @@
 import { registerGraphCommands } from "@graphvim/graph";
-import type { Tab } from "@graphvim/protocol";
+import type { OutboxEntry, Tab } from "@graphvim/protocol";
 import {
 	Help,
 	KeysError,
@@ -26,9 +26,10 @@ import {
 	type ReviewState,
 	useReview,
 } from "./context.ts";
-import type { Host } from "./host.ts";
-import { lineAt, registerReviewCommands } from "./keys.ts";
-import { hasNode, progress } from "./state.ts";
+import type { Host, Mutations } from "./host.ts";
+import { errorText, lineAt, registerReviewCommands } from "./keys.ts";
+import { describeWrite } from "./outbox.ts";
+import { changedBlocks, hasNode, progress } from "./state.ts";
 import { CommentEditor } from "./threads/Editor.tsx";
 import { pendingCount, prChanged } from "./threads/logic.ts";
 
@@ -48,6 +49,22 @@ const connectionLabels = {
 	gone: () => "○ gone",
 };
 
+// The daemon's checkout of the PR, in the status line; "none" is not shown.
+const shownCheckout = (host: Host) => {
+	const checkout = host.checkout?.();
+	return checkout?.state === "none" ? undefined : checkout;
+};
+
+const checkoutLabels = {
+	none: "",
+	queued: "◌ checkout queued",
+	cloning: "◌ cloning",
+	fetching: "◌ fetching",
+	ready: "✓ checkout",
+	failed: "✕ no checkout",
+	removed: "○ checkout removed",
+};
+
 const reviewLabels = {
 	"": "Not reviewed",
 	APPROVED: "✓ Approved",
@@ -60,7 +77,7 @@ const reviewLabels = {
 // The review surface for one PR: header, tabs, the active tab's blocks,
 // status line, command line, palette and help, driven by the vim engine.
 // `onEngine` gets the engine once it is mounted, for keys and commands of a
-// caller's own (the agent chat prototype); what it returns runs on unmount.
+// caller's own (the agent chat); what it returns runs on unmount.
 export function Review(props: {
 	host: Host;
 	onEngine?: (engine: Engine) => (() => void) | undefined;
@@ -338,7 +355,7 @@ function Surface(props: {
 	// removed closes.
 	let mounted = false;
 	createEffect(
-		() => [host.snapshot(), host.live()],
+		() => [host.snapshot(), review.live()],
 		() => {
 			// The cursor listeners read signals once, on purpose; untrack says
 			// so to Solid's dev checks.
@@ -366,6 +383,13 @@ function Surface(props: {
 		const fold = row.parentElement;
 		if (fold?.hasAttribute("data-fold") && fold.firstElementChild === row)
 			engine.execute("review.fold");
+	};
+
+	// A tab is shown as it is, or as it was before its last change (gb).
+	const shownBlocks = (tab: Tab) => {
+		const history = review.history(tab.id);
+		if (review.comparing() !== tab.id || !history) return tab.blocks;
+		return history.versions[history.shown - 1]?.tab?.blocks ?? [];
 	};
 
 	const floating = () => {
@@ -429,7 +453,14 @@ function Surface(props: {
 							aria-hidden={tab === active() ? undefined : "true"}
 							data-vim-ignore={tab === active() ? undefined : ""}
 						>
-							<Blocks blocks={tab.blocks} id={tab.id} />
+							<Show when={tab === active()}>
+								<HistoryBar engine={engine} tab={tab.id} />
+							</Show>
+							<Blocks
+								blocks={shownBlocks(tab)}
+								id={tab.id}
+								changed={changedBlocks(review.history(tab.id))}
+							/>
 						</div>
 					)}
 				</For>
@@ -473,7 +504,24 @@ function Surface(props: {
 						host.snapshot().hunks,
 						review.isReviewed,
 					);
-					return `${done}/${total} reviewed`;
+					return (
+						<>
+							<Show when={shownCheckout(host)}>
+								{(c) => (
+									<span
+										class="gv-checkout"
+										data-state={c().state}
+										title={
+											c().error ?? `the checkout of ${c().head?.slice(0, 7)}`
+										}
+									>
+										{checkoutLabels[c().state]}
+									</span>
+								)}
+							</Show>
+							{`${done}/${total} reviewed`}
+						</>
+					);
 				}}
 			/>
 		</div>
@@ -483,7 +531,7 @@ function Surface(props: {
 function Header(props: { review: ReviewState; onApprove(): void }) {
 	const host = props.review.host;
 	const pr = () => host.snapshot().pr;
-	const live = () => host.live();
+	const live = () => props.review.live();
 	const state = () => live()?.viewerReview ?? "";
 	const pending = () => pendingCount(live());
 	return (
@@ -525,6 +573,16 @@ function Header(props: { review: ReviewState; onApprove(): void }) {
 					<span class="gv-connection" data-state={host.connection()}>
 						{connectionLabels[host.connection()](pending())}
 					</span>
+					<Show when={props.review.sending()}>
+						{(n) => (
+							<span
+								class="gv-sending"
+								title="Writes the daemon sends to GitHub, also with the page closed"
+							>
+								{n()} sending
+							</span>
+						)}
+					</Show>
 					<Show when={!host.mutations}>
 						<span
 							class="gv-readonly"
@@ -558,12 +616,88 @@ function Header(props: { review: ReviewState; onApprove(): void }) {
 					gh cannot see it, so the page stopped following it.
 				</div>
 			</Show>
-			<Show when={prChanged(pr(), live())}>
+			<For each={props.review.failed()}>
+				{(entry) => <FailedWrite review={props.review} entry={entry} />}
+			</For>
+			<Show when={prChanged(pr(), host.live())}>
 				<div class="gv-banner">
 					The PR changed on GitHub and this page has not caught up yet, so
 					threads may sit on the wrong lines.
 				</div>
 			</Show>
 		</header>
+	);
+}
+
+// A write GitHub refused (or that may have been sent when the daemon
+// stopped), rolled back on the page: what it was, GitHub's message, and the
+// buttons to send it again or drop it.
+function FailedWrite(props: { review: ReviewState; entry: OutboxEntry }) {
+	const act = (run: (mutations: Mutations) => Promise<void>) => {
+		const mutations = props.review.host.mutations;
+		if (mutations)
+			run(mutations).catch((err: unknown) =>
+				props.review.engine()?.flash(errorText(err)),
+			);
+	};
+	return (
+		<div class="gv-banner gv-write-failed" data-write={props.entry.id}>
+			<span>
+				Could not {describeWrite(props.entry)}: {props.entry.error}
+			</span>
+			<Show when={props.review.host.mutations}>
+				<button
+					type="button"
+					onClick={() => act((m) => m.retry(props.entry.id))}
+				>
+					Retry
+				</button>
+				<button
+					type="button"
+					onClick={() => act((m) => m.dismiss(props.entry.id))}
+				>
+					Dismiss
+				</button>
+			</Show>
+		</div>
+	);
+}
+
+// Over a tab with earlier versions (an agent or `graphvim tab put` changed
+// it): which change it shows, how many blocks that change made, and the
+// keys to step through them.
+function HistoryBar(props: { engine: Engine; tab: string }) {
+	const review = useReview();
+	const history = () => review.history(props.tab);
+	const key = (command: string) => keysOf(props.engine, command)[0] ?? "";
+	return (
+		<Show when={(history()?.versions.length ?? 0) > 1 ? history() : undefined}>
+			{(h) => (
+				<output class="gv-history">
+					<Show
+						when={review.comparing() === props.tab}
+						fallback={
+							<>
+								<span>
+									Change {h().shown} of {h().versions.length - 1}
+									{h().shown > 0
+										? ` · ${changedBlocks(h()).size} block${changedBlocks(h()).size === 1 ? "" : "s"} changed`
+										: " · before the first change"}
+								</span>
+								<span class="gv-history-keys">
+									<kbd>{key("tab.undo")}</kbd> undo <kbd>{key("tab.redo")}</kbd>{" "}
+									redo <kbd>{key("tab.compare")}</kbd> before/after
+								</span>
+							</>
+						}
+					>
+						<span>Before change {h().shown}, read-only</span>
+						<span class="gv-history-keys">
+							<kbd>{key("tab.compare")}</kbd> back
+						</span>
+					</Show>
+				</output>
+			)}
+		</Show>
 	);
 }

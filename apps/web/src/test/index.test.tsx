@@ -36,6 +36,7 @@ const renamed: InboxPR = {
 	viewerCanClose: true,
 };
 const answer: Inbox = {
+	version: 1,
 	viewer: { login: "rin" },
 	groups: [
 		{ id: "attention", name: "Needs your attention", prs: [renamed] },
@@ -56,6 +57,7 @@ const api = vi.hoisted(() => ({
 		config: { keys: { inbox: { "inbox.activate": ["l"] } } },
 	})),
 	inbox: vi.fn(async (_fresh?: boolean) => answer),
+	inboxEventsUrl: "/api/inbox/events",
 	snooze: vi.fn(async () => answer),
 	wake: vi.fn(async () => answer),
 	close: vi.fn(async () => answer),
@@ -64,6 +66,11 @@ const api = vi.hoisted(() => ({
 	doc: vi.fn(() => new Promise(() => {})),
 	warm: vi.fn(async () => {}),
 }));
+// The chat has its own stream and tests (packages/chat, host/chat.ts).
+vi.mock("../host/chat.ts", () => ({
+	createLiveChatHost: () => ({ host: {}, connect: () => () => {} }),
+}));
+vi.mock("@graphvim/chat", () => ({ Chat: () => null, CHAT_BINDINGS: [] }));
 vi.mock("../api/client.ts", () => api);
 vi.mock("@graphvim/review", () => ({
 	configureFiles: () => ({ forRepo: () => undefined }),
@@ -78,11 +85,31 @@ vi.mock("../host/live.ts", () => ({
 	}),
 }));
 
+// The inbox's stream: each one opened sends the daemon's inbox.
+const streams: string[] = [];
+class InboxStream extends EventTarget {
+	static readonly CLOSED = 2;
+	readyState = 1;
+	constructor(url: string) {
+		super();
+		streams.push(url);
+		queueMicrotask(() =>
+			this.dispatchEvent(
+				new MessageEvent("inbox", { data: JSON.stringify(answer) }),
+			),
+		);
+	}
+	close() {
+		this.readyState = InboxStream.CLOSED;
+	}
+}
+
 beforeAll(() => {
 	Object.defineProperty(HTMLElement.prototype, "getClientRects", {
 		value: () => [{}],
 	});
 	HTMLElement.prototype.scrollIntoView = () => {};
+	vi.stubGlobal("EventSource", InboxStream);
 });
 
 let dispose: (() => void) | undefined;
@@ -110,7 +137,8 @@ const press = (key: string) =>
 
 it("shows the daemon's inbox and opens a PR by its key in the same tab, with the config file's key", async () => {
 	const { router, root } = await open();
-	expect(api.inbox).toHaveBeenCalledWith(false);
+	expect(streams).toEqual(["/api/inbox/events"]);
+	expect(api.inbox).not.toHaveBeenCalled();
 	expect(root.querySelector("[data-cursor]")?.textContent).toContain(
 		"Add retry budget",
 	);
@@ -142,11 +170,11 @@ it("shows the daemon's inbox and opens a PR by its key in the same tab, with the
 it("snoozes and wakes a PR under its key, and keeps the view in the session", async () => {
 	const { createInboxHost } = await import("../host/inbox.ts");
 	const host = createInboxHost(() => {});
-	expect(await host.snooze(renamed, { kind: "activity" })).toBe(answer);
+	await host.snooze(renamed, { kind: "activity" });
 	expect(api.snooze).toHaveBeenCalledWith(renamed.key, { kind: "activity" });
-	expect(await host.wake(renamed)).toBe(answer);
+	await host.wake(renamed);
 	expect(api.wake).toHaveBeenCalledWith(renamed.key);
-	expect(await host.read(true)).toBe(answer);
+	await host.refresh();
 	expect(api.inbox).toHaveBeenLastCalledWith(true);
 	expect(createInboxHost(() => {}).last()).toBe(answer);
 	host.view.set({

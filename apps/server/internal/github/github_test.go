@@ -445,7 +445,7 @@ func TestSetClosed(t *testing.T) {
 		t.Fatalf("a bad id ran gh: %q", r)
 	}
 	t.Setenv("GV_FAKE_GH_REFUSE", "Resource not accessible by integration")
-	if err := SetClosed(context.Background(), "PR_kwDOA1", true); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "Resource not accessible") {
+	if err := SetClosed(context.Background(), "PR_kwDOA1", true); !errors.Is(err, ErrUnavailable) || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "Resource not accessible") {
 		t.Fatalf("refused: %v", err)
 	}
 }

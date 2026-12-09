@@ -4,6 +4,7 @@ import type {
 	FindingsBlock,
 	GraphBlock,
 	HighlightsBlock,
+	HtmlBlock,
 	InterfacesBlock,
 	InterfacesTypeDefinition,
 	PseudocodeBlock,
@@ -639,4 +640,55 @@ export const recipesSnapshot: Snapshot = {
 			message: "cell mentions `users.uploads`, which no hunk touches",
 		},
 	],
+};
+
+// A chart the author drew: the delay before each retry of an upload, as
+// bars. It also answers the e2e checks' probes, posting back what the
+// sandbox let it do.
+export const html: HtmlBlock = {
+	id: "delays",
+	type: "html",
+	title: "Retry delays",
+	html: `<style>
+.chart { display: flex; gap: 8px; align-items: flex-end; height: 120px; padding: 12px; }
+.bar { flex: 1; background: var(--gv-accent); border-radius: 3px 3px 0 0; }
+.label { padding: 0 12px 12px; color: var(--gv-muted); font-size: 12px; }
+</style>
+<div class="chart">
+	<div class="bar" style="height: 10%"></div>
+	<div class="bar" style="height: 20%"></div>
+	<div class="bar" style="height: 40%"></div>
+	<div class="bar" style="height: 80%"></div>
+	<div class="bar" style="height: 100%"></div>
+</div>
+<div class="label">0.5 s, 1 s, 2 s, 4 s, then 8 s between upload attempts</div>
+<script>
+addEventListener("message", async (event) => {
+	if (!event.data || event.data.probe !== true) return;
+	// The frame posting a key the page did not give it to hand back.
+	if (event.data.key) return parent.postMessage({ gv: "key", key: event.data.key }, "*");
+	const tried = async (run) => {
+		try {
+			await run();
+			return "allowed";
+		} catch {
+			return "blocked";
+		}
+	};
+	if (event.data.grow) {
+		const tall = document.createElement("div");
+		tall.style.height = "300px";
+		document.body.append(tall);
+	}
+	parent.postMessage({
+		probe: {
+			fetch: await tried(() => fetch(location.ancestorOrigins?.[0] || "http://127.0.0.1:6121/")),
+			parent: await tried(() => parent.document.title),
+			storage: await tried(() => localStorage.length),
+			scheme: getComputedStyle(document.documentElement).colorScheme,
+			background: getComputedStyle(document.querySelector(".bar")).backgroundColor,
+		},
+	}, "*");
+});
+</script>`,
 };

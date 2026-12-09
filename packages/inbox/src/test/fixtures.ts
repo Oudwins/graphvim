@@ -66,6 +66,7 @@ export const inbox = (
 	groups: Partial<Record<InboxGroup["id"], InboxPR[]>>,
 	rest: Partial<Inbox> = {},
 ): Inbox => ({
+	version: 1,
 	viewer,
 	groups: GROUPS.map((group) => ({
 		...group,

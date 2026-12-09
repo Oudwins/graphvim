@@ -44,15 +44,58 @@ afterEach(() => {
 	document.body.innerHTML = "";
 });
 
+type Follower = Parameters<InboxHost["follow"]>[0];
+
+// A host that gives the inbox to its follower: once following starts, and
+// after each R and write, as the daemon pushes it; with `failure`, that
+// message instead of the first inbox.
+const following = (failure?: string) => {
+	let on: Follower | undefined;
+	return {
+		follow: vi.fn((next: Follower, first?: InboxData) => {
+			on = next;
+			queueMicrotask(() =>
+				failure ? on?.failure(failure) : first && on?.inbox(first),
+			);
+			return () => {
+				on = undefined;
+			};
+		}),
+		push: (inbox: InboxData) => on?.inbox(inbox),
+	};
+};
+
+// A host whose daemon has nothing to show, and says why.
+const failingHost = (failure: string, keys?: Keymap): InboxHost => ({
+	follow: following(failure).follow,
+	refresh: async () => {
+		throw new Error(failure);
+	},
+	snooze: async () => {},
+	wake: async () => {},
+	close: async () => {},
+	reopen: async () => {},
+	open: () => {},
+	warm: () => {},
+	last: () => undefined,
+	view: { get: () => undefined, set: () => {} },
+	keys,
+});
+
 async function mount(data: InboxData, view?: View, keys?: Keymap) {
 	let current = data;
 	let saved = view;
+	const daemon = following();
+	const push = async () => {
+		daemon.push(current);
+	};
 	const host = {
-		read: vi.fn(async (_fresh: boolean) => current),
-		snooze: vi.fn(async (_pr: InboxPR, _input: unknown) => current),
-		wake: vi.fn(async (_pr: InboxPR) => current),
-		close: vi.fn(async (_pr: InboxPR) => current),
-		reopen: vi.fn(async (_pr: InboxPR) => current),
+		follow: vi.fn((on: Follower) => daemon.follow(on, current)),
+		refresh: vi.fn(push),
+		snooze: vi.fn(async (_pr: InboxPR, _input: unknown) => push()),
+		wake: vi.fn(async (_pr: InboxPR) => push()),
+		close: vi.fn(async (_pr: InboxPR) => push()),
+		reopen: vi.fn(async (_pr: InboxPR) => push()),
 		open: vi.fn((_pr: InboxPR) => {}),
 		warm: vi.fn((_pr: InboxPR, _signal: AbortSignal) => {}),
 		last: () => undefined,
@@ -74,9 +117,15 @@ async function mount(data: InboxData, view?: View, keys?: Keymap) {
 		host,
 		root,
 		saved: () => saved,
-		// The next read or write answers with this.
+		// The daemon's inbox after the next R or write.
 		answer: (next: InboxData) => {
 			current = next;
+		},
+		// The daemon pushes this now.
+		push: async (next: InboxData) => {
+			current = next;
+			daemon.push(next);
+			await settle();
 		},
 	};
 }
@@ -159,6 +208,12 @@ const keys = () =>
 		el.getAttribute("data-vim-key"),
 	);
 const key = (p: InboxPR) => `pr:acme/${p.repo}#${p.number}`;
+// The section whose row of p shows, with Snoozed unfolded.
+const sectionOf = (p: InboxPR) =>
+	document
+		.querySelector(`[data-vim-stop="pr"][data-vim-key="${key(p)}"]`)
+		?.getAttribute("data-section");
+const OPEN: View = { folds: {}, filter: "" };
 
 describe("moving", () => {
 	it("starts on the first PR and moves with j, k and counts", async () => {
@@ -387,7 +442,8 @@ describe("refreshes", () => {
 			),
 		);
 		await press("R");
-		expect(host.read).toHaveBeenLastCalledWith(true);
+		expect(host.refresh).toHaveBeenCalledTimes(1);
+		expect(message()).toMatch(/^Read GitHub at /);
 		expect(keys()[1]).toBe(key(a[2] as InboxPR));
 		expect(at()).toBe(key(a[2] as InboxPR));
 	});
@@ -448,44 +504,15 @@ describe("refreshes", () => {
 		]);
 	});
 
-	it("show an old read at once, say GitHub is read again, and take the new read when it ends", async () => {
+	it("show an old read at once, say GitHub is read again, and take the new read the daemon pushes", async () => {
 		const stale = inbox(
 			{ attention: a, requested: r },
 			{ fetchedAt: "2026-12-03T13:00:00Z", revalidating: true },
 		);
-		let done: (next: InboxData) => void = () => {};
-		const read = vi.fn((fresh: boolean) =>
-			fresh
-				? new Promise<InboxData>((resolve) => {
-						done = resolve;
-					})
-				: Promise.resolve(stale),
-		);
-		const root = document.createElement("div");
-		document.body.append(root);
-		dispose = render(
-			() => (
-				<Inbox
-					host={{
-						read,
-						snooze: async () => stale,
-						wake: async () => stale,
-						close: async () => base(),
-						reopen: async () => base(),
-						open: () => {},
-						warm: () => {},
-						last: () => undefined,
-						view: { get: () => undefined, set: () => {} },
-					}}
-				/>
-			),
-			root,
-		);
-		await vi.waitFor(() => expect(at()).toBe(key(a[0] as InboxPR)));
+		const { host, push, root } = await mount(stale);
 		await press("j");
-		expect(read.mock.calls).toEqual([[false], [true]]);
 		expect(root.querySelector(".gv-inbox-reading")).not.toBeNull();
-		done(
+		await push(
 			inbox(
 				{
 					attention: [a[2], a[0], a[1]].flatMap((p) => (p ? [p] : [])),
@@ -494,38 +521,21 @@ describe("refreshes", () => {
 				{ fetchedAt: "2026-12-03T14:01:00Z" },
 			),
 		);
-		await settle();
 		expect(root.querySelector(".gv-inbox-reading")).toBeNull();
 		expect(keys()[1]).toBe(key(a[2] as InboxPR));
 		expect(at()).toBe(key(a[1] as InboxPR));
 		expect(message()).not.toContain("Read GitHub");
-		expect(read).toHaveBeenCalledTimes(2);
-	});
-
-	it("never go back to an older read of GitHub", async () => {
-		const { answer } = await mount(base());
-		answer(inbox({}, { fetchedAt: "2026-12-03T13:00:00Z" }));
-		await press("R");
-		expect(keys()).toContain(key(a[0] as InboxPR));
+		expect(host.refresh).not.toHaveBeenCalled();
+		expect(host.follow).toHaveBeenCalledTimes(1);
 	});
 
 	it("show a failure with nothing to show in the buffer, one with a list quietly", async () => {
 		const root = document.createElement("div");
 		document.body.append(root);
-		const host: InboxHost = {
-			read: async () => {
-				throw new Error("gh: not logged in");
-			},
-			snooze: async () => base(),
-			wake: async () => base(),
-			close: async () => base(),
-			reopen: async () => base(),
-			open: () => {},
-			warm: () => {},
-			last: () => undefined,
-			view: { get: () => undefined, set: () => {} },
-		};
-		dispose = render(() => <Inbox host={host} />, root);
+		dispose = render(
+			() => <Inbox host={failingHost("gh: not logged in")} />,
+			root,
+		);
 		await vi.waitFor(() =>
 			expect(root.querySelector(".is-error")).not.toBeNull(),
 		);
@@ -553,7 +563,7 @@ describe("snoozing", () => {
 			":snooze ",
 		);
 		expect(hint()).toBe("Snooze acme/api#1: ↑↓ Tab move, Enter picks");
-		// The write's answer is the new inbox: the PR leaves its group with no
+		// The daemon's inbox after the write: the PR left its group with no
 		// read after it.
 		const [moved, ...rest] = a;
 		answer(
@@ -571,8 +581,62 @@ describe("snoozing", () => {
 			5000,
 		);
 		expect(message()).toMatch(/^Snoozed acme\/api#1 until .*\. u undoes it$/);
-		expect(host.read).toHaveBeenCalledTimes(1);
+		expect(host.refresh).not.toHaveBeenCalled();
 		expect(keys()).not.toContain(key(moved as InboxPR));
+	});
+
+	it("moves the PR at once, before the daemon answers, and keeps it there when it does", async () => {
+		const { host, push } = await mount(base(), OPEN);
+		let answered: () => void = () => {};
+		host.snooze.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					answered = resolve;
+				}),
+		);
+		await press(":");
+		await line(":snooze activity");
+		expect(sectionOf(a[0] as InboxPR)).toBe("snoozed");
+		// A push from before the write keeps the move shown.
+		await push(base());
+		expect(sectionOf(a[0] as InboxPR)).toBe("snoozed");
+		const [moved, ...rest] = a;
+		await push(
+			inbox(
+				{ attention: rest, requested: r },
+				{
+					snoozed: [
+						snoozed,
+						{ ...(moved as InboxPR), snooze: { kind: "activity", at: "x" } },
+					],
+				},
+			),
+		);
+		answered();
+		await settle();
+		expect(sectionOf(a[0] as InboxPR)).toBe("snoozed");
+		expect(message()).toMatch(/^Snoozed acme\/api#1 until new activity/);
+	});
+
+	it("puts the PR back and says why when the daemon refuses", async () => {
+		const { host } = await mount(base(), OPEN);
+		let refuse: (err: Error) => void = () => {};
+		host.snooze.mockImplementationOnce(
+			() =>
+				new Promise<void>((_, reject) => {
+					refuse = reject;
+				}),
+		);
+		await press("j:");
+		await line(":snooze activity");
+		expect(sectionOf(a[1] as InboxPR)).toBe("snoozed");
+		refuse(new Error("acme/api#2 is not in the inbox"));
+		await settle();
+		expect(sectionOf(a[1] as InboxPR)).toBe("attention");
+		expect(message()).toBe("acme/api#2 is not in the inbox");
+		expect(at()).toBe(key(a[1] as InboxPR));
+		await press("u");
+		expect(message()).toBe("Nothing to undo");
 	});
 
 	it("lists the options to filter as you type; Tab, arrows, Ctrl-n and Ctrl-p move; Enter picks", async () => {
@@ -921,7 +985,6 @@ describe("closing", () => {
 		const { host } = await mount(base());
 		host.close.mockImplementation(async (p: InboxPR) => {
 			if (p.number === 2) throw new Error("GitHub refused: locked");
-			return base();
 		});
 		await press("V2jd");
 		expect(host.close).toHaveBeenCalledTimes(3);
@@ -933,9 +996,12 @@ describe("closing", () => {
 	});
 
 	it("u undoes the last action whatever its kind: a snooze after a close", async () => {
-		const { host } = await mount(base());
+		const { answer, host } = await mount(base());
+		answer(inbox({ attention: a.slice(1), requested: r }));
 		await press("dd");
-		await press("j:");
+		// The cursor is on the next PR once the closed one left.
+		expect(at()).toBe(key(a[1] as InboxPR));
+		await press(":");
 		await line(":snooze activity");
 		await press("u");
 		expect(host.wake).toHaveBeenCalledWith(a[1]);
@@ -1063,24 +1129,7 @@ describe("the config file's keys", () => {
 			document.body.append(root);
 			dispose?.();
 			dispose = render(
-				() => (
-					<Inbox
-						host={{
-							read: async () => {
-								throw new Error("gh: not logged in");
-							},
-							snooze: async () => base(),
-							wake: async () => base(),
-							close: async () => base(),
-							reopen: async () => base(),
-							open: () => {},
-							warm: () => {},
-							last: () => undefined,
-							view: { get: () => undefined, set: () => {} },
-							keys,
-						}}
-					/>
-				),
+				() => <Inbox host={failingHost("gh: not logged in", keys)} />,
 				root,
 			);
 			return vi.waitFor(() => {

@@ -30,6 +30,10 @@ var (
 	ErrNotFound = errors.New("GitHub says there is no such pull request or repository")
 	// ErrUnavailable: gh could not reach GitHub, or GitHub refused.
 	ErrUnavailable = errors.New("GitHub could not be reached or refused")
+	// ErrRefused: GitHub answered the call with an error (a GraphQL error
+	// other than NOT_FOUND or RATE_LIMITED), so sending it again changes
+	// nothing. It comes wrapped with ErrUnavailable.
+	ErrRefused = errors.New("GitHub refused")
 )
 
 var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -100,10 +104,13 @@ func GraphQL(ctx context.Context, query string, vars map[string]any, out any) er
 	}
 	json.Unmarshal(stdout, &res)
 	if len(res.Errors) > 0 {
-		if res.Errors[0].Type == "NOT_FOUND" {
+		switch res.Errors[0].Type {
+		case "NOT_FOUND":
 			return fmt.Errorf("%w: %s", ErrNotFound, res.Errors[0].Message)
+		case "RATE_LIMITED":
+			return fmt.Errorf("%w: %s", ErrUnavailable, res.Errors[0].Message)
 		}
-		return fmt.Errorf("%w: %s", ErrUnavailable, res.Errors[0].Message)
+		return fmt.Errorf("%w: %w: %s", ErrUnavailable, ErrRefused, res.Errors[0].Message)
 	}
 	if runErr != nil {
 		return ghFailed(runErr, stderr.Bytes())
@@ -509,10 +516,22 @@ type ThreadInput struct {
 	Body      string
 }
 
-// AddThread creates a new review thread under reviewID.
-func AddThread(ctx context.Context, reviewID string, in ThreadInput) error {
-	return GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $path: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide, $body: String!) {
-  addPullRequestReviewThread(input: {pullRequestReviewId: $pullRequestReviewId, path: $path, line: $line, side: $side, startLine: $startLine, startSide: $startSide, body: $body}) { thread { id } }
+// AddThread creates a new review thread under reviewID and returns the node
+// id of its first comment.
+func AddThread(ctx context.Context, reviewID string, in ThreadInput) (string, error) {
+	var res struct {
+		AddPullRequestReviewThread struct {
+			Thread struct {
+				Comments struct {
+					Nodes []struct {
+						ID string `json:"id"`
+					} `json:"nodes"`
+				} `json:"comments"`
+			} `json:"thread"`
+		} `json:"addPullRequestReviewThread"`
+	}
+	err := GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $path: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide, $body: String!) {
+  addPullRequestReviewThread(input: {pullRequestReviewId: $pullRequestReviewId, path: $path, line: $line, side: $side, startLine: $startLine, startSide: $startSide, body: $body}) { thread { id comments(first: 1) { nodes { id } } } }
 }`, map[string]any{
 		"pullRequestReviewId": reviewID,
 		"path":                in.Path,
@@ -521,14 +540,29 @@ func AddThread(ctx context.Context, reviewID string, in ThreadInput) error {
 		"startLine":           in.StartLine,
 		"startSide":           in.StartSide,
 		"body":                in.Body,
-	}, nil)
+	}, &res)
+	if err != nil {
+		return "", err
+	}
+	if nodes := res.AddPullRequestReviewThread.Thread.Comments.Nodes; len(nodes) > 0 {
+		return nodes[0].ID, nil
+	}
+	return "", nil
 }
 
-// AddReply appends a comment to threadID.
-func AddReply(ctx context.Context, reviewID, threadID, body string) error {
-	return GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $threadId: ID!, $body: String!) {
+// AddReply appends a comment to threadID and returns its node id.
+func AddReply(ctx context.Context, reviewID, threadID, body string) (string, error) {
+	var res struct {
+		AddPullRequestReviewThreadReply struct {
+			Comment struct {
+				ID string `json:"id"`
+			} `json:"comment"`
+		} `json:"addPullRequestReviewThreadReply"`
+	}
+	err := GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $threadId: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: {pullRequestReviewId: $pullRequestReviewId, pullRequestReviewThreadId: $threadId, body: $body}) { comment { id } }
-}`, map[string]any{"pullRequestReviewId": reviewID, "threadId": threadID, "body": body}, nil)
+}`, map[string]any{"pullRequestReviewId": reviewID, "threadId": threadID, "body": body}, &res)
+	return res.AddPullRequestReviewThreadReply.Comment.ID, err
 }
 
 // ResolveThread flips threadID's resolved state.
@@ -709,4 +743,36 @@ func RepoOf(ctx context.Context, dir string) (owner, repo string, err error) {
 		return "", "", err
 	}
 	return view.Owner.Login, view.Name, nil
+}
+
+// FetchState returns the PR's state: OPEN, CLOSED or MERGED.
+func FetchState(ctx context.Context, pr PR) (string, error) {
+	var res struct {
+		Repository struct {
+			PullRequest struct {
+				State string `json:"state"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := GraphQL(ctx, `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) { state } }
+}`, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
+		return "", err
+	}
+	return res.Repository.PullRequest.State, nil
+}
+
+// Clone clones github.com/owner/repo into dir with gh, so a private
+// repository takes the user's gh login, with no files checked out.
+func Clone(ctx context.Context, owner, repo, dir string) error {
+	if err := checkNames(owner, repo); err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "gh", "repo", "clone", owner+"/"+repo, dir, "--", "--no-checkout", "--quiet")
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("gh repo clone %s/%s: %w: %s", owner, repo, err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return nil
 }

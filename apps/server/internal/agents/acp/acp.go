@@ -1,0 +1,596 @@
+// Package acp runs an agent that speaks the Agent Client Protocol (Claude
+// Code through claude-agent-acp, Codex through codex-acp, Cursor through
+// `cursor-agent acp`) as an agents.Harness: JSON-RPC 2.0 over the child's
+// stdin and stdout, one message per line. graphvim offers the agent no
+// file system or terminal of its own (it uses its own tools in its working
+// directory), and answers every permission request with "allow".
+package acp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/Oudwins/graphvim/apps/server/internal/agents"
+)
+
+// Harness starts the agent Command (its first element the program) with
+// Env (KEY=VALUE) added to the daemon's environment.
+type Harness struct {
+	Command []string
+	Env     []string
+}
+
+// protocolVersion is the ACP version graphvim speaks.
+const protocolVersion = 1
+
+// maxOutput is how much of a tool's output an item keeps.
+const maxOutput = 4000
+
+type initializeResult struct {
+	ProtocolVersion   int `json:"protocolVersion"`
+	AgentCapabilities struct {
+		LoadSession bool `json:"loadSession"`
+	} `json:"agentCapabilities"`
+}
+
+// sessionResult is the answer of session/new and session/load. An agent
+// offers its models either as a config option of category "model" (ACP's
+// session config options, as claude-agent-acp does) or as the older,
+// unstable Models; either may be absent.
+type sessionResult struct {
+	SessionID     string         `json:"sessionId"`
+	ConfigOptions []configOption `json:"configOptions"`
+	Models        *struct {
+		AvailableModels []struct {
+			ModelID string `json:"modelId"`
+			Name    string `json:"name"`
+		} `json:"availableModels"`
+		CurrentModelID string `json:"currentModelId"`
+	} `json:"models"`
+}
+
+// configOption is one of a session's config options. A select's options
+// are values, or groups of values.
+type configOption struct {
+	ID           string         `json:"id"`
+	Category     string         `json:"category"`
+	CurrentValue string         `json:"currentValue"`
+	Options      []optionChoice `json:"options"`
+}
+
+type optionChoice struct {
+	Value   string         `json:"value"`
+	Name    string         `json:"name"`
+	Options []optionChoice `json:"options"`
+}
+
+// models is what res offers, the current one, and the config option that
+// switches it ("" when the agent switches with session/set_model).
+func (res sessionResult) models() (models []agents.Model, current, option string) {
+	for _, o := range res.ConfigOptions {
+		if o.Category != "model" {
+			continue
+		}
+		var add func([]optionChoice)
+		add = func(choices []optionChoice) {
+			for _, c := range choices {
+				if c.Value != "" {
+					models = append(models, agents.Model{ID: c.Value, Name: c.Name})
+				}
+				add(c.Options)
+			}
+		}
+		add(o.Options)
+		return models, o.CurrentValue, o.ID
+	}
+	if res.Models != nil {
+		for _, m := range res.Models.AvailableModels {
+			models = append(models, agents.Model{ID: m.ModelID, Name: m.Name})
+		}
+		return models, res.Models.CurrentModelID, ""
+	}
+	return nil, "", ""
+}
+
+type envVar struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type mcpServer struct {
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	Env     []envVar `json:"env"`
+}
+
+// Start runs the agent in o.Cwd and opens its session: o.Resume continued
+// with session/load when the agent can, else a new session. A model asked
+// for that the agent cannot switch to is logged, and the session keeps the
+// agent's default.
+func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(agents.Event)) (agents.Session, error) {
+	c, err := start(h.Command, h.Env, o.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	tag := make([]byte, 4)
+	rand.Read(tag)
+	s := &session{conn: c, emit: emit, tag: hex.EncodeToString(tag), tools: map[string]*agents.Item{}}
+	c.onRequest = s.request
+	c.onNotify = s.notify
+	fail := func(err error) (agents.Session, error) {
+		s.Close()
+		return nil, err
+	}
+	var init initializeResult
+	err = c.call(ctx, "initialize", map[string]any{
+		"protocolVersion": protocolVersion,
+		"clientCapabilities": map[string]any{
+			"fs":       map[string]bool{"readTextFile": false, "writeTextFile": false},
+			"terminal": false,
+		},
+		"clientInfo": map[string]string{"name": "graphvim", "version": "dev"},
+	}, &init)
+	if err != nil {
+		return fail(err)
+	}
+	servers := []mcpServer{}
+	for _, m := range o.MCPServers {
+		env := []envVar{}
+		for k, v := range m.Env {
+			env = append(env, envVar{Name: k, Value: v})
+		}
+		args := m.Args
+		if args == nil {
+			args = []string{}
+		}
+		servers = append(servers, mcpServer{Name: m.Name, Command: m.Command, Args: args, Env: env})
+	}
+	var res sessionResult
+	if o.Resume != "" && init.AgentCapabilities.LoadSession {
+		err = c.call(ctx, "session/load", map[string]any{"sessionId": o.Resume, "cwd": o.Cwd, "mcpServers": servers}, &res)
+		if err == nil {
+			s.id, s.resumed = o.Resume, true
+		} else if ctx.Err() != nil {
+			return fail(err)
+		} else {
+			log.Printf("acp: could not resume session %s, starting a new one: %v", o.Resume, err)
+		}
+	}
+	if !s.resumed {
+		res = sessionResult{}
+		if err := c.call(ctx, "session/new", map[string]any{"cwd": o.Cwd, "mcpServers": servers}, &res); err != nil {
+			return fail(err)
+		}
+		if res.SessionID == "" {
+			return fail(errors.New("acp: session/new answered no sessionId"))
+		}
+		s.id = res.SessionID
+	}
+	var current string
+	s.models, current, s.modelOption = res.models()
+	if o.Model != "" && o.Model != current {
+		if err := s.SetModel(ctx, o.Model); err != nil {
+			log.Printf("acp: session %s keeps its default model: %v", s.id, err)
+		}
+	}
+	return s, nil
+}
+
+// session is one agent process and its one ACP session.
+type session struct {
+	conn    *conn
+	id      string
+	resumed bool
+	models  []agents.Model
+	// modelOption is the config option that switches the model, when the
+	// agent has one.
+	modelOption string
+	// tag is drawn at random per session, so the ids of its items never
+	// repeat those of an earlier session of the same chat.
+	tag string
+
+	// emitMu is held around every call of emit, and by Close while it marks
+	// the session closed, so emit is never called once Close returned.
+	emitMu sync.Mutex
+	emit   func(agents.Event)
+	closed bool
+
+	// The running turn, guarded by mu. Updates outside a turn (the history
+	// session/load replays) are dropped.
+	mu        sync.Mutex
+	active    bool
+	cancelled bool
+	seq       int
+	// open is the text or reasoning item updates are streaming into, until
+	// another kind of update comes.
+	open  *agents.Item
+	tools map[string]*agents.Item
+	plan  *agents.Item
+	// done lists the items already completed this turn, so finishing the
+	// turn completes only the rest.
+	done map[string]bool
+
+	closeOnce sync.Once
+}
+
+func (s *session) ID() string             { return s.id }
+func (s *session) Resumed() bool          { return s.resumed }
+func (s *session) Models() []agents.Model { return s.models }
+
+func (s *session) send(e agents.Event) {
+	s.emitMu.Lock()
+	defer s.emitMu.Unlock()
+	if !s.closed {
+		s.emit(e)
+	}
+}
+
+// promptResult is session/prompt's answer.
+type promptResult struct {
+	StopReason string `json:"stopReason"`
+}
+
+// Prompt sends text and returns when the agent ends the turn. Ending ctx
+// cancels the turn, which still waits for the agent's answer.
+func (s *session) Prompt(ctx context.Context, text string) error {
+	s.mu.Lock()
+	if s.active {
+		s.mu.Unlock()
+		return errors.New("acp: a turn is already running")
+	}
+	s.active, s.cancelled = true, false
+	s.open, s.plan = nil, nil
+	s.tools = map[string]*agents.Item{}
+	s.done = map[string]bool{}
+	s.mu.Unlock()
+
+	stop := context.AfterFunc(ctx, s.Cancel)
+	var res promptResult
+	err := s.conn.call(context.Background(), "session/prompt", map[string]any{
+		"sessionId": s.id,
+		"prompt":    []map[string]string{{"type": "text", "text": text}},
+	}, &res)
+	stop()
+
+	s.mu.Lock()
+	cancelled := s.cancelled
+	s.finish(err == nil && res.StopReason != "cancelled" && !cancelled)
+	s.active = false
+	s.mu.Unlock()
+	switch {
+	case err != nil:
+		if cancelled {
+			return agents.ErrInterrupted
+		}
+		return err
+	case res.StopReason == "cancelled" || cancelled:
+		return agents.ErrInterrupted
+	}
+	return nil
+}
+
+// finish completes every item of the turn still open: text, reasoning and
+// the plan as they are, and tools with their last status, or failed when
+// the turn did not complete. The caller holds mu.
+func (s *session) finish(completed bool) {
+	items := []*agents.Item{}
+	if s.open != nil {
+		items = append(items, s.open)
+	}
+	for _, t := range s.tools {
+		if !completed && t.Status != agents.ToolCompleted {
+			t.Status = agents.ToolFailed
+		}
+		items = append(items, t)
+	}
+	if s.plan != nil {
+		items = append(items, s.plan)
+	}
+	for _, it := range items {
+		if s.done[it.ID] {
+			continue
+		}
+		s.done[it.ID] = true
+		s.send(agents.Event{Type: agents.EventItemCompleted, Item: clone(it)})
+	}
+	s.open, s.plan = nil, nil
+	s.tools = map[string]*agents.Item{}
+}
+
+// SetModel asks the agent to use model from the next turn on: through its
+// model config option when it has one, else session/set_model.
+func (s *session) SetModel(ctx context.Context, model string) error {
+	if s.modelOption != "" {
+		return s.conn.call(ctx, "session/set_config_option", map[string]string{"sessionId": s.id, "configId": s.modelOption, "value": model}, nil)
+	}
+	err := s.conn.call(ctx, "session/set_model", map[string]string{"sessionId": s.id, "modelId": model}, nil)
+	var ce *callError
+	if errors.As(err, &ce) && ce.Code == codeMethodNotFound {
+		return fmt.Errorf("acp: this harness cannot switch models: %w", err)
+	}
+	return err
+}
+
+// Cancel asks the agent to stop the running turn.
+func (s *session) Cancel() {
+	s.mu.Lock()
+	active := s.active
+	if active {
+		s.cancelled = true
+	}
+	s.mu.Unlock()
+	if active {
+		s.conn.notify("session/cancel", map[string]string{"sessionId": s.id})
+	}
+}
+
+// Close stops the agent and waits for it to exit.
+func (s *session) Close() error {
+	s.closeOnce.Do(func() {
+		s.emitMu.Lock()
+		s.closed = true
+		s.emitMu.Unlock()
+		s.conn.close()
+	})
+	return nil
+}
+
+// permissionOption is one choice of session/request_permission.
+type permissionOption struct {
+	OptionID string `json:"optionId"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+}
+
+// request answers the agent's requests: every permission is allowed (with
+// full access nothing waits on the user), anything else (fs/*, terminal/*)
+// is a method graphvim does not offer.
+func (s *session) request(method string, params json.RawMessage) (any, *rpcError) {
+	if method != "session/request_permission" {
+		return nil, &rpcError{Code: codeMethodNotFound, Message: "graphvim does not offer " + method}
+	}
+	var p struct {
+		ToolCall struct {
+			Title string `json:"title"`
+		} `json:"toolCall"`
+		Options []permissionOption `json:"options"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || len(p.Options) == 0 {
+		return nil, &rpcError{Code: -32602, Message: "no options to choose from"}
+	}
+	pick := p.Options[0]
+	for _, kind := range []string{"allow_always", "allow_once"} {
+		if i := indexOfKind(p.Options, kind); i >= 0 {
+			pick = p.Options[i]
+			break
+		}
+	}
+	log.Printf("acp: session %s: allowed %q (%s) without asking", s.id, p.ToolCall.Title, pick.OptionID)
+	return map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": pick.OptionID}}, nil
+}
+
+func indexOfKind(options []permissionOption, kind string) int {
+	for i, o := range options {
+		if o.Kind == kind {
+			return i
+		}
+	}
+	return -1
+}
+
+// update is the payload of a session/update notification, every variant's
+// fields in one.
+type update struct {
+	SessionUpdate string `json:"sessionUpdate"`
+	// agent_message_chunk, agent_thought_chunk
+	Content json.RawMessage `json:"content"`
+	// tool_call, tool_call_update
+	ToolCallID string          `json:"toolCallId"`
+	Title      *string         `json:"title"`
+	Kind       *string         `json:"kind"`
+	Status     *string         `json:"status"`
+	RawInput   json.RawMessage `json:"rawInput"`
+	RawOutput  json.RawMessage `json:"rawOutput"`
+	// plan
+	Entries []struct {
+		Content string `json:"content"`
+		Status  string `json:"status"`
+	} `json:"entries"`
+}
+
+// contentBlock is ACP's content: text, or another kind graphvim shows by
+// its kind alone.
+type contentBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// toolContent is one entry of a tool call's content.
+type toolContent struct {
+	Type    string       `json:"type"`
+	Content contentBlock `json:"content"`
+	Path    string       `json:"path"`
+}
+
+func (s *session) notify(method string, params json.RawMessage) {
+	if method != "session/update" {
+		return
+	}
+	var p struct {
+		SessionID string `json:"sessionId"`
+		Update    update `json:"update"`
+	}
+	if json.Unmarshal(params, &p) != nil || p.SessionID != s.id {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active {
+		return
+	}
+	u := p.Update
+	switch u.SessionUpdate {
+	case "agent_message_chunk":
+		s.chunk(agents.KindText, u.Content)
+	case "agent_thought_chunk":
+		s.chunk(agents.KindReasoning, u.Content)
+	case "tool_call", "tool_call_update":
+		s.tool(u)
+	case "plan":
+		s.closeOpen()
+		steps := make([]agents.PlanStep, len(u.Entries))
+		for i, e := range u.Entries {
+			steps[i] = agents.PlanStep{Content: e.Content, Status: e.Status}
+		}
+		if s.plan == nil {
+			s.plan = &agents.Item{ID: s.nextID("plan"), Kind: agents.KindPlan, Steps: steps}
+			s.send(agents.Event{Type: agents.EventItemStarted, Item: clone(s.plan)})
+		}
+		s.plan.Steps = steps
+		s.send(agents.Event{Type: agents.EventItemUpdated, Item: clone(s.plan)})
+	}
+}
+
+// chunk streams text into the open item of kind, starting one when the
+// open item is of another kind or there is none. The caller holds mu.
+func (s *session) chunk(kind string, raw json.RawMessage) {
+	var c contentBlock
+	if json.Unmarshal(raw, &c) != nil || c.Type != "text" || c.Text == "" {
+		return
+	}
+	if s.open != nil && s.open.Kind != kind {
+		s.closeOpen()
+	}
+	if s.open == nil {
+		s.open = &agents.Item{ID: s.nextID(kind), Kind: kind}
+		s.send(agents.Event{Type: agents.EventItemStarted, Item: clone(s.open)})
+	}
+	s.open.Text += c.Text
+	s.send(agents.Event{Type: agents.EventItemDelta, ItemID: s.open.ID, Text: c.Text})
+}
+
+// closeOpen completes the text or reasoning item being streamed, if any.
+// The caller holds mu.
+func (s *session) closeOpen() {
+	if s.open == nil {
+		return
+	}
+	s.done[s.open.ID] = true
+	s.send(agents.Event{Type: agents.EventItemCompleted, Item: clone(s.open)})
+	s.open = nil
+}
+
+// tool starts or updates the tool call's item, and completes it when its
+// status is final. The caller holds mu.
+func (s *session) tool(u update) {
+	s.closeOpen()
+	if u.ToolCallID == "" {
+		return
+	}
+	it, known := s.tools[u.ToolCallID]
+	if !known {
+		it = &agents.Item{ID: u.ToolCallID, Kind: agents.KindTool, Tool: "other", Status: agents.ToolPending}
+		s.tools[u.ToolCallID] = it
+	}
+	if u.Title != nil {
+		it.Title = *u.Title
+	}
+	if u.Kind != nil && *u.Kind != "" {
+		it.Tool = *u.Kind
+	}
+	if u.Status != nil && *u.Status != "" {
+		it.Status = *u.Status
+	}
+	if len(u.RawInput) > 0 && string(u.RawInput) != "null" {
+		it.Input = compact(u.RawInput)
+	}
+	if out := output(u); out != "" {
+		it.Output = truncate(out, maxOutput)
+	}
+	if !known {
+		s.send(agents.Event{Type: agents.EventItemStarted, Item: clone(it)})
+	} else {
+		s.send(agents.Event{Type: agents.EventItemUpdated, Item: clone(it)})
+	}
+	if it.Status == agents.ToolCompleted || it.Status == agents.ToolFailed {
+		s.done[it.ID] = true
+		delete(s.tools, it.ID)
+		s.send(agents.Event{Type: agents.EventItemCompleted, Item: clone(it)})
+	}
+}
+
+// output is what a tool update says it produced: its text content (a diff
+// or a terminal named by what it is), else its raw output.
+func output(u update) string {
+	var content []toolContent
+	if len(u.Content) > 0 && json.Unmarshal(u.Content, &content) == nil && len(content) > 0 {
+		parts := []string{}
+		for _, c := range content {
+			switch c.Type {
+			case "content":
+				if c.Content.Type == "text" {
+					parts = append(parts, c.Content.Text)
+				}
+			case "diff":
+				parts = append(parts, "diff "+c.Path)
+			case "terminal":
+				parts = append(parts, "terminal")
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	if len(u.RawOutput) > 0 && string(u.RawOutput) != "null" {
+		var text string
+		if json.Unmarshal(u.RawOutput, &text) == nil {
+			return text
+		}
+		return compact(u.RawOutput)
+	}
+	return ""
+}
+
+func (s *session) nextID(kind string) string {
+	s.seq++
+	return fmt.Sprintf("%s-%s-%d", kind, s.tag, s.seq)
+}
+
+func compact(raw json.RawMessage) string {
+	var b strings.Builder
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return string(raw)
+	}
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.Encode(v)
+	return strings.TrimSpace(b.String())
+}
+
+// truncate cuts s to at most n bytes on a rune boundary, marking the cut.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+// clone copies an item for an event, so later updates of the turn's state
+// do not change what was emitted.
+func clone(it *agents.Item) *agents.Item {
+	c := *it
+	c.Steps = append([]agents.PlanStep(nil), it.Steps...)
+	return &c
+}

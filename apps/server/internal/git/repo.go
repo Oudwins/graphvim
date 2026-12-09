@@ -181,3 +181,37 @@ func (r Repo) Remotes(ctx context.Context) (map[string]string, error) {
 	}
 	return remotes, nil
 }
+
+// Worktree makes dir a worktree of the repository at oid, detached: added
+// when dir is not one yet (it may exist, empty), else moved to oid when its
+// HEAD is elsewhere, dropping any change made in it.
+func (r Repo) Worktree(ctx context.Context, dir, oid string) error {
+	wt := Repo{Dir: dir}
+	if _, err := os.Stat(dir + "/.git"); err == nil {
+		head, err := wt.read(ctx, nil, "rev-parse", "HEAD")
+		if err == nil && strings.TrimSpace(string(head)) == oid {
+			return nil
+		}
+		_, err = wt.run(ctx, "checkout", "--quiet", "--detach", "--force", oid)
+		return err
+	}
+	// A worktree whose folder was deleted is still registered; prune lets
+	// its name go.
+	r.run(ctx, "worktree", "prune")
+	_, err := r.run(ctx, "worktree", "add", "--quiet", "--detach", dir, oid)
+	return err
+}
+
+// RemoveWorktree deletes dir, a worktree Worktree made, with whatever was
+// made in it, and lets its repository forget it.
+func RemoveWorktree(ctx context.Context, dir string) error {
+	common, err := Repo{Dir: dir}.read(ctx, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	_, err = Repo{Dir: strings.TrimSpace(string(common))}.run(ctx, "worktree", "prune")
+	return err
+}

@@ -1,154 +1,151 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	createPrStorage,
-	createStorage,
-	parseState,
-	storageKey,
-} from "./storage.ts";
+import type { View, ViewInput } from "@graphvim/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { snapshot } from "../test/fixtures.ts";
 
-const key = { owner: "o", repo: "r", number: 7 };
+// Each PATCH …/view the host makes, answered by the test.
+const writes: {
+	pr: unknown;
+	input: ViewInput;
+	keepalive: boolean;
+	resolve: (view: View) => void;
+	reject: (err: Error) => void;
+}[] = [];
 
-describe("storage", () => {
-	beforeEach(() => localStorage.clear());
+vi.mock("../api/client.ts", () => ({
+	ApiError: class extends Error {
+		constructor(
+			readonly status: number,
+			message: string,
+		) {
+			super(message);
+		}
+	},
+	patchView: (pr: unknown, input: ViewInput, keepalive = false) =>
+		new Promise<View>((resolve, reject) =>
+			writes.push({ pr, input, keepalive, resolve, reject }),
+		),
+}));
 
-	it("keys by the PR's key and generation", () => {
-		expect(storageKey({ key, generation: "g1" })).toBe("graphvim:o/r#7@g1");
+const { createPrStorage } = await import("./storage.ts");
+const { ApiError } = await import("../api/client.ts");
+
+const settle = async () => {
+	for (let i = 0; i < 4; i++) await Promise.resolve();
+};
+
+const setup = () => {
+	const shown = new Set<string>();
+	const fail = vi.fn((message: string) => {
+		shown.add(message);
+		return [() => shown.delete(message)];
 	});
+	const view = createPrStorage(
+		{ ...snapshot, view: { generation: "g1", rev: 1, reviewed: { h1: true } } },
+		fail,
+	);
+	return { view, fail, shown };
+};
 
-	it("does not read the state of one generation of a PR under another", () => {
-		createPrStorage({ key, generation: "g1" }).storage.set("reviewed", {
-			h1: true,
-		});
-		const next = createPrStorage({ key, generation: "g2" }).storage;
-		expect(next.get("reviewed")).toBeUndefined();
-		next.set("reviewed", { h2: true });
-		expect(next.get("reviewed")).toEqual({ h2: true });
-	});
+beforeEach(() => {
+	vi.useFakeTimers();
+});
+afterEach(() => {
+	writes.length = 0;
+	vi.useRealTimers();
+});
 
-	it("follows the PR to a new generation, says so, and drops the old ones", () => {
-		const other = { key: { ...key, number: 8 }, generation: "g1" };
-		createPrStorage(other).storage.set("reviewed", { h1: true });
-		const one = createPrStorage({ key, generation: "g1" });
-		one.storage.set("reviewed", { h1: true, h2: true });
-		const listener = vi.fn();
-		one.storage.onChange?.(listener);
-		one.follow({ key, generation: "g1" });
-		expect(listener).not.toHaveBeenCalled();
-		one.follow({ key, generation: "g2" });
-		expect(listener).toHaveBeenCalledTimes(1);
-		expect(one.storage.get("reviewed")).toBeUndefined();
-		one.storage.set("reviewed", { h3: true });
-		expect(localStorage.getItem("graphvim:o/r#7@g1")).toBeNull();
+describe("the PR's view storage", () => {
+	it("writes the PR's view on the daemon by its key and generation, and shows the answer", async () => {
+		const { view } = setup();
+		expect(view.storage.get("reviewed")).toEqual({ h1: true });
+		view.storage.set("reviewed", { h1: true, h2: true });
 		expect(
-			createPrStorage({ key, generation: "g2" }).storage.get("reviewed"),
-		).toEqual({ h3: true });
-		// Another PR's state, and its generation, are left alone.
-		expect(createPrStorage(other).storage.get("reviewed")).toEqual({
+			writes.map(({ pr, input, keepalive }) => [pr, input, keepalive]),
+		).toEqual([
+			[
+				{ owner: "o", repo: "r", number: 7 },
+				{ generation: "g1", reviewed: { h2: true } },
+				false,
+			],
+		]);
+		writes[0]?.resolve({
+			generation: "g1",
+			rev: 3,
+			reviewed: { h1: true, h2: true, h3: true },
+		});
+		await settle();
+		expect(view.storage.get("reviewed")).toEqual({
 			h1: true,
+			h2: true,
+			h3: true,
 		});
 	});
 
-	it("keeps one generation's state in memory apart from another's without a backing store", () => {
-		const one = createPrStorage({ key, generation: "g1" }, null);
-		one.storage.set("reviewed", { h1: true });
-		one.follow({ key, generation: "g2" });
-		expect(one.storage.get("reviewed")).toBeUndefined();
+	it("sends a cursor move once it stops, and at once when the page goes away", async () => {
+		const { view } = setup();
+		const stop = view.listen();
+		view.storage.set("cursors", { review: "h1:head" });
+		view.storage.set("tab", "review");
+		vi.advanceTimersByTime(100);
+		expect(writes).toEqual([]);
+		window.dispatchEvent(new Event("pagehide"));
+		expect(writes.map(({ input, keepalive }) => [input, keepalive])).toEqual([
+			[
+				{ generation: "g1", cursors: { review: "h1:head" }, tab: "review" },
+				true,
+			],
+		]);
+		// What changed after, as the page stops listening.
+		view.storage.set("tab", "notes");
+		stop();
+		expect(writes.at(-1)?.input).toEqual({ generation: "g1", tab: "notes" });
+		expect(writes.at(-1)?.keepalive).toBe(true);
+		window.dispatchEvent(new Event("pagehide"));
+		expect(writes).toHaveLength(2);
 	});
 
-	it("tells a page on the new generation when another tab writes it", () => {
-		const one = createPrStorage({ key, generation: "g1" });
-		const listener = vi.fn();
-		one.storage.onChange?.(listener);
-		one.follow({ key, generation: "g2" });
-		listener.mockClear();
-		const event = (name: string) =>
-			window.dispatchEvent(
-				new StorageEvent("storage", { key: name, storageArea: localStorage }),
-			);
-		event("graphvim:o/r#7@g1");
-		expect(listener).not.toHaveBeenCalled();
-		event("graphvim:o/r#7@g2");
-		expect(listener).toHaveBeenCalledTimes(1);
+	it("drops a write for another generation, or for a PR that is gone, without a word", async () => {
+		const { view, fail } = setup();
+		view.storage.set("reviewed", { h1: false });
+		writes[0]?.reject(new ApiError(409, "another generation"));
+		await settle();
+		expect(view.storage.get("reviewed")).toEqual({ h1: true });
+		view.storage.set("folds", { f: true });
+		writes[1]?.reject(new ApiError(404, "unknown pull request"));
+		await settle();
+		expect(view.storage.get("folds")).toBeUndefined();
+		expect(fail).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(60_000);
+		expect(writes).toHaveLength(2);
 	});
 
-	it("keeps the state of a PR as one JSON object", () => {
-		const storage = createStorage("k");
-		storage.set("reviewed", { a: true, b: true });
-		storage.set("tab", "notes");
-		storage.set("zooms", { g: 1.5 });
-		expect(JSON.parse(localStorage.getItem("k") ?? "")).toEqual({
-			reviewed: { a: true, b: true },
-			tab: "notes",
-			zooms: { g: 1.5 },
+	it("says why the daemon refused a write, and drops it", async () => {
+		const { view, shown } = setup();
+		view.storage.set("folds", { f: true });
+		writes[0]?.reject(new ApiError(400, "bad body"));
+		await settle();
+		expect([...shown]).toEqual(["could not save the view: bad body"]);
+		expect(view.storage.get("folds")).toBeUndefined();
+	});
+
+	it("tries a write that did not get through again, saying so once until one does", async () => {
+		const { view, fail, shown } = setup();
+		view.storage.set("reviewed", { h1: false });
+		writes[0]?.reject(new TypeError("Failed to fetch"));
+		await settle();
+		expect(view.storage.get("reviewed")).toEqual({ h1: false });
+		await vi.advanceTimersByTimeAsync(1000);
+		writes[1]?.reject(new ApiError(502, "daemon busy"));
+		await settle();
+		expect(fail).toHaveBeenCalledTimes(1);
+		expect([...shown]).toEqual(["could not save the view: Failed to fetch"]);
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(writes[2]?.input).toEqual({
+			generation: "g1",
+			reviewed: { h1: false },
 		});
-		const again = createStorage("k");
-		expect(again.get("reviewed")).toEqual({ a: true, b: true });
-		expect(again.get("tab")).toBe("notes");
-		expect(again.get("folds")).toBeUndefined();
-	});
-
-	it("reads unreadable state as empty", () => {
-		expect(parseState(null)).toEqual({});
-		expect(parseState("{nope")).toEqual({});
-		expect(parseState("[1]")).toEqual({});
-		expect(parseState("3")).toEqual({});
-		localStorage.setItem("bad", "{nope");
-		expect(createStorage("bad").get("tab")).toBeUndefined();
-	});
-
-	it("lives in memory without a backing store", () => {
-		const storage = createStorage("m", null);
-		storage.set("tab", "x");
-		expect(storage.get("tab")).toBe("x");
-		expect(localStorage.getItem("m")).toBeNull();
-	});
-
-	it("writes only its own name over what another tab stored since", () => {
-		const one = createStorage("k");
-		const two = createStorage("k");
-		one.set("reviewed", { h1: true });
-		two.set("tab", "notes");
-		expect(two.get("reviewed")).toEqual({ h1: true });
-		two.set("reviewed", { h1: true, h2: true });
-		one.set("folds", { f: true });
-		expect(JSON.parse(localStorage.getItem("k") ?? "")).toEqual({
-			reviewed: { h1: true, h2: true },
-			tab: "notes",
-			folds: { f: true },
-		});
-	});
-
-	it("keeps the state in memory once the backing store refuses a write", () => {
-		const backing: globalThis.Storage = {
-			length: 0,
-			clear: () => {},
-			key: () => null,
-			removeItem: () => {},
-			getItem: () => JSON.stringify({ tab: "stored" }),
-			setItem: () => {
-				throw new Error("full");
-			},
-		};
-		const storage = createStorage("k", backing);
-		storage.set("reviewed", { h1: true });
-		expect(storage.get("reviewed")).toEqual({ h1: true });
-		expect(storage.get("tab")).toBe("stored");
-	});
-
-	it("calls back when another tab changes its key", () => {
-		const storage = createStorage("k");
-		const listener = vi.fn();
-		const stop = storage.onChange?.(listener);
-		const event = (key: string | null, storageArea = localStorage) =>
-			window.dispatchEvent(new StorageEvent("storage", { key, storageArea }));
-		event("other");
-		event("k", sessionStorage);
-		expect(listener).not.toHaveBeenCalled();
-		event("k");
-		event(null);
-		expect(listener).toHaveBeenCalledTimes(2);
-		stop?.();
-		event("k");
-		expect(listener).toHaveBeenCalledTimes(2);
+		writes[2]?.resolve({ generation: "g1", rev: 2, reviewed: { h1: false } });
+		await settle();
+		expect([...shown]).toEqual([]);
 	});
 });

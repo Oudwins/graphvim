@@ -6,6 +6,7 @@ import "@graphvim/ui/theme.css";
 import "@graphvim/graph/graph.css";
 import "@graphvim/inbox/inbox.css";
 import "@graphvim/review/review.css";
+import "@graphvim/chat/chat.css";
 import "./base.css";
 import "./styles.css";
 

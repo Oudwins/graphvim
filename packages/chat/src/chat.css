@@ -1,0 +1,256 @@
+/* The agent chat: a panel docked on the right, or the whole page. */
+:root {
+	--gv-chat-width: 400px;
+}
+html.gv-chat-open .gv-review {
+	margin-right: var(--gv-chat-width);
+}
+html.gv-chat-open .gv-statusline,
+html.gv-chat-open .gv-prompt {
+	right: var(--gv-chat-width);
+	width: auto;
+}
+
+.gv-chat {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 5;
+	display: flex;
+	flex-direction: column;
+	width: var(--gv-chat-width);
+	border-left: 1px solid var(--gv-border);
+	background: var(--gv-bg-raised);
+	color: var(--gv-fg);
+	font-family: var(--gv-sans);
+	font-size: 13px;
+}
+.gv-chat[data-mode="full"] {
+	left: 0;
+	width: auto;
+	border-left: 0;
+	background: var(--gv-bg);
+}
+
+.gv-chat-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.4rem 0.75rem;
+	border-bottom: 1px solid var(--gv-border);
+}
+.gv-chat-picker {
+	display: flex;
+	gap: 0.25rem;
+	align-items: center;
+}
+.gv-chat-picker select {
+	border: 1px solid var(--gv-border);
+	border-radius: 4px;
+	background: var(--gv-bg);
+	color: var(--gv-fg);
+	font: inherit;
+	font-size: 12px;
+}
+.gv-chat-working {
+	color: var(--gv-accent);
+	font-size: 11px;
+}
+.gv-chat-offline {
+	color: var(--gv-muted);
+	font-size: 11px;
+}
+.gv-chat-tools {
+	display: flex;
+	gap: 0.25rem;
+	margin-left: auto;
+}
+.gv-chat-tools button {
+	padding: 0 0.4rem;
+	border: 1px solid var(--gv-border);
+	border-radius: 4px;
+	color: var(--gv-muted);
+}
+
+.gv-chat-log {
+	flex: 1;
+	overflow-y: auto;
+	padding: 0.75rem;
+}
+.gv-chat-empty,
+.gv-chat-note {
+	color: var(--gv-muted);
+	font-size: 12px;
+}
+.gv-chat-turn {
+	display: flex;
+	flex-direction: column;
+	gap: 0.4rem;
+	margin-bottom: 1rem;
+}
+.gv-chat-you {
+	align-self: flex-end;
+	max-width: 85%;
+	padding: 0.3rem 0.6rem;
+	border-radius: 8px;
+	background: var(--gv-cursor);
+	white-space: pre-wrap;
+}
+.gv-chat-text.is-streaming {
+	white-space: pre-wrap;
+}
+.gv-chat-reasoning,
+.gv-chat-tool {
+	color: var(--gv-muted);
+	font-family: var(--gv-mono);
+	font-size: 11px;
+}
+.gv-chat-reasoning summary,
+.gv-chat-tool summary {
+	cursor: pointer;
+	list-style: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.gv-chat-tool[data-status="failed"] summary {
+	color: var(--gv-danger);
+}
+.gv-chat-tool pre,
+.gv-chat-reasoning div {
+	max-height: 12rem;
+	overflow: auto;
+	margin: 0.25rem 0 0;
+	white-space: pre-wrap;
+}
+.gv-chat-plan {
+	margin: 0;
+	padding-left: 0;
+	list-style: none;
+	font-size: 12px;
+}
+.gv-chat-plan [data-status="completed"] {
+	color: var(--gv-muted);
+	text-decoration: line-through;
+}
+.gv-chat-blocks {
+	overflow-x: auto;
+}
+.gv-chat[data-mode="panel"] .gv-chat-blocks {
+	font-size: 12px;
+}
+.gv-chat-cites {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.gv-chat-cites button {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--gv-accent);
+	font-family: var(--gv-mono);
+	font-size: 12px;
+	text-align: left;
+	cursor: pointer;
+}
+.gv-chat-cites button:hover {
+	text-decoration: underline;
+}
+/* An answer never widens the panel: wide tables and code scroll. */
+.gv-chat-turn {
+	min-width: 0;
+}
+.gv-chat-text {
+	overflow-wrap: anywhere;
+}
+.gv-chat-text table,
+.gv-chat-text pre {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
+}
+.gv-chat-wait {
+	color: var(--gv-muted);
+}
+.gv-chat-failed,
+.gv-chat-error {
+	color: var(--gv-danger);
+	font-size: 12px;
+}
+.gv-chat-stopped {
+	color: var(--gv-muted);
+	font-size: 11px;
+}
+
+.gv-chat-compose {
+	position: relative;
+	padding: 0.5rem;
+	border-top: 1px solid var(--gv-border);
+}
+.gv-chat-input {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	resize: none;
+	padding: 0.35rem 0.5rem;
+	border: 1px solid var(--gv-border);
+	border-radius: 6px;
+	background: var(--gv-bg);
+	color: var(--gv-fg);
+	font: inherit;
+	outline: none;
+}
+.gv-chat-input:focus {
+	border-color: var(--gv-accent);
+}
+.gv-chat-hint {
+	display: flex;
+	align-items: center;
+	margin-top: 0.25rem;
+	color: var(--gv-muted);
+	font-size: 11px;
+}
+.gv-chat-stop {
+	margin-left: auto;
+	padding: 0 0.5rem;
+	border: 1px solid var(--gv-border);
+	border-radius: 4px;
+}
+.gv-chat-mentions {
+	position: absolute;
+	right: 0.5rem;
+	bottom: 100%;
+	left: 0.5rem;
+	margin: 0;
+	padding: 0.25rem 0;
+	border: 1px solid var(--gv-border);
+	border-radius: 6px;
+	background: var(--gv-bg-raised);
+}
+.gv-chat-mentions button {
+	display: flex;
+	width: 100%;
+	text-align: left;
+	gap: 0.5rem;
+	padding: 0.1rem 0.5rem;
+	cursor: pointer;
+}
+.gv-chat-mentions button[aria-current="true"] {
+	background: var(--gv-cursor);
+}
+.gv-chat-mentions small {
+	overflow: hidden;
+	color: var(--gv-muted);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Full screen: the conversation in a readable column. */
+.gv-chat[data-mode="full"] .gv-chat-log,
+.gv-chat[data-mode="full"] .gv-chat-compose {
+	width: min(100%, 880px);
+	margin: 0 auto;
+}

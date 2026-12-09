@@ -5,6 +5,7 @@ import (
 
 	z "github.com/Oudwins/zog"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/agents"
 	"github.com/Oudwins/graphvim/apps/server/internal/api"
 	"github.com/Oudwins/graphvim/apps/server/internal/catalog"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/all"
@@ -12,6 +13,7 @@ import (
 	"github.com/Oudwins/graphvim/apps/server/internal/git"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/inbox"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 	"github.com/Oudwins/graphvim/apps/server/internal/prs"
 )
@@ -49,6 +51,24 @@ var (
 	})
 )
 
+// Schemas for the outbox's enums: a write and an entry, which holds one.
+var (
+	outboxWriteShape = z.Shape{
+		"kind":      z.String().OneOf(outbox.Kinds),
+		"side":      z.String().OneOf(diffSide),
+		"startSide": z.Ptr(z.String().OneOf(diffSide)),
+		"event":     z.String().OneOf([]string{"APPROVE", "REQUEST_CHANGES", "COMMENT"}),
+	}
+	outboxWriteSchema = z.Struct(outboxWriteShape)
+	outboxEntrySchema = z.Struct(z.Shape{
+		"kind":      outboxWriteShape["kind"],
+		"side":      outboxWriteShape["side"],
+		"startSide": outboxWriteShape["startSide"],
+		"event":     outboxWriteShape["event"],
+		"state":     z.String().OneOf(outbox.States),
+	})
+)
+
 // Schemas for the doc API enums.
 var (
 	diffKinds     = []string{prs.DiffNew, prs.DiffUnchanged, prs.DiffChanged}
@@ -57,6 +77,9 @@ var (
 	})
 	baseEventSchema = z.Struct(z.Shape{
 		"diff": z.String().OneOf([]string{prs.DiffNew, prs.DiffChanged}),
+	})
+	checkoutSchema = z.Struct(z.Shape{
+		"state": z.String().OneOf([]string{prs.CheckoutNone, prs.CheckoutQueued, prs.CheckoutCloning, prs.CheckoutFetching, prs.CheckoutReady, prs.CheckoutFailed, prs.CheckoutRemoved}),
 	})
 )
 
@@ -86,6 +109,24 @@ var (
 	})
 )
 
+// Schemas for the agent chat's enums.
+var (
+	chatEventSchema = z.Struct(z.Shape{
+		"type":   z.String().OneOf([]string{agents.EventChat, agents.EventTurnStarted, agents.EventItemStarted, agents.EventItemDelta, agents.EventItemUpdated, agents.EventItemCompleted, agents.EventTurnEnded}),
+		"status": z.String().OneOf([]string{"", agents.TurnCompleted, agents.TurnInterrupted, agents.TurnFailed}),
+	})
+	chatStateSchema = z.Struct(z.Shape{
+		"status": z.String().OneOf([]string{agents.StatusIdle, agents.StatusRunning, agents.StatusFailed}),
+	})
+	chatItemSchema = z.Struct(z.Shape{
+		"kind":   z.String().OneOf([]string{agents.KindText, agents.KindReasoning, agents.KindPlan, agents.KindTool, agents.KindBlocks, agents.KindCite}),
+		"status": z.String().OneOf([]string{"", agents.ToolPending, agents.ToolInProgress, agents.ToolCompleted, agents.ToolFailed}),
+	})
+	citeSchema = z.Struct(z.Shape{
+		"side": z.String().OneOf(diffSide),
+	})
+)
+
 // DefaultRegistry is every type written to packages/protocol/src. Add a
 // type with one Register call; a new group name adds a new <group>.gen.ts.
 func DefaultRegistry() *Registry {
@@ -101,6 +142,8 @@ func DefaultRegistry() *Registry {
 	reg.Register("Doc", "doc", reflect.TypeOf(doc.Doc{}), nil)
 	reg.Register("Snapshot", "doc", reflect.TypeOf(doc.Snapshot{}), nil)
 	reg.Register("SnapshotIssue", "doc", reflect.TypeOf(doc.SnapshotIssue{}), nil)
+	reg.Register("TabHistory", "doc", reflect.TypeOf(doc.TabHistory{}), nil)
+	reg.Register("TabVersion", "doc", reflect.TypeOf(doc.TabVersion{}), nil)
 
 	reg.Register("Ref", "blocks", reflect.TypeOf(catalog.Ref{}), catalog.RefSchema())
 	reg.Register("Code", "blocks", reflect.TypeOf(catalog.Code{}), catalog.CodeSchema())
@@ -116,6 +159,13 @@ func DefaultRegistry() *Registry {
 	reg.Register("ResolveThreadInput", "api", reflect.TypeOf(api.ResolveThreadInput{}), nil)
 	reg.Register("AddCommentInput", "api", reflect.TypeOf(api.AddCommentInput{}), nil)
 	reg.Register("SubmitReviewInput", "api", reflect.TypeOf(api.SubmitReviewInput{}), submitReviewSchema)
+	reg.Register("DeleteCommentInput", "api", reflect.TypeOf(api.DeleteCommentInput{}), nil)
+
+	// The outbox: the answer of every write to GitHub and of DELETE
+	// .../outbox/{id} and POST .../outbox/{id}/retry, and the "outbox" event.
+	reg.Register("Outbox", "api", reflect.TypeOf(outbox.View{}), nil)
+	reg.Register("OutboxEntry", "api", reflect.TypeOf(outbox.Entry{}), outboxEntrySchema)
+	reg.Register("OutboxWrite", "api", reflect.TypeOf(outbox.Write{}), outboxWriteSchema)
 
 	// Doc API: health, PR index, prepare, doc writes and their SSE events.
 	reg.Register("Health", "api", reflect.TypeOf(api.Health{}), nil)
@@ -128,11 +178,20 @@ func DefaultRegistry() *Registry {
 	reg.Register("Issue", "api", reflect.TypeOf(catalog.Issue{}), nil)
 	reg.Register("DocEvent", "api", reflect.TypeOf(api.DocEvent{}), nil)
 	reg.Register("BaseEvent", "api", reflect.TypeOf(api.BaseEvent{}), baseEventSchema)
+	// The SSE "checkout" event: the PR's checkout status.
+	reg.Register("Checkout", "api", reflect.TypeOf(prs.Checkout{}), checkoutSchema)
+
+	// The page's view state: in the document (Snapshot.view), the "view" SSE
+	// event, and the body of PATCH .../view.
+	reg.Register("View", "doc", reflect.TypeOf(doc.View{}), nil)
+	reg.Register("ViewState", "doc", reflect.TypeOf(doc.ViewState{}), nil)
+	reg.Register("ViewInput", "api", reflect.TypeOf(api.ViewInput{}), nil)
 
 	// GET /api/config: the user's config file, passed through.
 	reg.Register("Config", "api", reflect.TypeOf(api.Config{}), nil)
 
 	// The inbox: GET /api/inbox and the answer of PUT and DELETE .../snooze and POST .../close and .../reopen; SnoozeInput is the body of PUT.
+	// GET /api/inbox/events pushes the Inbox as its "inbox" events.
 	reg.Register("Inbox", "inbox", reflect.TypeOf(inbox.Inbox{}), nil)
 	reg.Register("InboxGroup", "inbox", reflect.TypeOf(inbox.Group{}), nil)
 	reg.Register("InboxPR", "inbox", reflect.TypeOf(inbox.PR{}), inboxPRSchema)
@@ -143,6 +202,25 @@ func DefaultRegistry() *Registry {
 	reg.Register("Snooze", "inbox", reflect.TypeOf(inbox.Snooze{}), snoozeSchema)
 	reg.Register("Woke", "inbox", reflect.TypeOf(inbox.Woke{}), wokeSchema)
 	reg.Register("SnoozeInput", "inbox", reflect.TypeOf(inbox.SnoozeInput{}), snoozeSchema)
+	reg.Register("CloseInput", "inbox", reflect.TypeOf(api.CloseInput{}), nil)
+
+	// The agent chat: GET .../chat/events streams ChatEvents; the bodies of
+	// its routes; GET /api/agents.
+	reg.Register("ChatEvent", "chat", reflect.TypeOf(agents.Event{}), chatEventSchema)
+	reg.Register("ChatState", "chat", reflect.TypeOf(agents.ChatState{}), chatStateSchema)
+	reg.Register("ChatItem", "chat", reflect.TypeOf(agents.Item{}), chatItemSchema)
+	reg.Register("ChatModel", "chat", reflect.TypeOf(agents.Model{}), nil)
+	reg.Register("PlanStep", "chat", reflect.TypeOf(agents.PlanStep{}), nil)
+	reg.Register("TurnContext", "chat", reflect.TypeOf(agents.TurnContext{}), nil)
+	reg.Register("Screen", "chat", reflect.TypeOf(agents.Screen{}), nil)
+	reg.Register("ScreenLines", "chat", reflect.TypeOf(agents.ScreenLines{}), nil)
+	reg.Register("ScreenGraph", "chat", reflect.TypeOf(agents.ScreenGraph{}), nil)
+	reg.Register("Cite", "chat", reflect.TypeOf(agents.Cite{}), citeSchema)
+	reg.Register("TurnInput", "chat", reflect.TypeOf(api.TurnInput{}), nil)
+	reg.Register("AgentInput", "chat", reflect.TypeOf(api.AgentInput{}), nil)
+	reg.Register("VersionInput", "chat", reflect.TypeOf(api.VersionInput{}), nil)
+	reg.Register("PinInput", "chat", reflect.TypeOf(api.PinInput{}), nil)
+	reg.Register("Agents", "chat", reflect.TypeOf(api.Agents{}), nil)
 
 	reg.RegisterBlocks()
 	return reg

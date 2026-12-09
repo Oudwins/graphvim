@@ -114,6 +114,14 @@ export type HighlightsItem = {
   code: Code[];
 };
 
+export type HtmlBlock = {
+  id: string;
+  type: "html";
+  title?: string;
+  html: string;
+  height?: number;
+};
+
 export type InterfacesBlock = {
   id: string;
   type: "interfaces";
@@ -203,7 +211,7 @@ export type TableBlock = {
   rows: string[][];
 };
 
-export type Block = DescriptionBlock | DiffBlock | EntitiesBlock | ExcerptBlock | FindingsBlock | GraphBlock | HighlightsBlock | InterfacesBlock | ProseBlock | PseudocodeBlock | SectionBlock | TableBlock;
+export type Block = DescriptionBlock | DiffBlock | EntitiesBlock | ExcerptBlock | FindingsBlock | GraphBlock | HighlightsBlock | HtmlBlock | InterfacesBlock | ProseBlock | PseudocodeBlock | SectionBlock | TableBlock;
 
 export const BLOCK_TYPES = [
   "description",
@@ -213,6 +221,7 @@ export const BLOCK_TYPES = [
   "findings",
   "graph",
   "highlights",
+  "html",
   "interfaces",
   "prose",
   "pseudocode",

@@ -1,6 +1,7 @@
 // Package api exposes the HTTP API: the live PR review endpoints (the SSE
-// events stream plus every thread, comment, review and attachment mutation
-// the page can trigger) in this file, and the document routes in docs.go.
+// events stream plus every thread, comment, review and attachment write the
+// page can make, the GitHub writes through the outbox) in this file, and the
+// document routes in docs.go.
 package api
 
 import (
@@ -12,12 +13,13 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"time"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/agents"
 	"github.com/Oudwins/graphvim/apps/server/internal/git"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/httpd"
 	"github.com/Oudwins/graphvim/apps/server/internal/inbox"
+	"github.com/Oudwins/graphvim/apps/server/internal/outbox"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 	"github.com/Oudwins/graphvim/apps/server/internal/prs"
 	"github.com/Oudwins/graphvim/apps/server/internal/watch"
@@ -35,6 +37,8 @@ type Deps struct {
 	Registry Registry
 	PRs      *prs.Stores
 	Inbox    *inbox.Service
+	Agents   *agents.Manager
+	Outbox   *outbox.Outbox
 	Version  string
 }
 
@@ -49,9 +53,13 @@ func Register(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/review", h.submitReview)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/comments", h.addComment)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/attachments", h.attach)
+	mux.HandleFunc("DELETE /api/pr/{owner}/{repo}/{number}/outbox/{id}", h.dismissWrite)
+	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/outbox/{id}/retry", h.retryWrite)
 	registerDocs(mux, h)
 	registerInbox(mux, h)
 	registerConfig(mux, h)
+	registerChat(mux, h)
+	registerView(mux, h)
 }
 
 type handlers struct {
@@ -105,6 +113,14 @@ func (h *handlers) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.d.Watch.RefreshLater(pr)
+	// Every change after it comes as a "checkout" event (see
+	// AnnounceCheckout).
+	sse.Send("checkout", checkoutEvent(h.d.PRs.Checkout(pr)))
+	// The PR's writes to GitHub not yet in its snapshot, sent or failed;
+	// "outbox" events follow each change (see outbox.Outbox.Changed).
+	if data, err := json.Marshal(h.d.Outbox.View(pr)); err == nil {
+		sse.Send("outbox", data)
+	}
 	for {
 		select {
 		case <-r.Context().Done():
@@ -117,16 +133,46 @@ func (h *handlers) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// badInput is a mutation refusing its input, answered 400; any other failure
-// of a mutation is gh's or GitHub's, answered 502.
+// StartOutbox wires the outbox to the pages and the inbox, and starts
+// sending the writes left from before: each change of a PR's writes goes to
+// its open pages as an "outbox" event, the PR is read again once its writes
+// are sent (so the snapshot shows them before they leave), and the inbox's
+// close and reopen are queued in it.
+func StartOutbox(d Deps) {
+	d.Outbox.Changed = func(pr github.PR, v outbox.View) {
+		data, err := json.Marshal(v)
+		if err != nil {
+			log.Printf("outbox %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+			return
+		}
+		d.Watch.Broadcast(pr, watch.Event{Name: "outbox", Data: data})
+	}
+	d.Outbox.Refresh = func(ctx context.Context, pr github.PR) {
+		ctx, cancel := context.WithTimeout(ctx, watch.RefreshTimeout)
+		defer cancel()
+		d.Watch.Refresh(ctx, pr)
+	}
+	if d.Inbox != nil {
+		d.Inbox.Queue = func(id string, pr github.PR, w outbox.Write) error {
+			_, err := d.Outbox.Add(id, pr, w)
+			return err
+		}
+	}
+	d.Outbox.Start()
+}
+
+// badInput is a write refusing its input, answered 400.
 type badInput string
 
 func (e badInput) Error() string { return string(e) }
 
-// mutate decodes the request body, runs fn, answers 204 and then refreshes
-// the PR (see watch.Manager.RefreshLater), which pushes the updated snapshot to every open
-// page as a "snapshot" event.
-func mutate[T any](h *handlers, w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, pr github.PR, in T) error) {
+// queue decodes the request body, makes the write to GitHub it asks for
+// (write answers the client's id for it, or a badInput for a body it
+// refuses), keeps the write in the outbox and answers 202 with the PR's
+// outbox. The write is sent after, on the daemon's context (see
+// outbox.Outbox), and every open page hears of it in "outbox" events: sent,
+// refused, and gone once the refreshed snapshot shows it.
+func queue[T any](h *handlers, w http.ResponseWriter, r *http.Request, write func(in T) (string, outbox.Write, error)) {
 	pr, ok := h.pr(w, r)
 	if !ok {
 		return
@@ -136,124 +182,141 @@ func mutate[T any](h *handlers, w http.ResponseWriter, r *http.Request, fn func(
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := fn(r.Context(), pr, in); err != nil {
-		if gaveUp(r) {
-			return
-		}
-		log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
-		status := http.StatusBadGateway
-		if errors.As(err, new(badInput)) {
-			status = http.StatusBadRequest
-		}
-		http.Error(w, err.Error(), status)
+	id, out, err := write(in)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
-	h.d.Watch.RefreshLater(pr)
+	h.add(w, pr, id, out)
 }
 
+// add keeps write in the outbox as the entry id of pr and answers 202 with
+// the PR's outbox: 400 for a bad id, 500 when the outbox cannot be written.
+func (h *handlers) add(w http.ResponseWriter, pr github.PR, id string, write outbox.Write) {
+	view, err := h.d.Outbox.Add(id, pr, write)
+	switch {
+	case errors.Is(err, outbox.ErrBadWrite):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		writeJSON(w, http.StatusAccepted, view)
+	}
+}
+
+// AddThreadInput is the body of POST .../threads. ID, like the id of every
+// write's body, is the client's for the outbox entry (see outbox.Entry).
 type AddThreadInput struct {
+	ID        string  `json:"id"`
 	CommitOid string  `json:"commitOid"`
 	Path      string  `json:"path"`
 	Line      int     `json:"line"`
 	Side      string  `json:"side"`
-	StartLine *int    `json:"startLine"`
-	StartSide *string `json:"startSide"`
+	StartLine *int    `json:"startLine,omitempty"`
+	StartSide *string `json:"startSide,omitempty"`
 	Body      string  `json:"body"`
 }
 
 func (h *handlers) addThread(w http.ResponseWriter, r *http.Request) {
-	mutate(h, w, r, func(ctx context.Context, pr github.PR, in AddThreadInput) error {
+	queue(h, w, r, func(in AddThreadInput) (string, outbox.Write, error) {
 		// An escaped path (see git.EscapePath) is not the file's name on
 		// GitHub, so it is never sent there.
 		if git.RealPath(in.Path) != in.Path {
-			return badInput(fmt.Sprintf("cannot comment on %s: the name is shown escaped (it holds bytes that are not UTF-8, or a backslash before an x or another backslash), and graphvim does not send escaped names to GitHub", in.Path))
+			return "", outbox.Write{}, badInput(fmt.Sprintf("cannot comment on %s: the name is shown escaped (it holds bytes that are not UTF-8, or a backslash before an x or another backslash), and graphvim does not send escaped names to GitHub", in.Path))
 		}
-		reviewID, err := github.PendingReview(ctx, pr, in.CommitOid)
-		if err != nil {
-			return err
-		}
-		return github.AddThread(ctx, reviewID, github.ThreadInput{
+		return in.ID, outbox.Write{
+			Kind: outbox.KindThread, CommitOid: in.CommitOid,
 			Path: in.Path, Line: in.Line, Side: in.Side,
 			StartLine: in.StartLine, StartSide: in.StartSide, Body: in.Body,
-		})
+		}, nil
 	})
 }
 
 type AddReplyInput struct {
+	ID        string `json:"id"`
 	CommitOid string `json:"commitOid"`
 	Body      string `json:"body"`
 }
 
 func (h *handlers) addReply(w http.ResponseWriter, r *http.Request) {
-	threadID := r.PathValue("thread")
-	mutate(h, w, r, func(ctx context.Context, pr github.PR, in AddReplyInput) error {
-		reviewID, err := github.PendingReview(ctx, pr, in.CommitOid)
-		if err != nil {
-			return err
-		}
-		return github.AddReply(ctx, reviewID, threadID, in.Body)
+	queue(h, w, r, func(in AddReplyInput) (string, outbox.Write, error) {
+		return in.ID, outbox.Write{Kind: outbox.KindReply, CommitOid: in.CommitOid, Thread: r.PathValue("thread"), Body: in.Body}, nil
 	})
 }
 
 type ResolveThreadInput struct {
-	Resolved bool `json:"resolved"`
+	ID       string `json:"id"`
+	Resolved bool   `json:"resolved"`
 }
 
 func (h *handlers) resolveThread(w http.ResponseWriter, r *http.Request) {
-	threadID := r.PathValue("thread")
-	mutate(h, w, r, func(ctx context.Context, _ github.PR, in ResolveThreadInput) error {
-		return github.ResolveThread(ctx, threadID, in.Resolved)
+	queue(h, w, r, func(in ResolveThreadInput) (string, outbox.Write, error) {
+		return in.ID, outbox.Write{Kind: outbox.KindResolve, Thread: r.PathValue("thread"), Resolved: in.Resolved}, nil
 	})
 }
 
+// DeleteCommentInput is the body of DELETE .../comments/{comment}.
+type DeleteCommentInput struct {
+	ID string `json:"id"`
+}
+
 func (h *handlers) deleteComment(w http.ResponseWriter, r *http.Request) {
-	commentID := r.PathValue("comment")
-	mutate(h, w, r, func(ctx context.Context, _ github.PR, _ struct{}) error {
-		return github.DeleteComment(ctx, commentID)
+	queue(h, w, r, func(in DeleteCommentInput) (string, outbox.Write, error) {
+		return in.ID, outbox.Write{Kind: outbox.KindDelete, Comment: r.PathValue("comment")}, nil
 	})
 }
 
 type AddCommentInput struct {
+	ID   string `json:"id"`
 	Body string `json:"body"`
 }
 
 func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
-	mutate(h, w, r, func(ctx context.Context, pr github.PR, in AddCommentInput) error {
-		return github.AddComment(ctx, pr, in.Body)
+	queue(h, w, r, func(in AddCommentInput) (string, outbox.Write, error) {
+		return in.ID, outbox.Write{Kind: outbox.KindComment, Body: in.Body}, nil
 	})
 }
 
 type SubmitReviewInput struct {
+	ID        string `json:"id"`
 	CommitOid string `json:"commitOid"`
 	Event     string `json:"event"`
 	Body      string `json:"body"`
 }
 
-// submitReview answers at once and submits in the background so the review
-// goes through even if the page closes straight away.
 func (h *handlers) submitReview(w http.ResponseWriter, r *http.Request) {
-	pr, ok := h.pr(w, r)
+	queue(h, w, r, func(in SubmitReviewInput) (string, outbox.Write, error) {
+		return in.ID, outbox.Write{Kind: outbox.KindReview, CommitOid: in.CommitOid, Event: in.Event, Body: in.Body}, nil
+	})
+}
+
+// dismissWrite drops a failed write from the PR's outbox, and retryWrite
+// sends it again; both answer 200 with the PR's outbox, 404 for a write the
+// PR's outbox does not have, 409 for one that has not failed.
+func (h *handlers) dismissWrite(w http.ResponseWriter, r *http.Request) {
+	h.failedWrite(w, r, h.d.Outbox.Dismiss)
+}
+
+func (h *handlers) retryWrite(w http.ResponseWriter, r *http.Request) {
+	h.failedWrite(w, r, h.d.Outbox.Retry)
+}
+
+func (h *handlers) failedWrite(w http.ResponseWriter, r *http.Request, change func(github.PR, string) (outbox.View, error)) {
+	pr, ok := parsePR(w, r)
 	if !ok {
 		return
 	}
-	var in SubmitReviewInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	view, err := change(pr, r.PathValue("id"))
+	switch {
+	case errors.Is(err, outbox.ErrNoEntry):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, outbox.ErrNotFailed):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		writeJSON(w, http.StatusOK, view)
 	}
-	w.WriteHeader(http.StatusAccepted)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := github.SubmitReview(ctx, pr, in.CommitOid, in.Event, in.Body); err != nil {
-			log.Printf("submit review %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
-			msg, _ := json.Marshal(err.Error())
-			h.d.Watch.Broadcast(pr, watch.Event{Name: "failure", Data: msg})
-			return
-		}
-		h.d.Watch.RefreshLater(pr)
-	}()
 }
 
 func (h *handlers) attach(w http.ResponseWriter, r *http.Request) {

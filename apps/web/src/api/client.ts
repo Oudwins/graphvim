@@ -2,14 +2,24 @@ import type {
 	AddCommentInput,
 	AddReplyInput,
 	AddThreadInput,
+	AgentInput,
+	Agents,
 	Config,
+	DeleteCommentInput,
 	Health,
 	Inbox,
+	Outbox,
+	PinInput,
 	ResolveThreadInput,
+	Screen,
 	Snapshot,
 	SnoozeInput,
 	SubmitReviewInput,
+	TurnInput,
 	ValidationError,
+	VersionInput,
+	View,
+	ViewInput,
 } from "@graphvim/protocol";
 
 // A PR's coordinates, as in every /api/pr/... route.
@@ -83,29 +93,61 @@ export const config = () => get<Config>("/api/config");
 // The inbox; fresh asks the daemon for a new read of GitHub.
 export const inbox = (fresh = false) =>
 	get<Inbox>(fresh ? "/api/inbox?fresh=1" : "/api/inbox");
+// The inbox's stream: "inbox" events with the whole inbox, "failure" ones
+// with why there is none to show.
+export const inboxEventsUrl = "/api/inbox/events";
 export const doc = (pr: PrRef) => get<Snapshot>(prRoute(pr, "doc"));
 // Has the daemon build the PR's document, as `doc` does, without reading it.
 export const warm = async (pr: PrRef, signal: AbortSignal) => {
 	await (await request(prRoute(pr, "doc"), { signal })).body?.cancel();
 };
 export const eventsUrl = (pr: PrRef) => prRoute(pr, "events");
+// Writes the changed entries of the page's view state, and answers with the
+// view written, once it is on disk (a `view` event tells the other pages).
+// keepalive lets the write finish after the page is gone.
+export const patchView = async (
+	pr: PrRef,
+	input: ViewInput,
+	keepalive = false,
+) => {
+	const res = await request(prRoute(pr, "view"), {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(input),
+		keepalive,
+	});
+	const view: View = await res.json();
+	return view;
+};
 
+// Writes to GitHub, each under the page's id: the daemon keeps it in its
+// outbox and answers 202 with the PR's outbox, the write in it. GitHub's
+// answer comes later, as `outbox` and `snapshot` events.
 export const addThread = (pr: PrRef, input: AddThreadInput) =>
-	write("POST", prRoute(pr, "threads"), input);
+	writeJSON<Outbox>("POST", prRoute(pr, "threads"), input);
 export const addReply = (pr: PrRef, thread: string, input: AddReplyInput) =>
-	write("POST", prRoute(pr, "threads", thread, "replies"), input);
+	writeJSON<Outbox>("POST", prRoute(pr, "threads", thread, "replies"), input);
 export const resolveThread = (
 	pr: PrRef,
 	thread: string,
 	input: ResolveThreadInput,
-) => write("POST", prRoute(pr, "threads", thread, "resolve"), input);
-export const deleteComment = (pr: PrRef, comment: string) =>
-	write("DELETE", prRoute(pr, "comments", comment), {});
+) =>
+	writeJSON<Outbox>("POST", prRoute(pr, "threads", thread, "resolve"), input);
+export const deleteComment = (
+	pr: PrRef,
+	comment: string,
+	input: DeleteCommentInput,
+) => writeJSON<Outbox>("DELETE", prRoute(pr, "comments", comment), input);
 export const addComment = (pr: PrRef, input: AddCommentInput) =>
-	write("POST", prRoute(pr, "comments"), input);
-// Answers 202: a failure later arrives as a `failure` event.
+	writeJSON<Outbox>("POST", prRoute(pr, "comments"), input);
 export const submitReview = (pr: PrRef, input: SubmitReviewInput) =>
-	write("POST", prRoute(pr, "review"), input);
+	writeJSON<Outbox>("POST", prRoute(pr, "review"), input);
+// A failed write dropped from the outbox, or sent again; both answer with
+// the PR's outbox.
+export const dismissWrite = (pr: PrRef, id: string) =>
+	writeJSON<Outbox>("DELETE", prRoute(pr, "outbox", id), {});
+export const retryWrite = (pr: PrRef, id: string) =>
+	writeJSON<Outbox>("POST", prRoute(pr, "outbox", id, "retry"), {});
 
 // Both answer with the inbox, the PR moved.
 export const snooze = (pr: PrRef, input: SnoozeInput) =>
@@ -128,3 +170,27 @@ export const attach = async (pr: PrRef, file: File) => {
 	const { url }: { url: string } = await res.json();
 	return url;
 };
+
+// Doc writes: an answer of the chat put as a tab (gP), and a version of a
+// tab's history put back (undo, redo). The document arrives as a `doc`
+// event.
+export const pin = (pr: PrRef, tab: string, input: PinInput) =>
+	write("PUT", prRoute(pr, "chat", "pins", tab), input);
+export const showVersion = (pr: PrRef, tab: string, input: VersionInput) =>
+	write("PUT", prRoute(pr, "tabs", tab, "version"), input);
+
+// The agent chat: the harnesses the config names, the chat's event stream,
+// and its writes, which answer at once (what follows comes as events).
+export const agents = () => get<Agents>("/api/agents");
+export const chatEventsUrl = (pr: PrRef) => prRoute(pr, "chat", "events");
+export const sendTurn = (pr: PrRef, input: TurnInput) =>
+	write("POST", prRoute(pr, "chat", "turns"), input);
+export const interrupt = (pr: PrRef) =>
+	write("POST", prRoute(pr, "chat", "interrupt"), {});
+// Starts the agent ahead of the first message, so its models show.
+export const warmChat = (pr: PrRef) =>
+	write("POST", prRoute(pr, "chat", "warm"), {});
+export const setAgent = (pr: PrRef, input: AgentInput) =>
+	write("PUT", prRoute(pr, "chat", "agent"), input);
+export const putScreen = (pr: PrRef, screen: Screen) =>
+	write("PUT", prRoute(pr, "chat", "screen"), screen);

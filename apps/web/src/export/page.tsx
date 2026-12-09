@@ -3,9 +3,8 @@
 // markdown or layout library.
 import type { EngineTable } from "@graphvim/engines";
 import { createStaticEngines } from "@graphvim/engines/static";
-import { fileRules, Review } from "@graphvim/review";
+import { fileRules, memoryStorage, Review } from "@graphvim/review";
 import { render } from "@solidjs/web";
-import { createStorage, storageKey } from "../host/storage.ts";
 import { dataId, type ExportData } from "./assemble.ts";
 import "@graphvim/ui/theme.css";
 import "@graphvim/graph/graph.css";
@@ -44,7 +43,7 @@ if (text && root) {
 					live: () => data.live ?? undefined,
 					connection: () => "offline",
 					engines: createStaticEngines(reportMisses(data.table)),
-					storage: createStorage(storageKey(data.snapshot.pr)),
+					storage: memoryStorage(),
 					files: fileRules(data.files),
 				}}
 			/>

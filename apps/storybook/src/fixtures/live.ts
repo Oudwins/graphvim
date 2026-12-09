@@ -113,3 +113,7 @@ export const live: Live = {
 	pendingReviewId: "PRR_1",
 	threads,
 };
+
+// Why the daemon could not make the PR's checkout, as a failed status says.
+export const noCheckout =
+	"gh repo clone acme/files: To get started with GitHub CLI, please run: gh auth login";

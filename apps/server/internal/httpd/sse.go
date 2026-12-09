@@ -37,3 +37,10 @@ func (s *SSE) Send(event string, data []byte) {
 	s.w.Write(Frame(event, data))
 	s.flusher.Flush()
 }
+
+// SendID writes one SSE event with an id, which the browser sends back as
+// Last-Event-ID when it reconnects, and flushes.
+func (s *SSE) SendID(id int, event string, data []byte) {
+	fmt.Fprintf(s.w, "id: %d\n", id)
+	s.Send(event, data)
+}

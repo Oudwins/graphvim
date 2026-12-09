@@ -1,4 +1,4 @@
-import type { Live, Snapshot } from "@graphvim/protocol";
+import type { Checkout, Live, Outbox, Snapshot } from "@graphvim/protocol";
 import type { ConnectionState, Host } from "@graphvim/review";
 import { createSignal } from "solid-js";
 import * as api from "../api/client.ts";
@@ -9,6 +9,10 @@ import { connectEvents } from "./events.ts";
 import { imageMarkdown } from "./markdown.ts";
 import { applyDoc, keepSame } from "./snapshot.ts";
 import { createPrStorage } from "./storage.ts";
+
+// The view state the document comes with is the storage's (see
+// createPrStorage), which keeps it current; the snapshot holds the rest.
+const withoutView = ({ view: _, ...snapshot }: Snapshot) => snapshot;
 
 // The host for one PR against the daemon: the snapshot fetched by the route,
 // kept current by the events stream. Every route is built from the PR's key,
@@ -25,15 +29,24 @@ export function createLiveHost(
 	config?: Config,
 ) {
 	const pr = initial.pr.key;
-	const [snapshot, setSnapshot] = createSignal(initial);
-	const { storage, follow } = createPrStorage(initial.pr);
+	const [snapshot, setSnapshot] = createSignal(withoutView(initial));
 	const [live, setLive] = createSignal<Live>();
+	const [checkout, setCheckout] = createSignal<Checkout>();
+	// The PR's outbox, from the stream and from each write's answer: the
+	// newest by seq, whichever way it came.
+	const [outbox, setOutbox] = createSignal<Outbox>();
+	const keepOutbox = (next: Outbox) => {
+		setOutbox((current) =>
+			current && current.seq > next.seq ? current : next,
+		);
+	};
 	const [connection, setConnection] =
 		createSignal<ConnectionState>("connecting");
 	const failures = new Set<Parameters<NonNullable<Host["onFailure"]>>[0]>();
 	// Returns what each listener gave to take its message down.
 	const fail = (message: string) =>
 		[...failures].map((listener) => listener(message));
+	const view = createPrStorage(initial, fail);
 
 	// Counts every change to the document: a refetch, a `doc` event, the
 	// close. A fetched document is applied only if nothing came after the
@@ -65,8 +78,8 @@ export function createLiveHost(
 				fetching = false;
 				failed = 0;
 				for (const take of withdraw.splice(0)) take?.();
-				setSnapshot((current) => keepSame(current, next));
-				follow(next.pr);
+				setSnapshot((current) => keepSame(current, withoutView(next)));
+				view.follow(next);
 				if (open) setConnection("live");
 			},
 			(err: Error) => {
@@ -97,17 +110,21 @@ export function createLiveHost(
 	const connect = () => {
 		const close = connectEvents(api.eventsUrl(pr), {
 			snapshot: (next) => setLive(next),
+			outbox: keepOutbox,
 			doc: (event) => {
 				changes++;
+				// A doc event never brings another generation: a PR built again
+				// from nothing is a base event, and the document refetched.
 				setSnapshot((current) => applyDoc(current, event));
-				follow(event.pr);
 				// The refetch in flight was asked before this event and is now
 				// dropped; asked again, it still brings the files and hunks it
 				// was for, with this event in them.
 				if (fetching) refetch();
 			},
 			base: refetch,
+			view: view.receive,
 			failure: fail,
+			checkout: setCheckout,
 			connection: (state) => {
 				open = false;
 				stopRetry();
@@ -123,11 +140,13 @@ export function createLiveHost(
 			// passing error from a PR GitHub says does not exist.
 			closed: refetch,
 		});
+		const unlisten = view.listen();
 		disconnect = () => {
 			disconnect = undefined;
 			changes++;
 			stopRetry();
 			close();
+			unlisten();
 		};
 		return disconnect;
 	};
@@ -135,26 +154,35 @@ export function createLiveHost(
 	const host: Host = {
 		snapshot,
 		live,
+		checkout,
+		outbox,
 		connection,
 		engines: liveEngines(),
-		storage,
+		storage: view.storage,
 		onFailure: (listener) => {
 			failures.add(listener);
 			return () => failures.delete(listener);
 		},
 		mutations: {
-			addThread: (input) => api.addThread(pr, input),
-			addReply: (thread, input) => api.addReply(pr, thread, input),
-			resolveThread: (thread, input) => api.resolveThread(pr, thread, input),
-			deleteComment: (comment) => api.deleteComment(pr, comment),
-			addComment: (input) => api.addComment(pr, input),
-			submitReview: (input) => api.submitReview(pr, input),
+			// Each resolves once its answer is the outbox shown.
+			addThread: (input) => api.addThread(pr, input).then(keepOutbox),
+			addReply: (thread, input) =>
+				api.addReply(pr, thread, input).then(keepOutbox),
+			resolveThread: (thread, input) =>
+				api.resolveThread(pr, thread, input).then(keepOutbox),
+			deleteComment: (comment, input) =>
+				api.deleteComment(pr, comment, input).then(keepOutbox),
+			addComment: (input) => api.addComment(pr, input).then(keepOutbox),
+			submitReview: (input) => api.submitReview(pr, input).then(keepOutbox),
+			dismiss: (id) => api.dismissWrite(pr, id).then(keepOutbox),
+			retry: (id) => api.retryWrite(pr, id).then(keepOutbox),
 			attach: async (file) => {
 				// The daemon only takes images.
 				if (!file.type.startsWith("image/"))
 					throw new Error(`${file.name}: only images can be attached`);
 				return imageMarkdown(file.name, await api.attach(pr, file));
 			},
+			showVersion: (tab, version) => api.showVersion(pr, tab, { version }),
 		},
 		download: () => {
 			exportReview(host, liveEngines(), onExport);

@@ -9,6 +9,7 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
+		"@graphvim/chat": "workspace:*",
 		"@graphvim/engines": "workspace:*",
 		"@graphvim/graph": "workspace:*",
 		"@graphvim/inbox": "workspace:*",

@@ -19,22 +19,26 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/catalog"
 	"github.com/Oudwins/graphvim/apps/server/internal/doc"
 	"github.com/Oudwins/graphvim/apps/server/internal/git"
 	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
-// GitHub is the read-only gh calls Prepare needs; tests inject fakes. Diff
-// returns GitHub's diff text of the PR.
+// GitHub is the gh calls Prepare and the agent's worktree need; tests
+// inject fakes. Diff returns GitHub's diff text of the PR, State its state
+// (OPEN, CLOSED or MERGED), and Clone clones owner/repo into dir.
 type GitHub struct {
 	Metadata func(context.Context, paths.PR) (github.Metadata, error)
 	Diff     func(context.Context, paths.PR) (string, error)
+	State    func(context.Context, paths.PR) (string, error)
+	Clone    func(ctx context.Context, owner, repo, dir string) error
 }
 
 // DefaultGitHub shells out to gh.
 func DefaultGitHub() GitHub {
-	return GitHub{Metadata: github.FetchMetadata, Diff: github.FetchDiff}
+	return GitHub{Metadata: github.FetchMetadata, Diff: github.FetchDiff, State: github.FetchState, Clone: github.Clone}
 }
 
 // Stores keeps one doc.Store per PR under Root open while it is in use.
@@ -50,9 +54,22 @@ type Stores struct {
 	// be read. It runs under the PR's events lock, so announcements leave in
 	// the order the changes happened; it must not block.
 	Announce func(pr paths.PR, snap doc.Snapshot, diff Diff, err error)
+	// AnnounceCheckout, when set, is told every change to a PR's checkout
+	// status (see Checkout), in order; it must not block.
+	AnnounceCheckout func(pr paths.PR, c Checkout)
 
 	mu   sync.Mutex
 	open map[paths.PR]*entry
+	// repos holds a lock per repository (see repoLock), guarded by mu.
+	repos map[string]*sync.Mutex
+	// status serialises each checkout status write with its announcement.
+	status sync.Mutex
+	// pending guards queue, the PRs waiting for Provision, and queued, the
+	// PRs waiting or being provisioned; wake tells Provision of a new one.
+	pending sync.Mutex
+	queue   []paths.PR
+	queued  map[paths.PR]bool
+	wake    chan struct{}
 }
 
 type entry struct {
@@ -77,7 +94,7 @@ type entry struct {
 }
 
 func New(root string, gh GitHub) *Stores {
-	return &Stores{Root: root, GitHub: gh, Now: time.Now, open: map[paths.PR]*entry{}}
+	return &Stores{Root: root, GitHub: gh, Now: time.Now, open: map[paths.PR]*entry{}, repos: map[string]*sync.Mutex{}, queued: map[paths.PR]bool{}, wake: make(chan struct{}, 1)}
 }
 
 // Has reports whether pr has a base (see doc.HasBase). It satisfies
@@ -151,6 +168,26 @@ func (s *Stores) Write(pr paths.PR, fn func(*doc.Store) error) (doc.Snapshot, er
 	}
 	s.announce(pr, snap, "", nil)
 	return snap, nil
+}
+
+// WriteView writes patch over pr's view of generation (see
+// doc.Store.PatchView) and runs then with the view written, as one step
+// under the PR's events lock, so what then sends leaves in the order of the
+// writes.
+func (s *Stores) WriteView(pr paths.PR, generation string, patch doc.ViewState, then func(doc.View)) (doc.View, error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return doc.View{}, err
+	}
+	defer release()
+	e.events.Lock()
+	defer e.events.Unlock()
+	v, err := e.store.PatchView(generation, patch)
+	if err != nil {
+		return doc.View{}, err
+	}
+	then(v)
+	return v, nil
 }
 
 func (s *Stores) announce(pr paths.PR, snap doc.Snapshot, diff Diff, err error) {
@@ -281,10 +318,19 @@ func (s *Stores) prepare(ctx context.Context, e *entry, pr paths.PR, repoDir str
 
 // EnsureBase builds the PR's base from GitHub alone when it has none: its
 // metadata and GitHub's diff, with no checkout (RepoDir and MergeBaseOid stay
-// empty, so excerpts cannot be read). A base that exists, or that a prepare
-// running meanwhile stores, is left as it is. Fails when GitHub refuses the
-// diff.
+// empty, so excerpts cannot be read until Provision built it again through
+// one). A base that exists, or that a prepare running meanwhile stores, is
+// left as it is. Either way the PR is queued for Provision, ahead of the
+// PRs the inbox listed (see provisionLater). Fails when GitHub refuses the diff.
 func (s *Stores) EnsureBase(ctx context.Context, pr paths.PR) error {
+	if err := s.ensureBase(ctx, pr); err != nil {
+		return err
+	}
+	s.provisionLater(pr, true)
+	return nil
+}
+
+func (s *Stores) ensureBase(ctx context.Context, pr paths.PR) error {
 	if s.Has(pr) {
 		return nil
 	}
@@ -308,8 +354,17 @@ func (s *Stores) EnsureBase(ctx context.Context, pr paths.PR) error {
 // tabs: a new diff would mark them stale, which the inbox shows, so a PR
 // with tabs is left to its page's refresh. A PR whose stored base matches
 // costs no GitHub call. A rebuild keeps the base's checkout, which Refresh
-// tries again.
+// and Provision try again. The PR is then queued for Provision (see
+// provisionLater).
 func (s *Stores) Prefetch(ctx context.Context, pr paths.PR, head, baseRefName string) error {
+	if err := s.prefetch(ctx, pr, head, baseRefName); err != nil {
+		return err
+	}
+	s.provisionLater(pr, false)
+	return nil
+}
+
+func (s *Stores) prefetch(ctx context.Context, pr paths.PR, head, baseRefName string) error {
 	e, release, err := s.acquire(pr)
 	if err != nil {
 		return err
@@ -400,8 +455,20 @@ const checkoutRetry = 5 * time.Minute
 // live's Info (the title, description and names GitHub changes without a
 // commit) is not the
 // stored one, it replaces it in the stored base, which is announced like an
-// unchanged diff. ok is false when nothing was stored.
+// unchanged diff. ok is false when nothing was stored. When something was,
+// the PR is queued for Provision (see provisionLater), which moves its
+// worktree to a new head and builds the base through the checkout if this
+// could not.
 func (s *Stores) Refresh(ctx context.Context, pr paths.PR, live github.Snapshot) (diff Diff, ok bool, err error) {
+	diff, ok, err = s.refresh(ctx, pr, live)
+	// A page follows a refreshed PR.
+	if ok {
+		s.provisionLater(pr, true)
+	}
+	return diff, ok, err
+}
+
+func (s *Stores) refresh(ctx context.Context, pr paths.PR, live github.Snapshot) (diff Diff, ok bool, err error) {
 	if live.HeadOid == "" || !s.Has(pr) {
 		return "", false, nil
 	}
@@ -691,4 +758,161 @@ func fetchSources(ctx context.Context, repo git.Repo, pr paths.PR, meta github.M
 		}
 	}
 	return []string{public}, false, nil
+}
+
+// Worktree is where pr's agent works: <pr folder>/worktree, a git worktree
+// at the base's head of a checkout of its repository (see repoFor),
+// fetching the head when the checkout lacks it, which pr's checkout status
+// tells (see Checkout). When there is no checkout or the head cannot be
+// had, it is an empty folder, so the agent works through the graphvim tools
+// alone, and the status says why.
+func (s *Stores) Worktree(ctx context.Context, pr paths.PR) (string, error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	e.prepare.Lock()
+	defer e.prepare.Unlock()
+	dir := filepath.Join(paths.PRDir(s.Root, pr), "worktree")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	base, err := e.store.Base()
+	if err != nil {
+		return "", err
+	}
+	lock := s.repoLock(pr)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := s.checkout(ctx, e, pr, base, nil); err != nil {
+		log.Printf("worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+	}
+	return dir, nil
+}
+
+// repoKey names pr's repository in any letter case, as PR keys may.
+func repoKey(pr paths.PR) string {
+	return strings.ToLower(pr.Owner + "/" + pr.Repo)
+}
+
+// repoLock serialises what is done in pr's repository's checkout (clone,
+// fetch, diff, worktree add and remove), which its PRs share; PRs of other
+// repositories go on meanwhile.
+func (s *Stores) repoLock(pr paths.PR) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lock, ok := s.repos[repoKey(pr)]
+	if !ok {
+		lock = &sync.Mutex{}
+		s.repos[repoKey(pr)] = lock
+	}
+	return lock
+}
+
+// metaOf is what GitHub said of base's PR when base was built.
+func metaOf(base doc.Base) github.Metadata {
+	return github.Metadata{Info: infoOf(base.Pr.SnapshotPr), BaseRefName: base.Pr.BaseRefName, BaseRefOid: base.Pr.BaseRefOid, HeadRefOid: base.Pr.HeadOid}
+}
+
+// repoFor is the checkout pr's worktree comes from: the one its base was
+// built through, else one another PR of its repository was, else the
+// daemon's own clone in the cache (<root>/<owner>/<repo>/clone), made the
+// first time, after calling cloning. The caller holds pr's repoLock.
+func (s *Stores) repoFor(ctx context.Context, pr paths.PR, own string, meta github.Metadata, cloning func()) (git.Repo, error) {
+	dirs := []string{own}
+	prepared, err := s.List()
+	if err != nil {
+		return git.Repo{}, err
+	}
+	for _, p := range prepared {
+		if strings.EqualFold(p.Pr.Key.Owner, pr.Owner) && strings.EqualFold(p.Pr.Key.Repo, pr.Repo) {
+			dirs = append(dirs, p.Pr.RepoDir)
+		}
+	}
+	for _, dir := range dirs {
+		repo := git.Repo{Dir: dir}
+		if info, err := os.Stat(dir); dir != "" && err == nil && info.IsDir() && repo.IsRepository(ctx) {
+			return repo, nil
+		}
+	}
+	clone := filepath.Join(s.Root, pr.Owner, pr.Repo, "clone")
+	if _, err := os.Stat(filepath.Join(clone, ".git")); err == nil {
+		return git.Repo{Dir: clone}, nil
+	}
+	// The clone is made beside its place and moved there once whole, so a
+	// clone the daemon's stop cut short is never taken for one.
+	partial := clone + ".partial"
+	if err := os.RemoveAll(partial); err != nil {
+		return git.Repo{}, err
+	}
+	cloning()
+	if err := s.GitHub.Clone(ctx, meta.Owner, meta.Repo, partial); err != nil {
+		return git.Repo{}, err
+	}
+	if err := os.RemoveAll(clone); err != nil {
+		return git.Repo{}, err
+	}
+	if err := os.Rename(partial, clone); err != nil {
+		return git.Repo{}, err
+	}
+	return git.Repo{Dir: clone}, nil
+}
+
+// SweepWorktrees removes the agent's worktree of every PR GitHub says is
+// merged or closed, with what was made in it, once release, told the PR,
+// says its agent let it go; its status is then CheckoutRemoved, which
+// Provision leaves alone. A PR whose state cannot be read keeps it.
+func (s *Stores) SweepWorktrees(ctx context.Context, release func(paths.PR) bool) {
+	prepared, err := s.List()
+	if err != nil {
+		log.Printf("sweep worktrees: %v", err)
+		return
+	}
+	for _, p := range prepared {
+		pr := p.Pr.Key
+		dir := filepath.Join(paths.PRDir(s.Root, pr), "worktree")
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+			continue
+		}
+		state, err := s.GitHub.State(ctx, pr)
+		if err != nil {
+			log.Printf("sweep worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+			continue
+		}
+		if state != "MERGED" && state != "CLOSED" || !release(pr) {
+			continue
+		}
+		if err := s.removeWorktree(ctx, pr, dir); err != nil {
+			log.Printf("remove worktree %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+		}
+	}
+}
+
+func (s *Stores) removeWorktree(ctx context.Context, pr paths.PR, dir string) error {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return err
+	}
+	defer release()
+	e.prepare.Lock()
+	defer e.prepare.Unlock()
+	lock := s.repoLock(pr)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := git.RemoveWorktree(ctx, dir); err != nil {
+		return err
+	}
+	s.setCheckout(pr, Checkout{State: CheckoutRemoved})
+	return nil
+}
+
+// CheckBlocks validates blocks against pr's base (see doc.Store.CheckBlocks).
+func (s *Stores) CheckBlocks(pr paths.PR, blocks []catalog.Block) (catalog.Issues, map[string][]string, error) {
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	return e.store.CheckBlocks(blocks)
 }

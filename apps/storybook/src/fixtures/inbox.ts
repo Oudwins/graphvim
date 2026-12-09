@@ -464,13 +464,17 @@ export type InboxFixture = {
 	truncated?: boolean;
 	// The first read never answers.
 	loading?: boolean;
-	// Every read waits this long, as a fresh read of GitHub does; a snooze
-	// or wake still answers at once.
+	// The first inbox and every R wait this long, as a fresh read of GitHub
+	// does; a snooze or wake still answers at once.
 	readMs?: number;
-	// The daemon's last read is old: a plain read answers at once with it,
-	// revalidating, and the fresh read that follows waits this long and
-	// brings a new PR at the top of Review requested.
+	// The daemon's last read is old: the stream sends it at once,
+	// revalidating, and this long after, the new read, which brings a new
+	// PR at the top of Review requested.
 	revalidateMs?: number;
+	// Every write (snooze, wake, close, reopen) waits this long.
+	writeMs?: number;
+	// Every write is refused with this, once it waited.
+	refuse?: string;
 	// The config file's keys (see keys.ts).
 	keys?: Keymap;
 };
@@ -510,7 +514,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // then the newest update; snoozed by wake time, until activity last), and
 // snoozes, wakes, closes and reopens for real, so the story's keys work: a
 // closed PR leaves the list, refused when viewerCanClose is false, and only
-// one it closed reopens. Closes and reopens are counted on the root element. The view is kept in
+// one it closed reopens. Closes and reopens are counted on the root element.
+// It pushes the whole inbox to its followers after each change, as the
+// daemon's stream does. The view is kept in
 // this tab's session under the story's id, as the app keeps it.
 export function createInboxFixture(options: InboxFixture = {}): InboxHost {
 	let prs = structuredClone(PRS).filter((p) => p.group !== options.empty);
@@ -521,7 +527,11 @@ export function createInboxFixture(options: InboxFixture = {}): InboxHost {
 	};
 	let fetchedAt = new Date().toISOString();
 	let last: Inbox | undefined;
+	let version = 0;
+	let revalidating = false;
+	const followers = new Set<Parameters<InboxHost["follow"]>[0]>();
 	const compose = (): Inbox => ({
+		version,
 		viewer: people.rin,
 		groups: GROUPS.map((group) => ({
 			...group,
@@ -539,46 +549,68 @@ export function createInboxFixture(options: InboxFixture = {}): InboxHost {
 		fetchedAt,
 		truncated: options.truncated ?? false,
 		failure: options.failure,
-		revalidating: false,
+		revalidating,
 	});
-	// A write answers with the inbox, as the daemon's does.
-	const change = async (pr: InboxPR, update: (p: InboxPR) => InboxPR) => {
-		await sleep(50);
-		prs = prs.map((p) => (p.url === pr.url ? update(p) : p));
+	// Every change goes to every follower, as the daemon's stream sends it.
+	const push = () => {
+		version++;
 		last = compose();
-		return last;
+		for (const follower of followers) follower.inbox(last);
+	};
+	// A write waits, may be refused, then changes the inbox.
+	const write = async () => {
+		await sleep(options.writeMs ?? 50);
+		if (options.refuse) throw new Error(options.refuse);
+	};
+	const change = async (pr: InboxPR, update: (p: InboxPR) => InboxPR) => {
+		await write();
+		prs = prs.map((p) => (p.url === pr.url ? update(p) : p));
+		push();
 	};
 	const viewKey = `graphvim-story-inbox:${new URLSearchParams(location.search).get("id")}`;
 	return {
-		read: async (fresh) => {
-			if (options.loading) return new Promise<never>(() => {});
+		follow: (on) => {
+			followers.add(on);
+			const stop = () => {
+				followers.delete(on);
+			};
+			if (options.loading) return stop;
 			if (options.revalidateMs !== undefined) {
-				if (!fresh) return { ...compose(), revalidating: true };
-				await sleep(options.revalidateMs);
-				prs = [
-					pr({
-						repo: "api",
-						number: 424,
-						title: "Cache the tenant lookup",
-						author: "kai",
-						group: "requested",
-						age: 0,
-						new: true,
-						additions: 30,
-						deletions: 4,
-						reviewers: [review("rin", "requested")],
-					}),
-					...prs.filter((p) => p.number !== 424),
-				];
-				fetchedAt = new Date().toISOString();
-				last = compose();
-				return last;
+				revalidating = true;
+				setTimeout(push);
+				setTimeout(() => {
+					prs = [
+						pr({
+							repo: "api",
+							number: 424,
+							title: "Cache the tenant lookup",
+							author: "kai",
+							group: "requested",
+							age: 0,
+							new: true,
+							additions: 30,
+							deletions: 4,
+							reviewers: [review("rin", "requested")],
+						}),
+						...prs.filter((p) => p.number !== 424),
+					];
+					fetchedAt = new Date().toISOString();
+					revalidating = false;
+					push();
+				}, options.revalidateMs);
+				return stop;
 			}
-			await sleep(options.readMs ?? (fresh ? 800 : 100));
+			setTimeout(() => {
+				if (options.unreachable) on.failure(options.unreachable);
+				else push();
+			}, options.readMs ?? 100);
+			return stop;
+		},
+		refresh: async () => {
+			await sleep(options.readMs ?? 800);
 			if (options.unreachable) throw new Error(options.unreachable);
-			if (fresh) fetchedAt = new Date().toISOString();
-			last = compose();
-			return last;
+			fetchedAt = new Date().toISOString();
+			push();
 		},
 		snooze: (pr, input) =>
 			change(pr, (p) => ({
@@ -588,7 +620,7 @@ export function createInboxFixture(options: InboxFixture = {}): InboxHost {
 			})),
 		wake: (pr) => change(pr, (p) => ({ ...p, snooze: null })),
 		close: async (pr) => {
-			await sleep(50);
+			await write();
 			const it = prs.find((p) => p.url === pr.url);
 			if (!it) throw new Error(`${pr.repo}#${pr.number} is not in the inbox`);
 			if (!it.viewerCanClose)
@@ -596,18 +628,16 @@ export function createInboxFixture(options: InboxFixture = {}): InboxHost {
 			count("closes");
 			prs = prs.filter((p) => p !== it);
 			closed = [...closed, it];
-			last = compose();
-			return last;
+			push();
 		},
 		reopen: async (pr) => {
-			await sleep(50);
+			await write();
 			const it = closed.find((p) => p.url === pr.url);
 			if (!it) throw new Error(`${pr.repo}#${pr.number} was not closed here`);
 			count("reopens");
 			closed = closed.filter((p) => p !== it);
 			prs = [...prs, it];
-			last = compose();
-			return last;
+			push();
 		},
 		// The story has no PR pages: the root element names the PR opened.
 		open: (pr) => {

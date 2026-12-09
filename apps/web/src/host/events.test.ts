@@ -37,7 +37,10 @@ const handlers = () => ({
 	snapshot: vi.fn(),
 	doc: vi.fn(),
 	base: vi.fn(),
+	view: vi.fn(),
 	failure: vi.fn(),
+	checkout: vi.fn(),
+	outbox: vi.fn(),
 	connection: vi.fn(),
 	opened: vi.fn(),
 	closed: vi.fn(),
@@ -115,6 +118,17 @@ describe("connectEvents", () => {
 		setHidden(false);
 		latest()?.open();
 		expect(on.opened).toHaveBeenCalledTimes(3);
+		stop();
+	});
+
+	it("hands each view event's data to view", () => {
+		const on = handlers();
+		const stop = connectEvents("/events", on);
+		const view = { generation: "g1", rev: 2, reviewed: { h1: true } };
+		latest()?.dispatchEvent(
+			new MessageEvent("view", { data: JSON.stringify(view) }),
+		);
+		expect(on.view).toHaveBeenCalledWith(view);
 		stop();
 	});
 });

@@ -3,11 +3,11 @@ import {
 	Blocks,
 	type Engines,
 	type Host,
+	memoryStorage,
 	ReviewProvider,
 	visibleTabs,
 } from "@graphvim/review";
 import { render } from "@solidjs/web";
-import { createStorage } from "../host/storage.ts";
 
 // Engines that count their own calls still waiting for an answer and keep
 // every answer in `table`, so the export holds what its tabs asked for and
@@ -109,7 +109,7 @@ export async function prerender(
 	for (const [index, tab] of tabs.entries()) {
 		progress(index, tabs.length);
 		const counter = countingEngines(engines, table);
-		const storage = createStorage("", null);
+		const storage = memoryStorage();
 		storage.set("tab", tab.id);
 		const container = document.createElement("div");
 		container.setAttribute("aria-hidden", "true");

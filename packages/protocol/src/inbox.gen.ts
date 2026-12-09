@@ -4,6 +4,7 @@
 import type { PrKey } from "./doc.gen";
 
 export type Inbox = {
+  version: number;
   viewer: Person;
   groups: InboxGroup[];
   snoozed: InboxPR[];
@@ -85,4 +86,8 @@ export type Woke = {
 export type SnoozeInput = {
   kind: "time" | "activity";
   until?: string;
+};
+
+export type CloseInput = {
+  id: string;
 };

@@ -1,4 +1,10 @@
-import type { BlockType, Hunk, Thread } from "@graphvim/protocol";
+import type {
+	BlockType,
+	Hunk,
+	OutboxEntry,
+	OutboxWrite,
+	Thread,
+} from "@graphvim/protocol";
 import type { Engine } from "@graphvim/vim";
 import {
 	type Component,
@@ -12,6 +18,7 @@ import type { BlockProps, BlockViews } from "./blocks/types.ts";
 import { sourceKey } from "./code/slice.ts";
 import { fileRules } from "./files.ts";
 import type { Host } from "./host.ts";
+import { applyOutbox, mergeEntries } from "./outbox.ts";
 import { visibleTabs } from "./state.ts";
 import { anchorKey, anchorThreads, isCollapsed } from "./threads/logic.ts";
 
@@ -48,8 +55,16 @@ export function createReviewState(host: Host, views: BlockViews) {
 	const files = createMemo(
 		() => new Map(docFiles().map((file) => [file.path, file])),
 	);
+	// The writes this page made that the daemon has not answered yet; once
+	// it has, its outbox holds them (see Host.outbox).
+	const [local, setLocal] = createSignal<readonly OutboxEntry[]>([]);
+	const entries = createMemo(() =>
+		mergeEntries(host.outbox?.()?.entries ?? [], local()),
+	);
+	// What the page shows: GitHub's live state with the writes not in it yet.
+	const live = createMemo(() => applyOutbox(host.live(), entries()));
 	const anchored = createMemo(() =>
-		anchorThreads(host.live()?.threads ?? [], docHunks()),
+		anchorThreads(live()?.threads ?? [], docHunks()),
 	);
 
 	const rules = host.files ?? fileRules([]);
@@ -71,6 +86,8 @@ export function createReviewState(host: Host, views: BlockViews) {
 	const [notes, setNotes] = createSignal<Readonly<Record<string, string>>>({});
 	const [inspected, setInspected] = createSignal<Inspected | null>(null);
 	const [pinned, setPinned] = createSignal(false);
+	// The tab shown as it was before its last change (gb), if any.
+	const [comparing, setComparing] = createSignal<string | null>(null);
 	// The editor that takes focus when it mounts, and the selection it gets:
 	// one being opened, or one that had focus when an update re-rendered it.
 	// Any other editor mounting (re-rendered by a new document) leaves focus
@@ -114,7 +131,42 @@ export function createReviewState(host: Host, views: BlockViews) {
 		threadsAt: (side: string, line: number, path: string): Thread[] =>
 			anchored().byAnchor.get(anchorKey(side, line, path)) ?? [],
 		orphans: () => anchored().orphans,
-		thread: (id: string) => host.live()?.threads.find((t) => t.id === id),
+		thread: (id: string) => live()?.threads.find((t) => t.id === id),
+
+		live,
+		// The PR's writes to GitHub that failed: rolled back, with GitHub's
+		// message, until dismissed or sent again.
+		failed: () => entries().filter((entry) => entry.state === "failed"),
+		// Writes not yet sent, a comment on the PR's conversation among them,
+		// which the page shows nowhere else.
+		sending: () =>
+			entries().filter(
+				(entry) => entry.state === "pending" || entry.state === "sending",
+			).length,
+		// Shows write at once, as live will be once GitHub has it, and sends
+		// it with send, the host's mutation for it, given the write's id. The
+		// page's own entry goes when send settles: once the daemon took it,
+		// its outbox shows it; when refused, the caller says why.
+		queue(write: OutboxWrite, send: (id: string) => Promise<void>) {
+			const id = crypto.randomUUID();
+			setLocal((all) => [
+				...all,
+				{
+					...write,
+					id,
+					pr: host.snapshot().pr.key,
+					state: "pending",
+					at: new Date().toISOString(),
+				},
+			]);
+			const drop = () => {
+				setLocal((all) => all.filter((entry) => entry.id !== id));
+			};
+			return send(id).then(drop, (err: unknown) => {
+				drop();
+				throw err;
+			});
+		},
 
 		// What the config file's rules make of a file: whether it starts
 		// folded, and whether its hunks count as reviewed until marked.
@@ -215,6 +267,10 @@ export function createReviewState(host: Host, views: BlockViews) {
 		closeInspector: () => setInspected(null),
 		pinned,
 		setPinned,
+
+		history: (tab: string) => host.snapshot().history?.[tab],
+		comparing,
+		setComparing,
 	};
 }
 
