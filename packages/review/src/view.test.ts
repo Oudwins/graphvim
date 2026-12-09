@@ -153,6 +153,16 @@ describe("view storage", () => {
 		expect(changed).toHaveBeenCalledTimes(1);
 	});
 
+	it("shows a newer view that came before the answer to its own write", async () => {
+		const d = daemon();
+		const view = createViewStorage(pr("g1"), d.send);
+		view.storage.set("reviewed", { h1: true });
+		// Another page unmarks it after this page's write reached the daemon.
+		view.receive({ generation: "g1", rev: 2, reviewed: { h1: false } });
+		await d.answer();
+		expect(view.storage.get("reviewed")).toEqual({ h1: false });
+	});
+
 	it("tries a write that did not get through again, with what changed since on top", async () => {
 		const d = daemon();
 		let failing = true;

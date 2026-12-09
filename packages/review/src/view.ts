@@ -115,7 +115,9 @@ export function createViewStorage(
 				if (!done()) return flush();
 				delay = RETRY_MS;
 				if (view) receive(view);
-				else recompute();
+				// The patch left inflight even when the answer is older than
+				// a view received meanwhile.
+				recompute();
 				if (!isEmpty(pending)) flush();
 			},
 			() => {
