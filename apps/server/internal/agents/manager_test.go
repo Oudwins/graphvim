@@ -521,6 +521,24 @@ func TestHarnessSwitchedWhileStarting(t *testing.T) {
 	e.wait(t, func([]agents.Event) bool { return claude.Closed() == 1 })
 }
 
+// Switched away and back while it starts, the harness starts again: the
+// session it was starting is of the choice before.
+func TestHarnessSwitchedBackWhileStarting(t *testing.T) {
+	claude := &fake.Harness{Hold: make(chan struct{})}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": {}})
+	e.m.Warm(pr)
+	e.wait(t, func([]agents.Event) bool { return len(claude.Starts()) == 1 })
+	e.m.SetAgent(pr, "codex", "")
+	e.m.SetAgent(pr, "claude", "opus")
+	close(claude.Hold)
+	e.m.Send(pr, "", "hi", agents.TurnContext{})
+	e.wait(t, ended(1))
+	if n := len(claude.Starts()); n != 2 {
+		t.Fatalf("%d starts", n)
+	}
+	e.wait(t, func([]agents.Event) bool { return claude.Closed() == 1 })
+}
+
 func TestHarnessChangeRefusedWhileRunning(t *testing.T) {
 	claude := &fake.Harness{Script: func(string) fake.Reply { return fake.Reply{Hold: true} }}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": {}})

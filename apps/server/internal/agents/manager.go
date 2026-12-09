@@ -83,6 +83,9 @@ type chat struct {
 	// handover is set when the next session must be told the earlier
 	// turns: the harness changed, or the old session could not be resumed.
 	handover bool
+	// switches counts the harness switches, so a start knows whether its
+	// harness is still the one chosen.
+	switches int
 	idle     *time.Timer
 	// What the page last said it shows, and when.
 	screen   Screen
@@ -401,6 +404,7 @@ func (m *Manager) SetAgent(pr paths.PR, harness, model string) error {
 		}
 		c.closeSession()
 		c.handover = c.hasTurns()
+		c.switches++
 		c.setState(func(s *ChatState) {
 			s.Harness, s.Model, s.Models, s.Session = harness, model, nil, ""
 		})
@@ -614,7 +618,7 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 		return nil, err
 	}
 	c.mu.Lock()
-	state := c.state
+	state, switches := c.state, c.switches
 	c.mu.Unlock()
 	hc, ok := cfg.Harnesses[state.Harness]
 	if !ok {
@@ -629,8 +633,8 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	opts := StartOptions{Cwd: dir, MCPServers: []MCPServer{c.m.MCP(c.pr, token)}, Model: state.Model, Resume: state.Session}
 	c.m.addToken(token, c.pr)
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
 	session, err := h.Start(startCtx, opts, c.emit)
-	cancel()
 	if err != nil {
 		c.m.dropToken(token)
 		return nil, fmt.Errorf("start %s (%s): %w", state.Harness, strings.Join(hc.Command, " "), err)
@@ -640,7 +644,7 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	model := state.Model
 	if model == "" {
 		if want := pick(hc.Model, session.Models()); want != "" {
-			if err := session.SetModel(ctx, want); err != nil {
+			if err := session.SetModel(startCtx, want); err != nil {
 				log.Printf("%s: use the model %q: %v", state.Harness, want, err)
 			} else {
 				model = want
@@ -649,7 +653,7 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state.Harness != state.Harness {
+	if c.switches != switches {
 		c.session, c.token = session, token
 		c.closeSession()
 		return nil, errSwitched
