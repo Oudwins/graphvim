@@ -81,6 +81,10 @@ const HeldReview = "a comment for this review failed: retry or dismiss it, then 
 // again after: after any other, GitHub may have made it.
 var notSent = regexp.MustCompile(`error connecting to|dial tcp|no such host|connection refused|proxyconnect|TLS handshake|rate limit`)
 
+// serverError is gh's message for a failure on GitHub's side, which may
+// come after it made the write, whatever else the message says.
+var serverError = regexp.MustCompile(`HTTP 5\d\d`)
+
 // MaxAttempts is how many times an entry is sent while GitHub cannot be
 // reached before it fails.
 const MaxAttempts = 8
@@ -401,7 +405,7 @@ func (o *Outbox) work(pr paths.PR) {
 			e.State, e.Result = StateDone, result
 		case errors.Is(err, github.ErrRefused) || !errors.Is(err, github.ErrUnavailable):
 			e.State, e.Error, e.Attempts = StateFailed, err.Error(), attempt
-		case timedOut || !notSent.MatchString(err.Error()):
+		case timedOut || serverError.MatchString(err.Error()) || !notSent.MatchString(err.Error()):
 			// GitHub may have made the write: sent again, it could be twice.
 			e.State, e.Error, e.Attempts = StateFailed, fmt.Sprintf("%v: it may have been sent; check GitHub", err), attempt
 		case attempt < MaxAttempts:

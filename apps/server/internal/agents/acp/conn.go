@@ -222,7 +222,13 @@ func (c *conn) call(ctx context.Context, method string, params, out any) error {
 	idRaw := json.RawMessage(fmt.Sprint(id))
 	if err := c.write(message{ID: &idRaw, Method: method, Params: raw}); err != nil {
 		c.forget(id)
-		return c.exited(method)
+		// A process that closed its input may not have exited.
+		select {
+		case <-c.done:
+			return c.exited(method)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	select {
 	case <-ctx.Done():
