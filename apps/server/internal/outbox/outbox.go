@@ -76,9 +76,10 @@ const MaybeSent = "the daemon stopped while sending this, so it may have been se
 // the pending review that failed: submitted, the review would lack it.
 const HeldReview = "a comment for this review failed: retry or dismiss it, then submit again"
 
-// serverError is gh's message for an answer of GitHub's that failed on its
-// side, after which a write may have been made.
-var serverError = regexp.MustCompile(`HTTP 5\d\d`)
+// notSent matches gh's messages for failures that come before GitHub has
+// the write (no connection made, or a rate limit), the only ones it is sent
+// again after: after any other, GitHub may have made it.
+var notSent = regexp.MustCompile(`error connecting to|dial tcp|no such host|connection refused|proxyconnect|TLS handshake|rate limit`)
 
 // MaxAttempts is how many times an entry is sent while GitHub cannot be
 // reached before it fails.
@@ -398,10 +399,12 @@ func (o *Outbox) work(pr paths.PR) {
 		switch {
 		case err == nil:
 			e.State, e.Result = StateDone, result
-		case timedOut || serverError.MatchString(err.Error()):
+		case errors.Is(err, github.ErrRefused) || !errors.Is(err, github.ErrUnavailable):
+			e.State, e.Error, e.Attempts = StateFailed, err.Error(), attempt
+		case timedOut || !notSent.MatchString(err.Error()):
 			// GitHub may have made the write: sent again, it could be twice.
 			e.State, e.Error, e.Attempts = StateFailed, fmt.Sprintf("%v: it may have been sent; check GitHub", err), attempt
-		case errors.Is(err, github.ErrUnavailable) && !errors.Is(err, github.ErrRefused) && attempt < MaxAttempts:
+		case attempt < MaxAttempts:
 			e.State, e.Error, e.Attempts = StatePending, err.Error(), attempt
 			retry = true
 		default:

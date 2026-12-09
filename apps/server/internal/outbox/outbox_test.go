@@ -209,9 +209,10 @@ func TestRetryAndFailure(t *testing.T) {
 		"gone":    {gone},
 		"down":    slices.Repeat([]error{offline}, MaxAttempts),
 		"gateway": {fmt.Errorf("%w: gh: HTTP 502", github.ErrUnavailable)},
+		"reset":   {fmt.Errorf("%w: read tcp: connection reset by peer", github.ErrUnavailable)},
 	}}
 	o := open(t, filepath.Join(t.TempDir(), "outbox.json"), g)
-	for _, body := range []string{"flaky", "refused", "gone", "down", "gateway", "after"} {
+	for _, body := range []string{"flaky", "refused", "gone", "down", "gateway", "reset", "after"} {
 		add(t, o, body, widgets, comment(body))
 	}
 	v := settle(t, o, widgets)
@@ -219,14 +220,14 @@ func TestRetryAndFailure(t *testing.T) {
 	for _, e := range v.Entries {
 		failed[e.ID] = e.Error
 	}
-	if len(failed) != 4 || !strings.Contains(failed["refused"], "must be part of the diff") || !strings.Contains(failed["gone"], "Could not resolve") || !strings.Contains(failed["down"], "error connecting") || !strings.Contains(failed["gateway"], "may have been sent") {
+	if len(failed) != 5 || !strings.Contains(failed["reset"], "may have been sent") || !strings.Contains(failed["refused"], "must be part of the diff") || !strings.Contains(failed["gone"], "Could not resolve") || !strings.Contains(failed["down"], "error connecting") || !strings.Contains(failed["gateway"], "may have been sent") {
 		t.Fatalf("failed %v", failed)
 	}
 	sent := g.log()
 	count := func(body string) int {
 		return len(slices.DeleteFunc(slices.Clone(sent), func(s string) bool { return s != "#7 "+body }))
 	}
-	if count("flaky") != 3 || count("refused") != 1 || count("gone") != 1 || count("down") != MaxAttempts || count("gateway") != 1 || count("after") != 1 {
+	if count("flaky") != 3 || count("refused") != 1 || count("gone") != 1 || count("down") != MaxAttempts || count("gateway") != 1 || count("reset") != 1 || count("after") != 1 {
 		t.Fatalf("sent %v", sent)
 	}
 
@@ -240,7 +241,7 @@ func TestRetryAndFailure(t *testing.T) {
 	if _, err := o.Retry(widgets, "refused"); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"gone", "gateway"} {
+	for _, id := range []string{"gone", "gateway", "reset"} {
 		if _, err := o.Dismiss(widgets, id); err != nil {
 			t.Fatal(err)
 		}
