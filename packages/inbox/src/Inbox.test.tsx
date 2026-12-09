@@ -441,9 +441,9 @@ describe("a GitHub stack", () => {
 			"sec:snoozed",
 		]);
 		expect(text(heading("attention", "auth", 7))).toBe(
-			"acme/auth stack 5 · 1 merged",
+			"┌─ acme/auth · stack 5 · 1 merged",
 		);
-		expect(text(heading("requested", "web", 9))).toBe("acme/web stack 3");
+		expect(text(heading("requested", "web", 9))).toBe("┌─ acme/web · stack 3");
 		const ref = (p: InboxPR) =>
 			document
 				.querySelector(`[data-vim-key="${key(p)}"] .rf`)

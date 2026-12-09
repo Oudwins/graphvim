@@ -1125,8 +1125,9 @@ function SectionLine(props: {
 	);
 }
 
-// A GitHub stack's heading in a section: its repository, how many PRs the
-// stack has and how many of them are merged. Enter opens the PR below it.
+// A GitHub stack's heading in a section, the root of its PRs' tree: its
+// repository, how many PRs the stack has and how many of them are merged.
+// Enter opens the PR below it.
 function StackHead(props: { group: StackGroup; section: SectionId }) {
 	const first = () => props.group.prs[0];
 	return (
@@ -1139,14 +1140,18 @@ function StackHead(props: { group: StackGroup; section: SectionId }) {
 		>
 			<span />
 			<span class="stk">
+				<span class="root" aria-hidden="true">
+					┌─{" "}
+				</span>
 				<span class="name">
 					{props.group.owner}/{props.group.repo}
-				</span>{" "}
-				<span class="size">stack {props.group.stack.size}</span>
+				</span>
+				<span> · </span>
+				<span>stack {props.group.stack.size}</span>
 				<Show when={props.group.stack.merged}>
 					{(merged) => (
 						<>
-							<span class="size"> · </span>
+							<span> · </span>
 							<span class="merged">{merged()} merged</span>
 						</>
 					)}
@@ -1204,7 +1209,9 @@ function Row(props: {
 				>
 					{(stack) => (
 						<>
-							<span class="tree">{props.member?.last ? "└─ " : "├─ "}</span>
+							<span class={{ tree: true, last: props.member?.last }}>
+								{props.member?.last ? "└─ " : "├─ "}
+							</span>
 							<span class="pos">
 								{stack().position}/{stack().size}
 							</span>
