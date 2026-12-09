@@ -391,7 +391,13 @@ export async function openPage(cdp, base) {
 			const { writeFileSync } = await import("node:fs");
 			writeFileSync(path, Buffer.from(data, "base64"));
 		},
-		close: () => cdp.send("Target.closeTarget", { targetId }),
+		// Leaves the story first, so what it sends as it goes away (its view,
+		// on pagehide) is written before the next check clears storage.
+		async close() {
+			await send("Page.navigate", { url: "about:blank" });
+			await waitFor("location.href === 'about:blank'");
+			await cdp.send("Target.closeTarget", { targetId });
+		},
 	};
 	return page;
 }
