@@ -72,6 +72,14 @@ var States = []string{StatePending, StateSending, StateDone, StateFailed}
 // it is never sent again by itself, since GitHub may have it already.
 const MaybeSent = "the daemon stopped while sending this, so it may have been sent; check GitHub"
 
+// HeldReview is the Error of a review submission queued after a write to
+// the pending review that failed: submitted, the review would lack it.
+const HeldReview = "a comment for this review failed: retry or dismiss it, then submit again"
+
+// serverError is gh's message for an answer of GitHub's that failed on its
+// side, after which a write may have been made.
+var serverError = regexp.MustCompile(`HTTP 5\d\d`)
+
 // MaxAttempts is how many times an entry is sent while GitHub cannot be
 // reached before it fails.
 const MaxAttempts = 8
@@ -353,6 +361,16 @@ func (o *Outbox) work(pr paths.PR) {
 			continue
 		}
 		e := &o.f.Entries[i]
+		if e.Kind == KindReview && slices.ContainsFunc(o.f.Entries[:i], func(f Entry) bool {
+			return f.PR == pr && f.State == StateFailed && (f.Kind == KindThread || f.Kind == KindReply)
+		}) {
+			e.State, e.Error = StateFailed, HeldReview
+			if err := o.commit(pr); err != nil {
+				log.Printf("outbox %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+			}
+			o.mu.Unlock()
+			continue
+		}
 		id, w, attempt := e.ID, e.Write, e.Attempts+1
 		e.State, e.Error = StateSending, ""
 		if err := o.commit(pr); err != nil {
@@ -366,6 +384,7 @@ func (o *Outbox) work(pr paths.PR) {
 
 		ctx, cancel := context.WithTimeout(o.ctx, SendTimeout)
 		result, err := o.Run(ctx, pr, w)
+		timedOut := ctx.Err() != nil
 		cancel()
 		if err != nil && o.ctx.Err() != nil {
 			// The daemon is stopping: the entry stays as being sent, and the
@@ -379,6 +398,9 @@ func (o *Outbox) work(pr paths.PR) {
 		switch {
 		case err == nil:
 			e.State, e.Result = StateDone, result
+		case timedOut || serverError.MatchString(err.Error()):
+			// GitHub may have made the write: sent again, it could be twice.
+			e.State, e.Error, e.Attempts = StateFailed, fmt.Sprintf("%v: it may have been sent; check GitHub", err), attempt
 		case errors.Is(err, github.ErrUnavailable) && !errors.Is(err, github.ErrRefused) && attempt < MaxAttempts:
 			e.State, e.Error, e.Attempts = StatePending, err.Error(), attempt
 			retry = true

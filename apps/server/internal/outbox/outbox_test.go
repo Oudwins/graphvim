@@ -208,9 +208,10 @@ func TestRetryAndFailure(t *testing.T) {
 		"refused": {refused},
 		"gone":    {gone},
 		"down":    slices.Repeat([]error{offline}, MaxAttempts),
+		"gateway": {fmt.Errorf("%w: gh: HTTP 502", github.ErrUnavailable)},
 	}}
 	o := open(t, filepath.Join(t.TempDir(), "outbox.json"), g)
-	for _, body := range []string{"flaky", "refused", "gone", "down", "after"} {
+	for _, body := range []string{"flaky", "refused", "gone", "down", "gateway", "after"} {
 		add(t, o, body, widgets, comment(body))
 	}
 	v := settle(t, o, widgets)
@@ -218,14 +219,14 @@ func TestRetryAndFailure(t *testing.T) {
 	for _, e := range v.Entries {
 		failed[e.ID] = e.Error
 	}
-	if len(failed) != 3 || !strings.Contains(failed["refused"], "must be part of the diff") || !strings.Contains(failed["gone"], "Could not resolve") || !strings.Contains(failed["down"], "error connecting") {
+	if len(failed) != 4 || !strings.Contains(failed["refused"], "must be part of the diff") || !strings.Contains(failed["gone"], "Could not resolve") || !strings.Contains(failed["down"], "error connecting") || !strings.Contains(failed["gateway"], "may have been sent") {
 		t.Fatalf("failed %v", failed)
 	}
 	sent := g.log()
 	count := func(body string) int {
 		return len(slices.DeleteFunc(slices.Clone(sent), func(s string) bool { return s != "#7 "+body }))
 	}
-	if count("flaky") != 3 || count("refused") != 1 || count("gone") != 1 || count("down") != MaxAttempts || count("after") != 1 {
+	if count("flaky") != 3 || count("refused") != 1 || count("gone") != 1 || count("down") != MaxAttempts || count("gateway") != 1 || count("after") != 1 {
 		t.Fatalf("sent %v", sent)
 	}
 
@@ -239,8 +240,10 @@ func TestRetryAndFailure(t *testing.T) {
 	if _, err := o.Retry(widgets, "refused"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.Dismiss(widgets, "gone"); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"gone", "gateway"} {
+		if _, err := o.Dismiss(widgets, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	v = settle(t, o, widgets)
 	ids := []string{}
@@ -249,6 +252,28 @@ func TestRetryAndFailure(t *testing.T) {
 	}
 	if fmt.Sprint(ids) != "[down]" {
 		t.Fatalf("left %v (%+v)", ids, v)
+	}
+}
+
+// A review queued after a comment of it that failed is not submitted
+// without it; the writes of the PR after it still go.
+func TestReviewHeldAfterFailedComment(t *testing.T) {
+	refused := fmt.Errorf("%w: %w: Pull request review thread line must be part of the diff", github.ErrUnavailable, github.ErrRefused)
+	g := &gh{errs: map[string][]error{"thread": {refused}}}
+	o := open(t, filepath.Join(t.TempDir(), "outbox.json"), g)
+	add(t, o, "t", widgets, Write{Kind: KindThread, Body: "thread"})
+	add(t, o, "r", widgets, Write{Kind: KindReview, Body: "review"})
+	add(t, o, "c", widgets, comment("after"))
+	v := settle(t, o, widgets)
+	failed := map[string]string{}
+	for _, e := range v.Entries {
+		failed[e.ID] = e.Error
+	}
+	if len(failed) != 2 || failed["r"] != HeldReview {
+		t.Fatalf("failed %v", failed)
+	}
+	if sent := fmt.Sprint(g.log()); sent != "[#7 thread #7 after]" {
+		t.Fatalf("sent %v", sent)
 	}
 }
 
