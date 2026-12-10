@@ -80,7 +80,19 @@ export const REVIEW_BINDINGS: Binding[] = [
 		"Up the GitHub stack: the PR on this one",
 	),
 	bind(
+		"Ctrl-k",
+		"review.stackUp",
+		"Move",
+		"Up the GitHub stack: the PR on this one",
+	),
+	bind(
 		"[s",
+		"review.stackDown",
+		"Move",
+		"Down the GitHub stack: the PR this one is on",
+	),
+	bind(
+		"Ctrl-j",
 		"review.stackDown",
 		"Move",
 		"Down the GitHub stack: the PR this one is on",
@@ -107,7 +119,6 @@ export const REVIEW_BINDINGS: Binding[] = [
 	bind("gp", "types.pin", "Types", "Pin or unpin the inspector"),
 	bind("gq", "types.close", "Types", "Close the inspector"),
 	bind("Meta-k", "ui.palette", "Other", "Command palette"),
-	bind("Ctrl-k", "ui.palette", "Other", "Command palette"),
 	bind("g?", "ui.help", "Other", "Toggle this help"),
 	bind("gi", "ui.home", "Other", "Go to the inbox"),
 	bind("u", "tab.undo", "Tabs", "Undo the tab's last change"),

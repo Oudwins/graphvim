@@ -1244,7 +1244,7 @@ describe("a GitHub stack", () => {
 		expect(openPr).toHaveBeenLastCalledWith(8);
 	});
 
-	it("goes up with ]s and down with [s, and says when there is no PR there", async () => {
+	it("goes up with ]s and Ctrl-k, down with [s and Ctrl-j, and says when there is no PR there", async () => {
 		const openPr = vi.fn();
 		mount({}, { live: () => stacked, openPr });
 		await settle();
@@ -1252,6 +1252,11 @@ describe("a GitHub stack", () => {
 		expect(openPr).toHaveBeenLastCalledWith(8);
 		await press("[", "s");
 		expect(openPr).toHaveBeenLastCalledWith(6);
+		await press("Ctrl-k");
+		expect(openPr).toHaveBeenLastCalledWith(8);
+		await press("Ctrl-j");
+		expect(openPr).toHaveBeenLastCalledWith(6);
+		expect(document.querySelector(".gv-palette")).toBeNull();
 		for (const fn of cleanups.splice(0)) fn();
 		const top: Live = {
 			...stacked,
@@ -1266,7 +1271,7 @@ describe("a GitHub stack", () => {
 		await press("]", "s");
 		expect(message(root)).toBe("#7 is the top of its stack");
 		expect(flat(root.querySelector(".gv-stack"))).toBe("2/2 ↓#6 ↑top");
-		expect(openPr).toHaveBeenCalledTimes(2);
+		expect(openPr).toHaveBeenCalledTimes(4);
 	});
 
 	it("says a PR in no stack has none, and shows no stack line", async () => {
