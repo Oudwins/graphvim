@@ -12,6 +12,7 @@ import type { ReviewState } from "./context.ts";
 import type { Mutations } from "./host.ts";
 import { isQueued } from "./outbox.ts";
 import { isEscaped } from "./path.ts";
+import { neighbour } from "./stack.tsx";
 import {
 	anchorKey,
 	commitOid,
@@ -72,6 +73,30 @@ export const REVIEW_BINDINGS: Binding[] = [
 	bind("[u", "review.prevUnreviewed", "Move", "Previous unreviewed hunk"),
 	bind("]c", "review.nextThread", "Move", "Next thread"),
 	bind("[c", "review.prevThread", "Move", "Previous thread"),
+	bind(
+		"]s",
+		"review.stackUp",
+		"Move",
+		"Up the GitHub stack: the PR on this one",
+	),
+	bind(
+		"Ctrl-k",
+		"review.stackUp",
+		"Move",
+		"Up the GitHub stack: the PR on this one",
+	),
+	bind(
+		"[s",
+		"review.stackDown",
+		"Move",
+		"Down the GitHub stack: the PR this one is on",
+	),
+	bind(
+		"Ctrl-j",
+		"review.stackDown",
+		"Move",
+		"Down the GitHub stack: the PR this one is on",
+	),
 	bind("}", "review.nextBlock", "Move", "Next block (hunk, excerpt, section)"),
 	bind("{", "review.prevBlock", "Move", "Previous block"),
 	bind("]]", "review.nextSection", "Move", "Next file or section"),
@@ -94,7 +119,6 @@ export const REVIEW_BINDINGS: Binding[] = [
 	bind("gp", "types.pin", "Types", "Pin or unpin the inspector"),
 	bind("gq", "types.close", "Types", "Close the inspector"),
 	bind("Meta-k", "ui.palette", "Other", "Command palette"),
-	bind("Ctrl-k", "ui.palette", "Other", "Command palette"),
 	bind("g?", "ui.help", "Other", "Toggle this help"),
 	bind("gi", "ui.home", "Other", "Go to the inbox"),
 	bind("u", "tab.undo", "Tabs", "Undo the tab's last change"),
@@ -135,6 +159,13 @@ export function registerReviewCommands(
 	const { host } = review;
 	const undo: (() => void)[] = [];
 	const flash = (text: string) => engine.flash(text);
+
+	// ]s and [s: the page of the PR up or down the GitHub stack.
+	const stack = (dir: 1 | -1) => {
+		const step = neighbour(host.live(), host.snapshot().pr.number, dir);
+		if (step.next) return host.openPr?.(step.next.number);
+		flash(step.why);
+	};
 
 	const mutate = (
 		run: (mutations: Mutations) => Promise<unknown> | undefined,
@@ -505,6 +536,8 @@ export function registerReviewCommands(
 		"ui.palette": () => controls.togglePalette(),
 		"ui.help": () => controls.toggleHelp(),
 		"ui.home": () => host.home?.(),
+		"review.stackUp": () => stack(1),
+		"review.stackDown": () => stack(-1),
 		"ui.cancel": ({ engine }) => {
 			if (!controls.closeOverlays() && !cancelInspector())
 				engine.execute("cancel");
@@ -532,9 +565,12 @@ export function registerReviewCommands(
 	for (const [id, run] of Object.entries(commands))
 		undo.push(engine.defineCommand(id, run));
 
-	// gi only where there is a home page to go to.
+	// gi only where there is a home page to go to, ]s and [s only where
+	// another PR's page can open.
 	const bindings = (host.keys?.groups.review ?? REVIEW_BINDINGS).filter(
-		(binding) => host.home || binding.command !== "ui.home",
+		(binding) =>
+			(host.home || binding.command !== "ui.home") &&
+			(host.openPr || !binding.command.startsWith("review.stack")),
 	);
 	for (const binding of bindings) undo.push(engine.bind(binding));
 

@@ -34,7 +34,8 @@ type Inbox struct {
 // since); Latest is each reviewer's latest submitted review and Opinionated
 // their latest approval or change request (GitHub's latestReviews and
 // latestOpinionatedReviews). Checks is the status check rollup of the latest
-// commit, empty with no checks. Timeline is the last reviews, comments and
+// commit, empty with no checks. Stack is where it sits in its GitHub stack,
+// nil when it is in none. Timeline is the last reviews, comments and
 // commits, oldest first. HeadRefOid is the head commit, which the inbox
 // compares to a PR's stored one to tell whether to prepare it again; it is
 // never given to git. ID is the PR's node id, which SetClosed takes;
@@ -62,7 +63,18 @@ type InboxPR struct {
 	Mergeable        string
 	MergeStateStatus string
 	Checks           string
+	Stack            *InboxStack
 	Timeline         []Event
+}
+
+// InboxStack is where a PR sits in its GitHub stack: the stack's number in
+// its repository, the PR's position (1 is on the stack's base branch), how
+// many PRs the stack has and how many of them are merged.
+type InboxStack struct {
+	Number   int `json:"number"`
+	Position int `json:"position"`
+	Size     int `json:"size"`
+	Merged   int `json:"merged"`
 }
 
 // ReviewRequest is a person or, with Team set, a team asked to review. A
@@ -126,7 +138,7 @@ const (
 )
 
 // inboxFields reads an InboxPR, into an inboxNode.
-const inboxFields = `fragment inboxPR on PullRequest {
+var inboxFields = `fragment inboxPR on PullRequest {
   number title url isDraft additions deletions updatedAt baseRefName headRefOid closed viewerCanClose
   repository { name owner { login } }
   author { login ... on User { name } }
@@ -137,6 +149,8 @@ const inboxFields = `fragment inboxPR on PullRequest {
   latestReviews(first: 50) { nodes { state submittedAt author { __typename login ... on User { name } } } }
   latestOpinionatedReviews(first: 50) { nodes { state submittedAt author { __typename login ... on User { name } } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  stackEntry { position }
+  stack { number size entries(first: ` + fmt.Sprint(MaxStack) + `) { nodes { pullRequest { state } } } }
   timelineItems(last: 30, itemTypes: [PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW, ISSUE_COMMENT]) { nodes {
     __typename
     ... on PullRequestCommit { commit { committedDate author { name user { login name } } } }
@@ -222,6 +236,20 @@ type inboxNode struct {
 			} `json:"commit"`
 		} `json:"nodes"`
 	} `json:"commits"`
+	StackEntry *struct {
+		Position int `json:"position"`
+	} `json:"stackEntry"`
+	Stack *struct {
+		Number  int `json:"number"`
+		Size    int `json:"size"`
+		Entries struct {
+			Nodes []struct {
+				PullRequest *struct {
+					State string `json:"state"`
+				} `json:"pullRequest"`
+			} `json:"nodes"`
+		} `json:"entries"`
+	} `json:"stack"`
 	TimelineItems struct {
 		Nodes []struct {
 			Typename    string    `json:"__typename"`
@@ -273,6 +301,14 @@ func (n inboxNode) pr() (InboxPR, error) {
 	if c := n.Commits.Nodes; len(c) > 0 && c[0].Commit.StatusCheckRollup != nil {
 		p.Checks = c[0].Commit.StatusCheckRollup.State
 	}
+	if s := n.Stack; s != nil && n.StackEntry != nil {
+		p.Stack = &InboxStack{Number: s.Number, Position: n.StackEntry.Position, Size: s.Size}
+		for _, e := range s.Entries.Nodes {
+			if e.PullRequest != nil && e.PullRequest.State == "MERGED" {
+				p.Stack.Merged++
+			}
+		}
+	}
 	for _, t := range n.TimelineItems.Nodes {
 		switch t.Typename {
 		case "PullRequestReview":
@@ -308,7 +344,7 @@ func searchQuery(searches []int) string {
 }
 
 // nodesQuery reads the PRs of the ids in $ids.
-const nodesQuery = "query($ids: [ID!]!) { nodes(ids: $ids) { ...inboxPR } }\n" + inboxFields
+var nodesQuery = "query($ids: [ID!]!) { nodes(ids: $ids) { ...inboxPR } }\n" + inboxFields
 
 // FetchInbox reads every open PR the viewer authored, is asked to review or
 // has reviewed, in archived repositories excepted, and the viewer. One

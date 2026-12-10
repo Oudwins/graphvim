@@ -119,6 +119,9 @@ export type Host = {
 	download?(): void;
 	// Goes to the home page, the inbox (`gi`). Absent where there is none.
 	home?(): void;
+	// Opens the page of another PR of this one's repository, the one up or
+	// down its GitHub stack (`]s`, `[s`). Absent where there is none.
+	openPr?(number: number): void;
 	// The keys from the config file, by group (vim, review, graph), and why
 	// they were not used. Absent: every key is the default (an exported file).
 	keys?: Keymap;

@@ -98,6 +98,7 @@ function mount() {
 		diffHash: "hash",
 		viewerReview: "",
 		pendingReviewId: "",
+		stack: null,
 		threads: [],
 	});
 	const host: Host = {

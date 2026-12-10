@@ -75,6 +75,33 @@
 	text-overflow: ellipsis;
 }
 
+/* The PR's place in its GitHub stack, next to its number: 3/5 ↓#42 ↑#44. */
+.gv-stack {
+	display: flex;
+	flex: none;
+	gap: 1ch;
+	color: var(--gv-accent);
+	font: 12px var(--gv-mono);
+}
+
+.gv-stack button {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+.gv-stack button:hover {
+	text-decoration: underline;
+}
+
+.gv-stack .is-end {
+	color: var(--gv-muted);
+	opacity: 0.7;
+}
+
 .gv-header-end {
 	display: flex;
 	gap: 12px;
@@ -695,6 +722,178 @@
 .gv-code-toggle > .gv-fold-body {
 	--gv-indent: 2ch;
 	margin-left: var(--gv-indent);
+}
+
+/* The description, with the PR's GitHub stack to its right when it is in
+   one, below it in a narrow window. */
+.gv-description-row {
+	display: flex;
+	gap: 32px;
+	align-items: flex-start;
+}
+
+.gv-description-row > :first-child {
+	flex: 1;
+	min-width: 0;
+}
+
+.gv-ladder {
+	flex: none;
+	width: 34ch;
+	padding: 4px 16px 0 0;
+	font: 12px / 18px var(--gv-mono);
+}
+
+.gv-ladder-head {
+	padding: 0 0 6px 4px;
+	color: var(--gv-muted);
+	font-size: 11px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+/* A rung per PR, top of the stack first, on a line down to the base. */
+.gv-ladder ol {
+	position: relative;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.gv-ladder ol::before {
+	content: "";
+	position: absolute;
+	top: 12px;
+	bottom: 12px;
+	left: 9px;
+	border-left: 2px solid var(--gv-border);
+}
+
+.gv-ladder li {
+	position: relative;
+	border-radius: 3px;
+}
+
+.gv-ladder li > * {
+	display: block;
+	width: 100%;
+	padding: 4px 8px 4px 24px;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+}
+
+.gv-ladder li > button:enabled {
+	cursor: pointer;
+}
+
+.gv-ladder li > button:enabled:hover {
+	background: color-mix(in srgb, var(--gv-cursor) 60%, transparent);
+}
+
+.gv-ladder li::before {
+	content: "";
+	position: absolute;
+	top: 8px;
+	left: 4px;
+	width: 8px;
+	height: 8px;
+	border: 2px solid var(--gv-muted);
+	border-radius: 50%;
+	background: var(--gv-bg);
+}
+
+.gv-ladder li.is-on {
+	box-shadow:
+		inset 2px 0 var(--gv-accent),
+		inset 0 0 0 999px var(--gv-cursor);
+}
+
+.gv-ladder li.is-on::before {
+	border-color: var(--gv-accent);
+	background: var(--gv-accent);
+}
+
+.gv-ladder li.is-merged::before {
+	border-color: var(--gv-merged);
+	background: var(--gv-merged);
+}
+
+.gv-ladder li.is-draft::before {
+	border-style: dashed;
+}
+
+.gv-ladder li.is-base {
+	color: var(--gv-muted);
+}
+
+.gv-ladder li.is-base::before {
+	border-color: var(--gv-border);
+	border-radius: 1px;
+	background: var(--gv-border);
+}
+
+.gv-ladder-pr {
+	display: flex;
+	gap: 1ch;
+	white-space: nowrap;
+}
+
+.gv-ladder-pr .pos {
+	color: var(--gv-accent);
+}
+
+.gv-ladder-pr .tt {
+	overflow: hidden;
+	color: var(--gv-muted);
+	font-family: var(--gv-sans);
+	text-overflow: ellipsis;
+}
+
+.gv-ladder li.is-on .tt {
+	color: var(--gv-fg);
+}
+
+.gv-ladder li.is-merged .n {
+	color: var(--gv-muted);
+	text-decoration: line-through;
+}
+
+.gv-ladder-state {
+	display: flex;
+	gap: 1ch;
+	color: var(--gv-muted);
+}
+
+.gv-ladder [data-tone="live"] {
+	color: var(--gv-live);
+}
+
+.gv-ladder [data-tone="danger"] {
+	color: var(--gv-danger);
+}
+
+.gv-ladder [data-tone="pending"] {
+	color: var(--gv-pending);
+}
+
+.gv-ladder [data-tone="merged"] {
+	color: var(--gv-merged);
+}
+
+@media (max-width: 760px) {
+	.gv-description-row {
+		flex-direction: column;
+		gap: 16px;
+		align-items: stretch;
+	}
+
+	.gv-ladder {
+		width: auto;
+		padding-left: 16px;
+	}
 }
 
 /* An empty PR description. */

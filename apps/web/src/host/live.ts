@@ -26,6 +26,7 @@ export function createLiveHost(
 	initial: Snapshot,
 	onExport: ExportStatus,
 	home: () => void,
+	openPr: (number: number) => void,
 	config?: Config,
 ) {
 	const pr = initial.pr.key;
@@ -188,6 +189,7 @@ export function createLiveHost(
 			exportReview(host, liveEngines(), onExport);
 		},
 		home,
+		openPr,
 		keys: config?.keys,
 		files: config?.files.forRepo(pr),
 	};

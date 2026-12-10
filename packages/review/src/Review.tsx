@@ -29,6 +29,7 @@ import {
 import type { Host, Mutations } from "./host.ts";
 import { errorText, lineAt, registerReviewCommands } from "./keys.ts";
 import { describeWrite } from "./outbox.ts";
+import { StackLine } from "./stack.tsx";
 import { changedBlocks, hasNode, progress } from "./state.ts";
 import { CommentEditor } from "./threads/Editor.tsx";
 import { pendingCount, prChanged } from "./threads/logic.ts";
@@ -547,6 +548,11 @@ function Header(props: { review: ReviewState; onApprove(): void }) {
 						{pr().owner}/{pr().repo}#{pr().number}
 					</a>
 				</span>
+				<StackLine
+					host={host}
+					engine={props.review.engine()}
+					number={pr().number}
+				/>
 				<span class="gv-header-end">
 					<Show when={live()}>
 						<span class="gv-review-state" data-state={state()}>

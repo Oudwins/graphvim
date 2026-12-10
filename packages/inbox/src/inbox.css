@@ -111,6 +111,81 @@
 	font-weight: 700;
 }
 
+/* A GitHub stack's heading in a section is the root of its PRs' tree, not
+   a heading: it starts in the pr column with ┌─, in regular weight, and the
+   rows below hang from it. */
+.gv-inbox .ln.stack {
+	grid-template-columns: 4ch 2ch 2ch minmax(0, 1fr);
+}
+
+.gv-inbox .ln.stack .stk {
+	position: relative;
+	display: flex;
+	grid-column: 4;
+	min-width: 0;
+	color: var(--gv-muted);
+}
+
+.gv-inbox .ln.stack .stk > * {
+	flex: none;
+}
+
+/* A long repository name gives way; the counts stay. */
+.gv-inbox .ln.stack .stk > .name {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	color: color-mix(in srgb, var(--gv-fg) 80%, var(--gv-muted));
+	text-overflow: ellipsis;
+}
+
+.gv-inbox .ln.stack .merged {
+	color: var(--gv-merged);
+}
+
+.gv-inbox .ln.stack[data-cursor] .name,
+.gv-inbox .ln.stack[data-cursor] .root {
+	color: var(--gv-fg);
+}
+
+/* A stacked PR's place under its heading: ├─ 3/5. The tree's stem is drawn
+   the full height of each line, so it has no gaps between the glyphs: down
+   from the root, through every PR but the last, into the last one's └. */
+.gv-inbox .rf .tree {
+	color: var(--gv-muted);
+}
+
+.gv-inbox .ln .rf {
+	position: relative;
+}
+
+.gv-inbox .ln.stack .root::after,
+.gv-inbox .rf .tree::before {
+	position: absolute;
+	left: calc(0.5ch - 0.5px);
+	width: 1px;
+	background: currentColor;
+	content: "";
+}
+
+.gv-inbox .ln.stack .root::after {
+	top: 50%;
+	bottom: 0;
+}
+
+.gv-inbox .rf .tree::before {
+	top: 0;
+	bottom: 0;
+}
+
+.gv-inbox .rf .tree.last::before {
+	bottom: 50%;
+}
+
+.gv-inbox .rf .pos {
+	color: var(--gv-accent);
+}
+
 .gv-inbox .ln.closed {
 	color: var(--gv-muted);
 	background: color-mix(in srgb, var(--gv-border) 35%, transparent);

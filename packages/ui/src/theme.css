@@ -14,6 +14,8 @@
 	--gv-pending: light-dark(#9a6700, #e0af68);
 	--gv-live: light-dark(#1a7f37, #73c991);
 	--gv-danger: light-dark(#cf222e, #f7768e);
+	/* A merged PR, as GitHub colours it. */
+	--gv-merged: light-dark(#8250df, #bb9af7);
 	--gv-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 	--gv-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
 }

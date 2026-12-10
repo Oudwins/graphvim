@@ -36,6 +36,7 @@ const row: InboxPR = {
 	snooze: null,
 	woke: null,
 	viewerCanClose: true,
+	stack: null,
 };
 
 // A slow daemon: each `GET …/doc` answers only when the test says so.

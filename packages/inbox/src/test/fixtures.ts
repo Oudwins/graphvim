@@ -31,6 +31,7 @@ export const pr = (
 	snooze: null,
 	woke: null,
 	viewerCanClose: true,
+	stack: null,
 	...rest,
 });
 

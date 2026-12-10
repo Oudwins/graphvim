@@ -34,6 +34,7 @@ const renamed: InboxPR = {
 	snooze: null,
 	woke: null,
 	viewerCanClose: true,
+	stack: null,
 };
 const answer: Inbox = {
 	version: 1,
