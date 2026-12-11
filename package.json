@@ -3,7 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "pnpm --filter @graphvim/web dev",
+		"dev": "node scripts/dev.mjs",
 		"gen": "cd apps/server && go run ./internal/gen/cmd",
 		"build": "pnpm gen && pnpm --filter @graphvim/web build && cd apps/server && go build -o ../../dist/graphvim .",
 		"test": "pnpm -r test && vitest run --dir checks && cd apps/server && go test ./...",
