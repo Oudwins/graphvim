@@ -624,6 +624,7 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	if !ok {
 		return nil, fmt.Errorf("the harness %q is not in the config any more (config: %v)", state.Harness, cfg.Names())
 	}
+	hc = hc.Resolve()
 	dir, err := c.m.Workdir(ctx, c.pr)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the agent's working directory: %w", err)
