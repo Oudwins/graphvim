@@ -7,6 +7,7 @@ import {
 	Palette,
 	Prompt,
 	Statusline,
+	Tooltip,
 } from "@graphvim/ui";
 import { createEngine, type Engine } from "@graphvim/vim";
 import { For, type JSX, Show } from "@solidjs/web";
@@ -31,6 +32,7 @@ import { errorText, lineAt, registerReviewCommands } from "./keys.ts";
 import { describeWrite } from "./outbox.ts";
 import { StackLine } from "./stack.tsx";
 import { changedBlocks, hasNode, progress } from "./state.ts";
+import { prState, Signals, StatePill, viewerReviewer } from "./status.tsx";
 import { CommentEditor } from "./threads/Editor.tsx";
 import { pendingCount, prChanged } from "./threads/logic.ts";
 
@@ -41,13 +43,6 @@ const listen = (
 ) => {
 	el.addEventListener(type, fn);
 	return () => el.removeEventListener(type, fn);
-};
-
-const connectionLabels = {
-	live: (pending: number) => `● live${pending ? ` · ${pending} pending` : ""}`,
-	connecting: () => "◌ connecting",
-	offline: () => "○ offline",
-	gone: () => "○ gone",
 };
 
 // The daemon's checkout of the PR, in the status line; "none" is not shown.
@@ -64,15 +59,6 @@ const checkoutLabels = {
 	ready: "✓ checkout",
 	failed: "✕ no checkout",
 	removed: "○ checkout removed",
-};
-
-const reviewLabels = {
-	"": "Not reviewed",
-	APPROVED: "✓ Approved",
-	CHANGES_REQUESTED: "Changes requested",
-	COMMENTED: "Commented",
-	DISMISSED: "Review dismissed",
-	PENDING: "Review pending",
 };
 
 // The review surface for one PR: header, tabs, the active tab's blocks,
@@ -206,6 +192,17 @@ function Surface(props: {
 		engine.restoreCursor();
 		wanted = { key: host.storage.get("cursors")?.[scope] ?? null };
 		engine.cursor()?.el.scrollIntoView({ block: "center" });
+		// The tab bar scrolls sideways: bring the shown tab's button into it.
+		const button = main
+			?.closest(".gv-review")
+			?.querySelector(".gv-tabbar .is-active");
+		const bar = button?.parentElement;
+		if (button && bar) {
+			const b = button.getBoundingClientRect();
+			const r = bar.getBoundingClientRect();
+			if (b.left < r.left) bar.scrollLeft -= r.left - b.left;
+			else if (b.right > r.right) bar.scrollLeft += b.right - r.right;
+		}
 	};
 	const showTab = (index: number) => {
 		const tab = tabs()[index];
@@ -405,34 +402,39 @@ function Surface(props: {
 			data-stale={host.snapshot().stale ? "" : undefined}
 		>
 			<div class="gv-top">
-				<Header review={review} onApprove={() => engine.runLine("approve")} />
-				<nav class="gv-tabbar">
-					<For each={tabs()}>
-						{(tab, i) => (
-							<button
-								type="button"
-								class={{
-									"is-active": i() === activeIndex(),
-									"is-stale": tab.stale,
-								}}
-								title={
-									tab.stale
-										? "Written for an earlier version of the PR"
-										: undefined
-								}
-								onClick={() => showTab(i())}
-							>
-								<Show when={keysOf(engine, `tab.${i() + 1}`)[0]}>
-									{(key) => <kbd>{key()}</kbd>}
-								</Show>
-								{tab.title}
-								<Show when={tab.stale}>
-									<span class="gv-stale-label">stale</span>
-								</Show>
-							</button>
-						)}
-					</For>
-				</nav>
+				<Header
+					review={review}
+					onApprove={() => engine.runLine("approve")}
+					tabs={
+						<nav class="gv-tabbar">
+							<For each={tabs()}>
+								{(tab, i) => (
+									<button
+										type="button"
+										class={{
+											"is-active": i() === activeIndex(),
+											"is-stale": tab.stale,
+										}}
+										title={
+											tab.stale
+												? "Written for an earlier version of the PR"
+												: undefined
+										}
+										onClick={() => showTab(i())}
+									>
+										<Show when={keysOf(engine, `tab.${i() + 1}`)[0]}>
+											{(key) => <kbd>{key()}</kbd>}
+										</Show>
+										{tab.title}
+										<Show when={tab.stale}>
+											<span class="gv-stale-label">stale</span>
+										</Show>
+									</button>
+								)}
+							</For>
+						</nav>
+					}
+				/>
 				<Show when={host.snapshot().stale}>
 					<output class="gv-stale">
 						This review was written for an earlier version of the PR. Content
@@ -491,6 +493,7 @@ function Surface(props: {
 				/>
 			</Show>
 			<Prompt engine={engine} />
+			<Tooltip />
 			<KeysError
 				text={[host.keys?.error, host.files?.error].filter(Boolean).join(" ")}
 			/>
@@ -529,52 +532,86 @@ function Surface(props: {
 	);
 }
 
-function Header(props: { review: ReviewState; onApprove(): void }) {
+// The top bar: a strip with the PR's state, reference, branches, size,
+// author, stack and links, then the title with its reviewers beside the tabs.
+function Header(props: {
+	review: ReviewState;
+	onApprove(): void;
+	tabs: JSX.Element;
+}) {
 	const host = props.review.host;
 	const pr = () => host.snapshot().pr;
 	const live = () => props.review.live();
-	const state = () => live()?.viewerReview ?? "";
 	const pending = () => pendingCount(live());
+	const state = () => {
+		const l = live();
+		return l && prState(l);
+	};
+	const done = () => state() === "merged" || state() === "closed";
+	const arrow = () =>
+		state() === "merged" ? "⇒" : state() === "closed" ? "✕" : "→";
+	// Approve goes once the viewer's standing review is an approval, as
+	// their mark says.
+	const approved = () => {
+		const l = live();
+		return l && viewerReviewer(l)?.state === "approved";
+	};
+	const approve = () => (
+		<Show when={host.mutations && live()?.state === "OPEN" && !approved()}>
+			<button
+				type="button"
+				class="gv-approve"
+				onClick={(ev) => {
+					ev.currentTarget.blur();
+					if (
+						confirm(
+							`Approve #${pr().number}? Pending comments are submitted with it.`,
+						)
+					)
+						props.onApprove();
+				}}
+			>
+				Approve
+			</button>
+		</Show>
+	);
 	return (
-		<header class="gv-header">
-			<div class="gv-header-pr">
-				<h1 class="gv-title" title={pr().title}>
-					{pr().title}
-				</h1>
-				<span class="gv-meta">
-					{pr().author} · {pr().headRefName} → {pr().baseRefName} · +
-					{pr().additions} −{pr().deletions} ·{" "}
-					<a href={pr().url} target="_blank" rel="noreferrer">
-						{pr().owner}/{pr().repo}#{pr().number}
-					</a>
-				</span>
-				<StackLine host={host} engine={props.review.engine()} />
-				<span class="gv-header-end">
-					<Show when={live()}>
-						<span class="gv-review-state" data-state={state()}>
-							{reviewLabels[state()]}
+		<header class="gv-header" data-state={state()}>
+			<div class="gv-strip">
+				<Show when={live()}>{(l) => <StatePill live={l()} />}</Show>
+				<a class="gv-ref" href={pr().url} target="_blank" rel="noreferrer">
+					{pr().owner}/{pr().repo}#{pr().number}
+				</a>
+				<span class="gv-branch">
+					<Show when={!done()}>
+						<span class="gv-head" title={pr().headRefName}>
+							{pr().headRefName}
 						</span>
-						<Show when={host.mutations && state() !== "APPROVED"}>
-							<button
-								type="button"
-								class="gv-approve"
-								onClick={(ev) => {
-									ev.currentTarget.blur();
-									if (
-										confirm(
-											`Approve #${pr().number}? Pending comments are submitted with it.`,
-										)
-									)
-										props.onApprove();
-								}}
-							>
-								Approve
-							</button>
-						</Show>
 					</Show>
-					<span class="gv-connection" data-state={host.connection()}>
-						{connectionLabels[host.connection()](pending())}
+					<span class="gv-base">
+						{arrow()} {pr().baseRefName}
+						<Show when={state() === "merged" && live()?.mergeCommit}>
+							{(oid) => ` (${oid().slice(0, 7)})`}
+						</Show>
 					</span>
+				</span>
+				<span class="gv-size">
+					<span class="gv-add">+{pr().additions}</span>
+					<span class="gv-del">−{pr().deletions}</span>
+				</span>
+				<span class="gv-author">{pr().author}</span>
+				<span class="gv-strip-end">
+					<StackLine host={host} engine={props.review.engine()} />
+					<Show when={pending()}>
+						{(n) => (
+							<span
+								class="gv-pending"
+								title="Comments in your pending review, sent with it"
+							>
+								{n()} pending
+							</span>
+						)}
+					</Show>
 					<Show when={props.review.sending()}>
 						{(n) => (
 							<span
@@ -593,24 +630,30 @@ function Header(props: { review: ReviewState; onApprove(): void }) {
 							read-only
 						</span>
 					</Show>
-					<Show when={host.download}>
-						{(download) => (
-							<button type="button" onClick={() => download()()}>
-								Download
-							</button>
-						)}
-					</Show>
-					<a href={pr().url} target="_blank" rel="noreferrer">
-						GitHub
-					</a>
-					<a
-						href={`https://app.graphite.dev/github/pr/${pr().owner}/${pr().repo}/${pr().number}`}
-						target="_blank"
-						rel="noreferrer"
-					>
-						Graphite
-					</a>
+					<span class="gv-links">
+						<Show when={host.download}>
+							{(download) => (
+								<button type="button" onClick={() => download()()}>
+									<span aria-hidden="true">⤓</span>download
+								</button>
+							)}
+						</Show>
+						<a href={pr().url} target="_blank" rel="noreferrer">
+							github<span aria-hidden="true">↗</span>
+						</a>
+					</span>
 				</span>
+			</div>
+			<div class="gv-header-main">
+				<div class="gv-lead">
+					<h1 class="gv-title" title={pr().title}>
+						{pr().title}
+					</h1>
+					<Show when={live()}>
+						{(l) => <Signals live={l()} approve={approve} />}
+					</Show>
+				</div>
+				{props.tabs}
 			</div>
 			<Show when={host.connection() === "gone"}>
 				<div class="gv-banner">

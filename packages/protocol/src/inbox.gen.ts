@@ -3,6 +3,23 @@
 
 import type { PrKey } from "./doc.gen";
 
+export type Reviewer = {
+  kind: "user" | "team";
+  login: string;
+  name?: string;
+  state: "approved" | "changes_requested" | "commented" | "requested";
+};
+
+export type Blocked = {
+  reason: "changes_requested" | "checks_failing" | "approval_required" | "checks_running" | "other";
+  by: Person[];
+};
+
+export type Person = {
+  login: string;
+  name?: string;
+};
+
 export type Inbox = {
   version: number;
   viewer: Person;
@@ -13,11 +30,6 @@ export type Inbox = {
   failure?: string;
   revalidating: boolean;
   configError?: string;
-};
-
-export type Person = {
-  login: string;
-  name?: string;
 };
 
 export type InboxGroup = {
@@ -52,18 +64,6 @@ export type InboxPR = {
   woke: Woke | null;
   viewerCanClose: boolean;
   stack: InboxStack | null;
-};
-
-export type Reviewer = {
-  kind: "user" | "team";
-  login: string;
-  name?: string;
-  state: "approved" | "changes_requested" | "commented" | "requested";
-};
-
-export type Blocked = {
-  reason: "changes_requested" | "checks_failing" | "approval_required" | "checks_running" | "other";
-  by: Person[];
 };
 
 export type Activity = {

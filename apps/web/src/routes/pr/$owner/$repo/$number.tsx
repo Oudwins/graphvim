@@ -63,9 +63,13 @@ function PrPage() {
 						<div class="gv-review" data-pr-frame>
 							<div class="gv-top">
 								<header class="gv-header">
-									<div class="gv-header-pr">
-										<h1 class="gv-title">{row()?.title}</h1>
-										<span class="gv-meta">{name()}</span>
+									<div class="gv-strip">
+										<span class="gv-ref">{name()}</span>
+									</div>
+									<div class="gv-header-main">
+										<div class="gv-lead">
+											<h1 class="gv-title">{row()?.title}</h1>
+										</div>
 									</div>
 								</header>
 							</div>

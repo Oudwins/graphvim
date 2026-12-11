@@ -65,7 +65,7 @@ const (
 
 var (
 	authors      = []string{AuthorMe, AuthorOthers}
-	reviewStates = []string{ReviewRequested, ReviewApproved, ReviewChangesRequested, ReviewCommented, ReviewNone}
+	reviewStates = []string{github.ReviewRequested, github.ReviewApproved, github.ReviewChangesRequested, github.ReviewCommented, ReviewNone}
 	approvals    = []string{ApprovalApproved, ApprovalRequired, ApprovalChangesRequested}
 	sectionID    = regexp.MustCompile(`^[a-z0-9-]+$`)
 )
@@ -76,25 +76,25 @@ var DefaultSections = []Section{
 		ID: "attention", Name: "Needs your attention",
 		Description: "Your PRs that nobody has been asked to review yet, or where a reviewer has commented, approved or requested changes and has not been asked again.",
 		Author:      []string{AuthorMe},
-		Reviewers:   []string{ReviewNone, ReviewApproved, ReviewChangesRequested, ReviewCommented},
+		Reviewers:   []string{ReviewNone, github.ReviewApproved, github.ReviewChangesRequested, github.ReviewCommented},
 	},
 	{
 		ID: "requested", Name: "Review requested",
 		Description: "PRs by others where you are asked to review and have not reviewed since.",
 		Author:      []string{AuthorOthers},
-		MyReview:    []string{ReviewRequested},
+		MyReview:    []string{github.ReviewRequested},
 	},
 	{
 		ID: "author", Name: "Waiting on author",
 		Description: "PRs by others where your latest review is a comment or requested changes, and you have not been asked again.",
 		Author:      []string{AuthorOthers},
-		MyReview:    []string{ReviewChangesRequested, ReviewCommented},
+		MyReview:    []string{github.ReviewChangesRequested, github.ReviewCommented},
 	},
 	{
 		ID: "approved", Name: "Approved",
 		Description: "PRs by others that you have approved and that are still open.",
 		Author:      []string{AuthorOthers},
-		MyReview:    []string{ReviewApproved},
+		MyReview:    []string{github.ReviewApproved},
 	},
 }
 
@@ -216,7 +216,7 @@ func values(at string, got, allowed []string) error {
 
 // group is the id of the first section p matches, read by viewer, or "" for
 // none, as for a PR of a repository Repos leaves out.
-func (c Config) group(p github.InboxPR, viewer string, reviewers []Reviewer) string {
+func (c Config) group(p github.InboxPR, viewer string, reviewers []github.Reviewer) string {
 	if c.Repos != nil && !slices.ContainsFunc(c.Repos, func(r string) bool { return repoMatches(r, p.Owner, p.Repo) }) {
 		return ""
 	}
@@ -257,9 +257,9 @@ func repoMatches(pattern, owner, repo string) bool {
 // or ReviewNone.
 func myReview(p github.InboxPR, viewer string) string {
 	if p.ReviewRequested || slices.ContainsFunc(p.Requests, func(r github.ReviewRequest) bool { return !r.Team && r.Login == viewer }) {
-		return ReviewRequested
+		return github.ReviewRequested
 	}
-	if s := standing(p, viewer); s != "" {
+	if s := p.Standing(viewer); s != "" {
 		return s
 	}
 	return ReviewNone
@@ -282,13 +282,13 @@ func approval(p github.InboxPR, viewer string) string {
 	states := []string{}
 	for _, r := range slices.Concat(p.Latest, p.Opinionated) {
 		if !r.Bot && r.By.Login != "" && r.By.Login != viewer && r.By.Login != p.Author.Login {
-			states = append(states, standing(p, r.By.Login))
+			states = append(states, p.Standing(r.By.Login))
 		}
 	}
 	switch {
-	case slices.Contains(states, ReviewChangesRequested):
+	case slices.Contains(states, github.ReviewChangesRequested):
 		return ApprovalChangesRequested
-	case slices.Contains(states, ReviewApproved):
+	case slices.Contains(states, github.ReviewApproved):
 		return ApprovalApproved
 	}
 	return ApprovalRequired

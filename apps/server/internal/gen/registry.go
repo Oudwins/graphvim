@@ -35,6 +35,9 @@ var (
 
 	liveSchema = z.Struct(z.Shape{
 		"viewerReview": z.String().OneOf([]string{"", "PENDING", "COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED"}),
+		"state":        z.String().OneOf([]string{"OPEN", "MERGED", "CLOSED"}),
+		"ci":           z.String().OneOf(ciStates),
+		"merge":        z.String().OneOf(mergeStates),
 	})
 	stackEntrySchema = z.Struct(z.Shape{
 		"state":          z.String().OneOf([]string{"OPEN", "MERGED", "CLOSED"}),
@@ -88,19 +91,25 @@ var (
 	})
 )
 
+// Where a PR's checks and merge stand, in the inbox's rows and the live state.
+var (
+	ciStates    = []string{github.CIPassed, github.CIFailed, github.CIRunning, github.CINone}
+	mergeStates = []string{github.MergeReady, github.MergeBehind, github.MergeConflicts, github.MergeBlocked, github.MergeDraft, github.MergeUnknown}
+)
+
 // Schemas for the inbox enums.
 var (
 	inboxPRSchema = z.Struct(z.Shape{
-		"ci":    z.String().OneOf([]string{inbox.CIPassed, inbox.CIFailed, inbox.CIRunning, inbox.CINone}),
-		"merge": z.String().OneOf([]string{inbox.MergeReady, inbox.MergeBehind, inbox.MergeConflicts, inbox.MergeBlocked, inbox.MergeDraft, inbox.MergeUnknown}),
+		"ci":    z.String().OneOf(ciStates),
+		"merge": z.String().OneOf(mergeStates),
 		"doc":   z.String().OneOf([]string{inbox.DocNone, inbox.DocWritten, inbox.DocStale}),
 	})
 	reviewerSchema = z.Struct(z.Shape{
 		"kind":  z.String().OneOf([]string{"user", "team"}),
-		"state": z.String().OneOf([]string{inbox.ReviewApproved, inbox.ReviewChangesRequested, inbox.ReviewCommented, inbox.ReviewRequested}),
+		"state": z.String().OneOf([]string{github.ReviewApproved, github.ReviewChangesRequested, github.ReviewCommented, github.ReviewRequested}),
 	})
 	blockedSchema = z.Struct(z.Shape{
-		"reason": z.String().OneOf([]string{inbox.BlockedChangesRequested, inbox.BlockedChecksFailing, inbox.BlockedApprovalRequired, inbox.BlockedChecksRunning, inbox.BlockedOther}),
+		"reason": z.String().OneOf([]string{github.BlockedChangesRequested, github.BlockedChecksFailing, github.BlockedApprovalRequired, github.BlockedChecksRunning, github.BlockedOther}),
 	})
 	activitySchema = z.Struct(z.Shape{
 		"kind": z.String().OneOf([]string{inbox.ActivityApproved, inbox.ActivityChangesRequested, inbox.ActivityCommented, inbox.ActivityReviewed, inbox.ActivityCommitted}),
@@ -204,8 +213,8 @@ func DefaultRegistry() *Registry {
 	reg.Register("InboxPR", "inbox", reflect.TypeOf(inbox.PR{}), inboxPRSchema)
 	reg.Register("Person", "inbox", reflect.TypeOf(github.Person{}), nil)
 	reg.Register("InboxStack", "inbox", reflect.TypeOf(github.InboxStack{}), nil)
-	reg.Register("Reviewer", "inbox", reflect.TypeOf(inbox.Reviewer{}), reviewerSchema)
-	reg.Register("Blocked", "inbox", reflect.TypeOf(inbox.Blocked{}), blockedSchema)
+	reg.Register("Reviewer", "inbox", reflect.TypeOf(github.Reviewer{}), reviewerSchema)
+	reg.Register("Blocked", "inbox", reflect.TypeOf(github.Blocked{}), blockedSchema)
 	reg.Register("Activity", "inbox", reflect.TypeOf(inbox.Activity{}), activitySchema)
 	reg.Register("Snooze", "inbox", reflect.TypeOf(inbox.Snooze{}), snoozeSchema)
 	reg.Register("Woke", "inbox", reflect.TypeOf(inbox.Woke{}), wokeSchema)

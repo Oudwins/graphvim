@@ -12,6 +12,7 @@
 	},
 	"dependencies": {
 		"@graphvim/graph": "workspace:*",
+		"@graphvim/inbox": "workspace:*",
 		"@graphvim/protocol": "workspace:*",
 		"@graphvim/ui": "workspace:*",
 		"@graphvim/vim": "workspace:*",

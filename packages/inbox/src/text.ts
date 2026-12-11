@@ -262,7 +262,9 @@ const BLOCKED: Record<Blocked["reason"], (blocked: Blocked) => string> = {
 	other: () => "a rule on the base branch is not met yet",
 };
 
-export const mergeTip = (pr: InboxPR) => {
+export const mergeTip = (
+	pr: Pick<InboxPR, "merge" | "blocked" | "baseRefName">,
+) => {
 	switch (pr.merge) {
 		case "ready":
 			return "Ready to merge";

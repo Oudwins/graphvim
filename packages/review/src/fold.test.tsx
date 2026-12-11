@@ -98,6 +98,15 @@ function mount() {
 		diffHash: "hash",
 		viewerReview: "",
 		pendingReviewId: "",
+		state: "OPEN",
+		isDraft: false,
+		mergedAt: null,
+		closedAt: null,
+		mergeCommit: null,
+		reviewers: [],
+		ci: "passed",
+		merge: "ready",
+		blocked: null,
 		threads: [],
 	});
 	const host: Host = {

@@ -4,7 +4,7 @@
 	/* Where the line numbers sit, left of every row. */
 	--gv-gutter: 36px;
 	/* Height of the sticky top bar; sticky hunk heads sit under it. */
-	--gv-top: 64px;
+	--gv-top: 66px;
 	min-height: 100vh;
 	background: var(--gv-bg);
 	color: var(--gv-fg);
@@ -13,11 +13,11 @@
 
 .gv-review[data-changed],
 .gv-review[data-stale] {
-	--gv-top: 88px;
+	--gv-top: 90px;
 }
 
 .gv-review[data-changed][data-stale] {
-	--gv-top: 112px;
+	--gv-top: 114px;
 }
 
 .gv-review * {
@@ -50,29 +50,215 @@
 	border-bottom: 1px solid var(--gv-border);
 }
 
-.gv-header-pr {
+/* The strip: state, reference, branches, size, author, stack and links, in
+   one mono line, tinted on a merged or closed PR. */
+.gv-strip {
 	display: flex;
-	gap: 12px;
-	align-items: baseline;
-	height: 32px;
-	padding: 5px 12px 0;
-	white-space: nowrap;
-}
-
-.gv-title {
-	overflow: hidden;
-	min-width: 8ch;
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-	text-overflow: ellipsis;
-}
-
-.gv-meta {
-	overflow: hidden;
+	gap: 8px;
+	align-items: center;
+	height: 25px;
+	background: var(--gv-bg);
+	border-bottom: 1px solid var(--gv-border);
 	color: var(--gv-muted);
-	font-size: 12.5px;
+	font: 11.5px / 24px var(--gv-mono);
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+.gv-header[data-state="merged"] .gv-strip {
+	background: color-mix(in srgb, var(--gv-merged) 16%, var(--gv-bg));
+	border-bottom-color: color-mix(
+		in srgb,
+		var(--gv-merged) 50%,
+		var(--gv-border)
+	);
+}
+
+.gv-header[data-state="closed"] .gv-strip {
+	background: color-mix(in srgb, var(--gv-danger) 15%, var(--gv-bg));
+	border-bottom-color: color-mix(
+		in srgb,
+		var(--gv-danger) 50%,
+		var(--gv-border)
+	);
+}
+
+/* The state: a solid block, outlined with dots on a draft. */
+.gv-state {
+	display: inline-flex;
+	flex: none;
+	gap: 5px;
+	align-items: center;
+	align-self: stretch;
+	padding: 0 9px;
+	background: var(--gv-live);
+	color: var(--gv-bg);
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+}
+
+.gv-state svg {
+	flex: none;
+	width: 11px;
+	height: 11px;
+}
+
+.gv-state[data-state="draft"] {
+	padding: 0 8px;
+	background: none;
+	border: 1px dotted var(--gv-live);
+	color: var(--gv-live);
+}
+
+.gv-state[data-state="merged"] {
+	background: var(--gv-merged);
+}
+
+.gv-state[data-state="closed"] {
+	background: var(--gv-danger);
+}
+
+/* An open PR's CI and merge marks, in the inbox's colours. */
+.gv-marks {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+	height: 16px;
+	margin: 0 -5px 0 3px;
+	padding: 0 6px;
+	border-radius: 2px;
+	background: var(--gv-bg);
+	letter-spacing: 0;
+}
+
+.gv-header [data-ci="passed"],
+.gv-header [data-m="ready"] {
+	color: var(--gv-live);
+}
+
+.gv-header [data-ci="failed"],
+.gv-header [data-m="conflicts"] {
+	color: var(--gv-danger);
+}
+
+.gv-header [data-ci="running"] {
+	color: var(--gv-pending);
+}
+
+.gv-header [data-ci="none"],
+.gv-header [data-m="behind"],
+.gv-header [data-m="blocked"],
+.gv-header [data-m="unknown"] {
+	color: var(--gv-muted);
+}
+
+.gv-ref {
+	flex: none;
+	text-decoration: none;
+}
+
+.gv-ref:hover {
+	text-decoration: underline;
+}
+
+/* With no state yet (an exported file, or before the live state comes). */
+.gv-ref:first-child {
+	margin-left: 12px;
+}
+
+.gv-branch {
+	display: inline-flex;
+	flex: 0 1 auto;
+	gap: 4px;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--gv-fg);
+}
+
+.gv-header[data-state="closed"] .gv-branch {
+	color: var(--gv-muted);
+}
+
+.gv-head {
+	min-width: 6ch;
+	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+.gv-base {
+	flex: none;
+}
+
+.gv-author {
+	flex: 0 1 auto;
+	min-width: 4ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.gv-size {
+	display: inline-flex;
+	flex: none;
+	gap: 4px;
+}
+
+.gv-add {
+	color: var(--gv-live);
+}
+
+.gv-del {
+	color: var(--gv-danger);
+}
+
+.gv-strip-end {
+	display: flex;
+	flex: none;
+	gap: 8px;
+	align-items: center;
+	align-self: stretch;
+	margin-left: auto;
+}
+
+/* Download and GitHub: flush segments at the strip's end. */
+.gv-links {
+	display: flex;
+	align-self: stretch;
+}
+
+.gv-links > * {
+	display: inline-flex;
+	gap: 5px;
+	align-items: center;
+	padding: 0 10px;
+	border: 0;
+	border-left: 1px solid var(--gv-border);
+	background: var(--gv-bg-raised);
+	color: var(--gv-fg);
+	font: inherit;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.gv-review .gv-links a {
+	color: var(--gv-fg);
+}
+
+.gv-links > :hover {
+	background: color-mix(in srgb, var(--gv-accent) 14%, var(--gv-bg-raised));
+}
+
+.gv-review .gv-links > :hover {
+	color: var(--gv-accent);
+}
+
+.gv-links > :focus-visible {
+	outline: 2px solid var(--gv-accent);
+	outline-offset: -2px;
+}
+
+.gv-links span {
+	color: var(--gv-muted);
 }
 
 /* The PR's place in its GitHub stack, next to its number: 3/5 ↓#42 ↑#44. */
@@ -81,7 +267,6 @@
 	flex: none;
 	gap: 1ch;
 	color: var(--gv-accent);
-	font: 12px var(--gv-mono);
 }
 
 .gv-stack button {
@@ -102,32 +287,13 @@
 	opacity: 0.7;
 }
 
-.gv-header-end {
-	display: flex;
-	gap: 12px;
-	align-items: baseline;
-	margin-left: auto;
-	font-size: 13px;
-}
-
-.gv-header-end button,
-.gv-tabbar button {
-	padding: 1px 8px;
-	border: 1px solid var(--gv-border);
-	border-radius: 4px;
-	background: none;
-	color: var(--gv-fg);
-	font: inherit;
-	cursor: pointer;
-}
-
-.gv-review-state,
+.gv-pending,
 .gv-readonly,
-.gv-connection,
 .gv-sending {
 	color: var(--gv-muted);
 }
 
+/* The daemon's checkout of the PR, in the status line. */
 .gv-checkout {
 	margin-right: 12px;
 }
@@ -136,41 +302,124 @@
 	color: var(--gv-danger);
 }
 
-.gv-review-state[data-state="APPROVED"],
-.gv-connection[data-state="live"] {
+/* The title, its reviewers under it, and the tabs beside them. */
+.gv-header-main {
+	display: flex;
+	gap: 14px;
+	align-items: stretch;
+	height: 40px;
+	min-width: 0;
+	padding-left: 12px;
+}
+
+.gv-lead {
+	display: flex;
+	flex: 1 1 30ch;
+	flex-direction: column;
+	gap: 3px;
+	justify-content: center;
+	min-width: 30ch;
+	overflow: hidden;
+}
+
+.gv-title {
+	overflow: hidden;
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.25;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.gv-header[data-state="closed"] .gv-title {
+	color: color-mix(in srgb, var(--gv-fg) 78%, var(--gv-muted));
+}
+
+.gv-signals {
+	display: flex;
+	gap: 7px;
+	align-items: center;
+	height: 18px;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--gv-muted);
+	font: 11.5px / 18px var(--gv-mono);
+	white-space: nowrap;
+}
+
+.gv-reviewers {
+	display: inline-flex;
+	gap: 1ch;
+	align-items: center;
+}
+
+.gv-reviewers [data-state="approved"] {
 	color: var(--gv-live);
 }
 
-.gv-review-state[data-state="CHANGES_REQUESTED"] {
+.gv-reviewers [data-state="changes_requested"] {
 	color: var(--gv-danger);
 }
 
-.gv-header-end .gv-approve {
-	border-color: var(--gv-live);
+.gv-reviewers [data-state="commented"] {
+	color: var(--gv-fg);
+}
+
+.gv-dot {
+	opacity: 0.65;
+}
+
+.gv-approve {
+	flex: none;
+	height: 17px;
+	padding: 0 7px;
+	border: 1px solid var(--gv-live);
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--gv-live) 14%, var(--gv-bg));
 	color: var(--gv-live);
+	font: 600 11px / 15px var(--gv-mono);
+	cursor: pointer;
+}
+
+.gv-approve:focus-visible {
+	outline: 2px solid var(--gv-accent);
+	outline-offset: -3px;
 }
 
 .gv-tabbar {
 	display: flex;
+	flex: 0 1 auto;
 	gap: 2px;
-	height: 31px;
-	padding: 2px 8px;
+	align-items: stretch;
+	min-width: 0;
+	margin-left: auto;
+	padding-right: 8px;
 	overflow-x: auto;
+	scrollbar-width: none;
 }
 
 .gv-tabbar button {
 	display: flex;
-	gap: 6px;
+	flex: none;
+	gap: 5px;
 	align-items: center;
-	padding: 2px 10px;
+	padding: 0 9px;
 	border: 0;
+	border-bottom: 2px solid transparent;
+	border-radius: 4px 4px 0 0;
+	background: none;
 	color: var(--gv-muted);
+	font: 12.5px var(--gv-sans);
 	white-space: nowrap;
+	cursor: pointer;
 }
 
 .gv-tabbar button.is-active {
-	background: var(--gv-cursor);
+	background: color-mix(in srgb, var(--gv-bg) 70%, var(--gv-bg-raised));
+	border-bottom-color: var(--gv-accent);
 	color: var(--gv-fg);
+	font-weight: 600;
 }
 
 .gv-banner {

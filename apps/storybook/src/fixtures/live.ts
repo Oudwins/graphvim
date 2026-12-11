@@ -112,6 +112,64 @@ export const live: Live = {
 	viewerReview: "PENDING",
 	pendingReviewId: "PRR_1",
 	threads,
+	state: "OPEN",
+	isDraft: false,
+	mergedAt: null,
+	closedAt: null,
+	mergeCommit: null,
+	reviewers: [
+		{ kind: "user", login: "you", state: "requested" },
+		{ kind: "user", login: "kai", name: "Kai Ito", state: "approved" },
+		{ kind: "user", login: "bob", state: "changes_requested" },
+		{ kind: "user", login: "lee", state: "commented" },
+		{ kind: "team", login: "acme/web", name: "Web", state: "requested" },
+	],
+	ci: "running",
+	merge: "blocked",
+	blocked: { reason: "changes_requested", by: [{ login: "bob" }] },
+};
+
+const hoursAgo = (hours: number) =>
+	new Date(Date.now() - hours * 36e5).toISOString();
+
+// The same PR merged two days ago: a record, so no CI or merge marks.
+export const merged: Live = {
+	...live,
+	state: "MERGED",
+	mergedAt: hoursAgo(48),
+	closedAt: hoursAgo(48),
+	mergeCommit: "a9f3c1e0b7d24c6e8f1a3b5c7d9e0f2a4b6c8d0e",
+	reviewers: live.reviewers.map((r) =>
+		r.kind === "user" ? { ...r, state: "approved" } : r,
+	),
+	ci: "passed",
+	merge: "unknown",
+	blocked: null,
+};
+
+// The same PR closed without merging five hours ago.
+export const closed: Live = {
+	...live,
+	state: "CLOSED",
+	closedAt: hoursAgo(5),
+	merge: "unknown",
+	blocked: null,
+};
+
+// The same PR as a draft.
+export const draft: Live = {
+	...live,
+	isDraft: true,
+	merge: "draft",
+	blocked: null,
+};
+
+// Open, with merge conflicts against its base branch.
+export const conflicts: Live = {
+	...live,
+	ci: "passed",
+	merge: "conflicts",
+	blocked: null,
 };
 
 // Why the daemon could not make the PR's checkout, as a failed status says.
