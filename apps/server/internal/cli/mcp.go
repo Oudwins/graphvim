@@ -53,7 +53,17 @@ type mcpTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
+	Meta        alwaysLoad     `json:"_meta"`
 	run         func(a *app, pr, token string, in json.RawMessage) (string, bool)
+}
+
+// alwaysLoad is a tool's _meta asking Claude Code to put its schema in the
+// prompt rather than defer it behind tool search, where an agent calls the
+// tool before loading it, with no arguments.
+type alwaysLoad struct{}
+
+func (alwaysLoad) MarshalJSON() ([]byte, error) {
+	return []byte(`{"anthropic/alwaysLoad":true}`), nil
 }
 
 type mcpContent struct {
@@ -314,7 +324,7 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "cite",
-		Description: `Point at lines of the PR's files; the reviewer can jump to them. side is "RIGHT" (the new file) or "LEFT" (the old one), lines is [start, end].`,
+		Description: `Point at lines of the files the PR changes (the files diff lists); the reviewer can jump to them. Any other file is refused, as the page shows only the diff: quote other code in your answer instead. side is "RIGHT" (the new file) or "LEFT" (the old one), lines is [start, end].`,
 		InputSchema: object(map[string]any{"refs": map[string]any{"type": "array", "items": object(map[string]any{
 			"path": str, "side": map[string]any{"type": "string", "enum": []string{"RIGHT", "LEFT"}},
 			"lines": map[string]any{"type": "array", "items": integer, "minItems": 2, "maxItems": 2},

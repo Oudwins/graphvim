@@ -57,8 +57,11 @@ func (c *testCLI) mcp(token string, calls ...string) map[int]string {
 			Result struct {
 				Content []struct{ Text string } `json:"content"`
 				IsError bool                    `json:"isError"`
-				Tools   []struct{ Name string } `json:"tools"`
-				Instr   string                  `json:"instructions"`
+				Tools   []struct {
+					Name string
+					Meta map[string]any `json:"_meta"`
+				} `json:"tools"`
+				Instr string `json:"instructions"`
 			} `json:"result"`
 			Error *struct{ Message string } `json:"error"`
 		}
@@ -71,9 +74,12 @@ func (c *testCLI) mcp(token string, calls ...string) map[int]string {
 		case msg.Result.Instr != "":
 			out[msg.ID] = msg.Result.Instr
 		case msg.Result.Tools != nil:
+			// A tool Claude Code would defer behind tool search is left out.
 			names := []string{}
 			for _, t := range msg.Result.Tools {
-				names = append(names, t.Name)
+				if t.Meta["anthropic/alwaysLoad"] == true {
+					names = append(names, t.Name)
+				}
 			}
 			out[msg.ID] = strings.Join(names, " ")
 		default:
