@@ -111,7 +111,6 @@ export const live: Live = {
 	diffHash: "sha256:5f0c",
 	viewerReview: "PENDING",
 	pendingReviewId: "PRR_1",
-	stack: null,
 	threads,
 };
 

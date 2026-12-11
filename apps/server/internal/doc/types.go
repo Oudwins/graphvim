@@ -10,6 +10,7 @@ import (
 
 	"github.com/Oudwins/graphvim/apps/server/internal/catalog"
 	"github.com/Oudwins/graphvim/apps/server/internal/git"
+	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
@@ -58,25 +59,28 @@ type Doc struct {
 // from GitHub's diff rather than the checkout. DiffHash is GitHub's diff
 // hash then (empty when GitHub refused the diff): the page compares it with
 // the live one to tell whether its base is behind; it never decides
-// whether the diff changed or tabs are stale.
+// whether the diff changed or tabs are stale. Stack is the PR's GitHub
+// stack (null in none) as GitHub last said, stored with the rest of Info
+// (see github.Info) so the page shows it as it opens.
 type SnapshotPr struct {
-	Key          paths.PR `json:"key"`
-	Generation   string   `json:"generation"`
-	Owner        string   `json:"owner"`
-	Repo         string   `json:"repo"`
-	Number       int      `json:"number"`
-	URL          string   `json:"url"`
-	Title        string   `json:"title"`
-	BodyHTML     string   `json:"bodyHTML"`
-	Author       string   `json:"author"`
-	BaseRefName  string   `json:"baseRefName"`
-	HeadRefName  string   `json:"headRefName"`
-	BaseRefOid   string   `json:"baseRefOid,omitempty"`
-	HeadOid      string   `json:"headOid"`
-	MergeBaseOid string   `json:"mergeBaseOid"`
-	DiffHash     string   `json:"diffHash,omitempty"`
-	Additions    int      `json:"additions"`
-	Deletions    int      `json:"deletions"`
+	Key          paths.PR      `json:"key"`
+	Generation   string        `json:"generation"`
+	Owner        string        `json:"owner"`
+	Repo         string        `json:"repo"`
+	Number       int           `json:"number"`
+	URL          string        `json:"url"`
+	Title        string        `json:"title"`
+	BodyHTML     string        `json:"bodyHTML"`
+	Author       string        `json:"author"`
+	BaseRefName  string        `json:"baseRefName"`
+	HeadRefName  string        `json:"headRefName"`
+	BaseRefOid   string        `json:"baseRefOid,omitempty"`
+	HeadOid      string        `json:"headOid"`
+	MergeBaseOid string        `json:"mergeBaseOid"`
+	DiffHash     string        `json:"diffHash,omitempty"`
+	Additions    int           `json:"additions"`
+	Deletions    int           `json:"deletions"`
+	Stack        *github.Stack `json:"stack,omitempty"`
 }
 
 // Snapshot is what the web renders and the exported HTML inlines. One flat

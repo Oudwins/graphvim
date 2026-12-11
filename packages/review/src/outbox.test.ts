@@ -38,7 +38,6 @@ const live: Live = {
 	diffHash: "h",
 	viewerReview: "PENDING",
 	pendingReviewId: "PRR_1",
-	stack: null,
 	threads: [
 		thread("T1", [
 			comment("C1", "kai", "SUBMITTED"),

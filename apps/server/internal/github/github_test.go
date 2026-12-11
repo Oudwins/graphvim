@@ -268,7 +268,7 @@ func TestFetchSnapshotPagesComments(t *testing.T) {
 	}
 }
 
-// The snapshot carries the PR's GitHub stack by position, each entry with
+// The snapshot carries the PR's GitHub stack in its Info, by position, each entry with
 // its state, review decision and checks; an entry the viewer cannot see is
 // left out, and a PR in no stack has none.
 func TestFetchSnapshotReadsStack(t *testing.T) {
@@ -280,8 +280,8 @@ func TestFetchSnapshotReadsStack(t *testing.T) {
 		return json.Unmarshal([]byte(`{"viewer":{"login":"me"},"repository":{"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","stack":`+stack+`,"reviews":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`), out)
 	}
 	snap, err := fetchSnapshot(context.Background(), pr, gql)
-	if err != nil || snap.Stack != nil {
-		t.Fatalf("no stack: %+v, %v", snap.Stack, err)
+	if err != nil || snap.Info.Stack != nil {
+		t.Fatalf("no stack: %+v, %v", snap.Info.Stack, err)
 	}
 	stack = `{"number":7,"baseRefName":"main","size":4,"entries":{"nodes":[
 		{"position":2,"pullRequest":{"number":42,"title":"Refresh","state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}},
@@ -297,8 +297,8 @@ func TestFetchSnapshotReadsStack(t *testing.T) {
 		{Position: 2, Number: 42, Title: "Refresh", State: "OPEN", ReviewDecision: "APPROVED", Checks: "SUCCESS"},
 		{Position: 4, Number: 45, Title: "Delete", State: "OPEN", IsDraft: true, ReviewDecision: "REVIEW_REQUIRED"},
 	}}
-	if fmt.Sprint(snap.Stack) != fmt.Sprint(want) {
-		t.Fatalf("stack\n%+v\nwant\n%+v", snap.Stack, want)
+	if fmt.Sprint(snap.Info.Stack) != fmt.Sprint(want) {
+		t.Fatalf("stack\n%+v\nwant\n%+v", snap.Info.Stack, want)
 	}
 }
 

@@ -123,8 +123,8 @@ func GraphQL(ctx context.Context, query string, vars map[string]any, out any) er
 }
 
 // Snapshot is the per-PR state the daemon pushes to pages over SSE. Info
-// is not sent: pages read it from the PR's base, which the daemon updates
-// when it changes (see prs.Stores.Refresh).
+// (with the PR's stack) is not sent: pages read it from the PR's base, which
+// the daemon updates when it changes (see prs.Stores.Refresh).
 type Snapshot struct {
 	Viewer          string   `json:"viewer"`
 	HeadOid         string   `json:"headOid"`
@@ -134,7 +134,6 @@ type Snapshot struct {
 	ViewerReview    string   `json:"viewerReview"`
 	PendingReviewID string   `json:"pendingReviewId"`
 	Threads         []Thread `json:"threads"`
-	Stack           *Stack   `json:"stack"`
 	Info            Info     `json:"-"`
 }
 
@@ -166,10 +165,9 @@ type StackEntry struct {
 // smaller.
 const MaxStack = 100
 
-// stackSelection reads Stack on a pullRequest, into a stackNode.
-var stackSelection = fmt.Sprintf(`stack { number baseRefName size entries(first: %d) { nodes { position pullRequest {
-        number title state isDraft reviewDecision
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }`, MaxStack)
+// stackSelection reads Stack on a pullRequest, into a stackNode. It is
+// part of infoSelection.
+var stackSelection = fmt.Sprintf(`stack { number baseRefName size entries(first: %d) { nodes { position pullRequest { number title state isDraft reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }`, MaxStack)
 
 type stackNode struct {
 	Number      int    `json:"number"`
@@ -222,9 +220,12 @@ func (n *stackNode) stack() *Stack {
 
 // Info is what a page shows of a PR that GitHub can change without a
 // commit: the title and description are edited, and the repository, its
-// owner, the author's account and the head branch can be renamed. Owner and
-// Repo are the repository's names as GitHub spells them. FetchMetadata and
-// FetchSnapshot read it with the same selection (infoSelection).
+// owner, the author's account and the head branch can be renamed, and the
+// PR's GitHub stack moves on as its PRs are reviewed, checked and merged.
+// Owner and Repo are the repository's names as GitHub spells them; Stack is
+// nil when the PR is in no stack. FetchMetadata and FetchSnapshot read it
+// with the same selection (infoSelection), so the stack is stored with the
+// PR's base as soon as it is built.
 type Info struct {
 	Owner       string
 	Repo        string
@@ -233,10 +234,11 @@ type Info struct {
 	BodyHTML    string
 	Author      string
 	HeadRefName string
+	Stack       *Stack
 }
 
 // infoSelection reads Info on a pullRequest, into an infoNode.
-const infoSelection = `url title bodyHTML headRefName author { login } repository { owner { login } name }`
+var infoSelection = `url title bodyHTML headRefName author { login } repository { owner { login } name } ` + stackSelection
 
 type infoNode struct {
 	URL         string  `json:"url"`
@@ -250,6 +252,7 @@ type infoNode struct {
 		} `json:"owner"`
 		Name string `json:"name"`
 	} `json:"repository"`
+	Stack *stackNode `json:"stack"`
 }
 
 var (
@@ -296,7 +299,7 @@ func (n infoNode) info() (Info, error) {
 	if n.Author != nil {
 		author = n.Author.Login
 	}
-	return Info{Owner: owner, Repo: repo, URL: n.URL, Title: n.Title, BodyHTML: n.BodyHTML, Author: author, HeadRefName: n.HeadRefName}, nil
+	return Info{Owner: owner, Repo: repo, URL: n.URL, Title: n.Title, BodyHTML: n.BodyHTML, Author: author, HeadRefName: n.HeadRefName, Stack: n.Stack.stack()}, nil
 }
 
 // Thread is one review thread, in the shape GitHub's GraphQL API returns.
@@ -337,7 +340,6 @@ var snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $afte
     pullRequest(number: $number) {
       id
       ` + infoSelection + `
-      ` + stackSelection + `
       headRefOid
       baseRefName
       baseRefOid
@@ -401,7 +403,6 @@ type snapshotPage struct {
 			ViewerLatestReview *struct {
 				State string `json:"state"`
 			} `json:"viewerLatestReview"`
-			Stack   *stackNode `json:"stack"`
 			Reviews struct {
 				Nodes []struct {
 					ID string `json:"id"`
@@ -446,7 +447,6 @@ func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, str
 		snap.HeadOid = p.HeadRefOid
 		snap.BaseRefName = p.BaseRefName
 		snap.BaseRefOid = p.BaseRefOid
-		snap.Stack = p.Stack.stack()
 		if p.ViewerLatestReview != nil {
 			snap.ViewerReview = p.ViewerLatestReview.State
 		}

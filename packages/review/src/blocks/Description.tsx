@@ -12,10 +12,7 @@ export function DescriptionView(props: BlockProps<"description">) {
 	return (
 		<div class="gv-description-row">
 			<Description id={props.id} html={html()} />
-			<StackLadder
-				host={review.host}
-				number={review.host.snapshot().pr.number}
-			/>
+			<StackLadder host={review.host} />
 		</div>
 	);
 }

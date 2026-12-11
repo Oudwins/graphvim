@@ -548,11 +548,7 @@ function Header(props: { review: ReviewState; onApprove(): void }) {
 						{pr().owner}/{pr().repo}#{pr().number}
 					</a>
 				</span>
-				<StackLine
-					host={host}
-					engine={props.review.engine()}
-					number={pr().number}
-				/>
+				<StackLine host={host} engine={props.review.engine()} />
 				<span class="gv-header-end">
 					<Show when={live()}>
 						<span class="gv-review-state" data-state={state()}>
