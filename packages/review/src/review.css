@@ -490,13 +490,8 @@
 	border-block: 1px solid var(--gv-border);
 }
 
-/* The head stays under the top bar while its lines scroll, like GitHub's
-   file headers. */
 .gv-hunk-head,
 .gv-excerpt-head {
-	position: sticky;
-	top: var(--gv-top);
-	z-index: 1;
 	display: flex;
 	gap: 10px;
 	align-items: baseline;
@@ -505,11 +500,27 @@
 	font: 12px var(--gv-mono);
 }
 
+/* The head stays under the top bar while its lines scroll, like GitHub's
+   file headers. In a diff the file's head sticks, not its hunks' heads. */
+.gv-hunk-head:not(.gv-diff *),
+.gv-excerpt-head,
+.gv-diff .gv-foldable > .gv-file-head {
+	position: sticky;
+	top: var(--gv-top);
+	z-index: 1;
+}
+
+.gv-diff .gv-foldable > .gv-file-head {
+	background: var(--gv-bg-raised);
+}
+
 /* Being sticky, the head positions its own line number, so pull it back out
    to the gutter, over an opaque background so the numbers of the lines
    scrolling underneath don't show through. */
-.gv-main .gv-foldable > .gv-hunk-head[data-rel]:first-child::after,
-.gv-main .gv-foldable > .gv-excerpt-head[data-rel]:first-child::after {
+.gv-main .gv-foldable
+	> .gv-hunk-head[data-rel]:first-child:not(.gv-diff *)::after,
+.gv-main .gv-foldable > .gv-excerpt-head[data-rel]:first-child::after,
+.gv-main .gv-diff .gv-foldable > .gv-file-head[data-rel]:first-child::after {
 	top: 0;
 	bottom: 0;
 	left: calc(-1 * (var(--gv-gutter) + var(--gv-indent)));
@@ -519,10 +530,16 @@
 	opacity: 1;
 }
 
-.gv-main .gv-foldable > .gv-hunk-head[data-cursor][data-rel]:first-child::after,
 .gv-main
 	.gv-foldable
-	> .gv-excerpt-head[data-cursor][data-rel]:first-child::after {
+	> .gv-hunk-head[data-cursor][data-rel]:first-child:not(.gv-diff *)::after,
+.gv-main
+	.gv-foldable
+	> .gv-excerpt-head[data-cursor][data-rel]:first-child::after,
+.gv-main
+	.gv-diff
+	.gv-foldable
+	> .gv-file-head[data-cursor][data-rel]:first-child::after {
 	color: var(--gv-accent);
 }
 
