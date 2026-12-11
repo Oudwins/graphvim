@@ -254,8 +254,21 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 								REQUEST_CHANGES: "CHANGES_REQUESTED",
 								COMMENT: "COMMENTED",
 							};
+							const standing = {
+								APPROVE: "approved",
+								REQUEST_CHANGES: "changes_requested",
+								COMMENT: "commented",
+							} as const;
 							if (current)
-								setLive({ ...current, viewerReview: state[input.event] });
+								setLive({
+									...current,
+									viewerReview: state[input.event],
+									reviewers: current.reviewers.map((r) =>
+										r.kind === "user" && r.login === current.viewer
+											? { ...r, state: standing[input.event] }
+											: r,
+									),
+								});
 						}),
 					attach: (file) =>
 						new Promise((resolve, reject) => {

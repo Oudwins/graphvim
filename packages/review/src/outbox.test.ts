@@ -38,6 +38,15 @@ const live: Live = {
 	diffHash: "h",
 	viewerReview: "PENDING",
 	pendingReviewId: "PRR_1",
+	state: "OPEN",
+	isDraft: false,
+	mergedAt: null,
+	closedAt: null,
+	mergeCommit: null,
+	reviewers: [],
+	ci: "passed",
+	merge: "ready",
+	blocked: null,
 	threads: [
 		thread("T1", [
 			comment("C1", "kai", "SUBMITTED"),
@@ -112,6 +121,30 @@ describe("applyOutbox", () => {
 			"T1: C1 SUBMITTED, C2 SUBMITTED",
 			"T2: C3 SUBMITTED, outbox:w2 PENDING",
 		]);
+	});
+
+	it("shows the viewer's review among the reviewers at once", () => {
+		const review = (
+			event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT",
+			over: Partial<Live>,
+		) =>
+			applyOutbox({ ...live, ...over }, [
+				entry("w1", { kind: "review", event, body: "" }),
+			])?.reviewers;
+		const kai = { kind: "user", login: "kai", state: "approved" } as const;
+		const rin = { kind: "user", login: "rin", state: "requested" } as const;
+		expect(review("APPROVE", { reviewers: [rin, kai] })).toEqual([
+			{ ...rin, state: "approved" },
+			kai,
+		]);
+		expect(review("REQUEST_CHANGES", { reviewers: [kai] })).toEqual([
+			kai,
+			{ kind: "user", login: "rin", state: "changes_requested" },
+		]);
+		// A comment leaves a standing approval standing.
+		expect(
+			review("COMMENT", { reviewers: [{ ...rin, state: "approved" }] }),
+		).toEqual([{ ...rin, state: "approved" }]);
 	});
 
 	it("rolls back a failed write", () => {

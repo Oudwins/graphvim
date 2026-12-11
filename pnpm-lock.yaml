@@ -248,6 +248,9 @@ importers:
       '@graphvim/graph':
         specifier: workspace:*
         version: link:../graph
+      '@graphvim/inbox':
+        specifier: workspace:*
+        version: link:../inbox
       '@graphvim/protocol':
         specifier: workspace:*
         version: link:../protocol

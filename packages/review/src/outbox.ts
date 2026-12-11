@@ -35,6 +35,26 @@ const reviewStates: Record<string, Live["viewerReview"]> = {
 	COMMENT: "COMMENTED",
 };
 
+// The viewer among the reviewers once their review is in: an approval or
+// change request is their standing review; a comment leaves one standing.
+const reviewed = (live: Live, event: string): Live["reviewers"] => {
+	const state =
+		event === "APPROVE"
+			? "approved"
+			: event === "REQUEST_CHANGES"
+				? "changes_requested"
+				: "commented";
+	const me = live.reviewers.find(
+		(r) => r.kind === "user" && r.login === live.viewer,
+	);
+	if (!me)
+		return [...live.reviewers, { kind: "user", login: live.viewer, state }];
+	const keep =
+		state === "commented" &&
+		(me.state === "approved" || me.state === "changes_requested");
+	return live.reviewers.map((r) => (r === me && !keep ? { ...r, state } : r));
+};
+
 const changeThread = (
 	live: Live,
 	id: string | undefined,
@@ -96,6 +116,7 @@ function apply(live: Live, entry: OutboxEntry): Live {
 			return {
 				...live,
 				viewerReview: reviewStates[entry.event ?? "COMMENT"] ?? "COMMENTED",
+				reviewers: reviewed(live, entry.event ?? "COMMENT"),
 				pendingReviewId: "",
 				threads: live.threads.map((thread) => ({
 					...thread,

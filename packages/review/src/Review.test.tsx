@@ -116,6 +116,15 @@ const live: Live = {
 	diffHash: "hash",
 	viewerReview: "",
 	pendingReviewId: "",
+	state: "OPEN",
+	isDraft: false,
+	mergedAt: null,
+	closedAt: null,
+	mergeCommit: null,
+	reviewers: [],
+	ci: "passed",
+	merge: "ready",
+	blocked: null,
 	threads: [
 		{
 			id: "t1",
@@ -548,10 +557,121 @@ describe("Review", () => {
 	it("says when GitHub no longer has the PR and the page stopped following it", async () => {
 		const { root } = mount({}, { connection: () => "gone" });
 		await settle();
-		expect(root.querySelector(".gv-connection")?.textContent).toBe("○ gone");
 		expect(root.querySelector(".gv-banner")?.textContent).toBe(
 			"GitHub says this pull request or its repository no longer exists, or gh cannot see it, so the page stopped following it.",
 		);
+	});
+
+	describe("header", () => {
+		const header = async (over: Partial<Live>) => {
+			const { root } = mount({}, { live: () => ({ ...live, ...over }) });
+			await settle();
+			const pill = root.querySelector<HTMLElement>(".gv-state");
+			return {
+				root,
+				pill,
+				tip: pill?.dataset.tip,
+				reviewers: Array.from(
+					root.querySelectorAll(".gv-reviewers > *"),
+					(el) => el.textContent,
+				),
+			};
+		};
+		const reviewers: Live["reviewers"] = [
+			{ kind: "user", login: "me", state: "requested" },
+			{ kind: "user", login: "kai", state: "approved" },
+			{ kind: "team", login: "acme/web", state: "requested" },
+		];
+
+		it("shows an open PR's CI and merge marks, spelled out on hover, and Approve beside the viewer's mark", async () => {
+			const { pill, tip, reviewers: shown } = await header({ reviewers });
+			expect(pill?.dataset.state).toBe("open");
+			expect(pill?.textContent).toBe("open✓◆");
+			expect(tip).toBe("Open\n✓ Checks passed\n◆ Ready to merge");
+			expect(shown).toEqual(["?me", "Approve", "+kai", "?web"]);
+		});
+
+		it("says why an open PR cannot merge", async () => {
+			const { tip } = await header({
+				ci: "running",
+				merge: "conflicts",
+			});
+			expect(tip).toBe("Open\n● Checks running\n⚑ Merge conflicts with main");
+		});
+
+		it("lists the viewer first, puts Approve first when they are not a reviewer, and drops it while their standing review is an approval", async () => {
+			const shown = async (over: Partial<Live>) => {
+				cleanups.splice(0).forEach((fn) => {
+					fn();
+				});
+				return (await header(over)).reviewers;
+			};
+			expect(await shown({ reviewers: reviewers.slice(1) })).toEqual([
+				"Approve",
+				"+kai",
+				"?web",
+			]);
+			expect(
+				await shown({ reviewers: [reviewers[1], reviewers[2], reviewers[0]] }),
+			).toEqual(["?me", "Approve", "+kai", "?web"]);
+			// A comment after an approval leaves the approval standing.
+			expect(
+				await shown({
+					viewerReview: "COMMENTED",
+					reviewers: [{ ...reviewers[0], state: "approved" }],
+				}),
+			).toEqual(["+me"]);
+			// Asked again after approving: Approve is back.
+			expect(
+				await shown({ viewerReview: "APPROVED", reviewers: [reviewers[0]] }),
+			).toEqual(["?me", "Approve"]);
+		});
+
+		it("shows a merged PR as a record: when, into what, no marks and no Approve", async () => {
+			const {
+				root,
+				pill,
+				tip,
+				reviewers: shown,
+			} = await header({
+				state: "MERGED",
+				mergedAt: new Date(Date.now() - 2 * 864e5).toISOString(),
+				mergeCommit: "a9f3c1e0b7d24c6e8f1a3b5c7d9e0f2a4b6c8d0e",
+				reviewers,
+			});
+			expect(root.querySelector(".gv-header")?.getAttribute("data-state")).toBe(
+				"merged",
+			);
+			expect(pill?.textContent).toBe("merged · 2d ago");
+			expect(tip).toBe("Merged into main 2d ago as a9f3c1e");
+			expect(root.querySelector(".gv-head")).toBeNull();
+			expect(root.querySelector(".gv-base")?.textContent).toBe(
+				"⇒ main (a9f3c1e)",
+			);
+			expect(shown).toEqual(["?me", "+kai", "?web"]);
+		});
+
+		it("shows a closed PR and a draft, with a draft's CI under the title", async () => {
+			const closed = await header({
+				state: "CLOSED",
+				closedAt: new Date(Date.now() - 5 * 36e5).toISOString(),
+			});
+			expect(closed.pill?.textContent).toBe("closed · 5h ago");
+			expect(closed.tip).toBe("Closed without merging 5h ago");
+			cleanups.splice(0).forEach((fn) => {
+				fn();
+			});
+			const draft = await header({
+				isDraft: true,
+				merge: "draft",
+				ci: "running",
+			});
+			expect(draft.pill?.textContent).toBe("draft");
+			expect(draft.tip).toBe("Draft: not ready for review\n● Checks running");
+			expect(
+				draft.root.querySelector(".gv-signals [data-ci]")?.textContent,
+			).toBe("● running");
+		});
 	});
 
 	it("refuses a dropped file that is not an image", async () => {

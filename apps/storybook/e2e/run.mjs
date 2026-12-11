@@ -732,8 +732,8 @@ check(
 	async () => {
 		await diffTab();
 		await page.keys("]c");
-		const state = await text(".gv-review-state");
-		const connection = await text(".gv-connection");
+		const reviewers = await text(".gv-reviewers");
+		const pending = await text(".gv-pending");
 		for (const [name, candidates] of [
 			["a", "approve"],
 			["ap", "approve"],
@@ -748,8 +748,8 @@ check(
 			await posted();
 			eq(await message(), `Not a command: ${name} (${candidates})`, name);
 			eq(await threadHead("t2"), "bob · 2 comments", `:${name}: no thread`);
-			eq(await text(".gv-review-state"), state, `:${name}: no review`);
-			eq(await text(".gv-connection"), connection, `:${name}: still pending`);
+			eq(await text(".gv-reviewers"), reviewers, `:${name}: no review`);
+			eq(await text(".gv-pending"), pending, `:${name}: still pending`);
 		}
 	},
 );
@@ -1388,9 +1388,9 @@ check("links and buttons still work", async () => {
 	await page.click('.gv-main a[href*="470"]');
 	eq(await js("window.followed"), [["#470", false]], "link followed");
 	eq(await at(), "description/description:1", "cursor stays");
-	await page.click(".gv-header a[href*='graphite']");
+	await page.click(".gv-links a");
 	eq((await js("window.followed")).length, 2, "header link followed");
-	await page.click(".gv-header-end button:not(.gv-approve)");
+	await page.click(".gv-links button");
 	eq(await message(), "GitHub: download is not wired in Storybook", "Download");
 	await page.click(".gv-approve");
 	eq(
@@ -1399,11 +1399,75 @@ check("links and buttons still work", async () => {
 		"confirm",
 	);
 	await posted();
-	eq(await text(".gv-review-state"), "✓ Approved", "approved");
+	eq(
+		await text('.gv-reviewers [data-state="approved"]'),
+		"+me",
+		"approved: +me",
+	);
 	ok(!(await exists(".gv-approve")), "Approve button gone");
 	await page.keys("j");
 	eq(await at(), "description/description:2", "keys still reach the page");
 });
+
+check(
+	"the top bar says the PR's state; the pill's tooltip spells out its marks",
+	async () => {
+		const tip = async (selector) => {
+			await page.hover(selector);
+			await wait(50);
+			return js(
+				`(() => { const t = document.querySelector(".gv-tip"); return t && !t.hidden ? t.textContent : null; })()`,
+			);
+		};
+		await page.open("review--default");
+		eq(await text(".gv-state"), "open●⊘", "open, checks running, blocked");
+		eq(
+			await tip(".gv-state"),
+			"Open\n● Checks running\n⊘ Blocked: changes requested by bob",
+			"open tooltip",
+		);
+		eq(await text(".gv-reviewers"), "?meApprove+kai!bob~lee?web", "reviewers");
+		eq(
+			await tip('.gv-reviewers [data-state="approved"]'),
+			"Kai Ito (kai) approved",
+			"reviewer tooltip",
+		);
+		await page.open("review--merged");
+		eq(await text(".gv-state"), "merged · 2d ago", "merged");
+		eq(await text(".gv-base"), "⇒ main (a9f3c1e)", "merged into main as");
+		ok(!(await exists(".gv-head")), "no deleted head branch");
+		ok(!(await exists(".gv-approve")), "no Approve on a merged PR");
+		ok(!(await exists(".gv-marks")), "no CI or merge marks on a merged PR");
+		eq(
+			await tip(".gv-state"),
+			"Merged into main 2d ago as a9f3c1e",
+			"merged tooltip",
+		);
+		await page.open("review--closed");
+		eq(await text(".gv-state"), "closed · 5h ago", "closed");
+		await page.open("review--draft");
+		eq(await text(".gv-state"), "draft", "draft");
+		eq(
+			await js(
+				`getComputedStyle(document.querySelector(".gv-state")).borderTopStyle`,
+			),
+			"dotted",
+			"draft outlined with dots",
+		);
+		eq(
+			await text(".gv-signals [data-ci]"),
+			"● running",
+			"draft CI under the title",
+		);
+		await page.open("review--conflicts");
+		eq(await text(".gv-marks"), "✓⚑", "conflicts");
+		eq(
+			await tip(".gv-state"),
+			"Open\n✓ Checks passed\n⚑ Merge conflicts with main",
+			"conflicts tooltip",
+		);
+	},
+);
 
 check("Enter on a focused button is the button's, not the page's", async () => {
 	await diffTab();
@@ -1424,7 +1488,7 @@ check("Enter on a focused button is the button's, not the page's", async () => {
 
 const overlaps = () =>
 	js(`(() => {
-		const els = [...document.querySelectorAll(".gv-header-pr > *, .gv-header-end > *, .gv-tabbar > button")];
+		const els = [...document.querySelectorAll(".gv-strip > *, .gv-strip-end > *, .gv-header-main > *, .gv-signals > *")];
 		const hit = [];
 		for (const a of els) for (const b of els) {
 			if (a === b || a.contains(b) || b.contains(a)) continue;
@@ -1434,6 +1498,27 @@ const overlaps = () =>
 		}
 		return { wide: document.documentElement.scrollWidth > innerWidth, hit };
 	})()`);
+
+check("a tab chosen by key scrolls into view in the tab bar", async () => {
+	await page.size(700);
+	await page.open("review--recipes");
+	const shown = () =>
+		js(`(() => {
+			const b = document.querySelector(".gv-tabbar .is-active").getBoundingClientRect();
+			const r = document.querySelector(".gv-tabbar").getBoundingClientRect();
+			return b.left >= r.left - 1 && b.right <= r.right + 1;
+		})()`);
+	for (const key of ["<M-4>", "<M-9>", "<M-1>"]) {
+		await page.keys(key);
+		ok(await shown(), `${key}: its tab is in view`);
+	}
+	await page.keys("<M-9>");
+	const last = await activeTab();
+	await page.reload();
+	eq(await activeTab(), last, "the last tab is still shown after a reload");
+	ok(await shown(), "after a reload on the last tab, its tab is in view");
+	await page.size(1280);
+});
 
 for (const theme of ["light", "dark"])
 	check(
@@ -1446,6 +1531,8 @@ for (const theme of ["light", "dark"])
 					["review--tabs", "<M-2>g?"],
 					["review--recipes", "<M-k>"],
 					["review--checkout-failed", "<M-2>"],
+					["review--merged", ""],
+					["review--draft", ""],
 				]) {
 					await page.open(story, { theme });
 					await page.keys(keys);

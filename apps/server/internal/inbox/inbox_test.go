@@ -105,18 +105,18 @@ func TestReviewers(t *testing.T) {
 	p.Latest = []github.Review{review(mira, "COMMENTED", 3), review(rin, "COMMENTED", 2), review(kai, "COMMENTED", 1)}
 	p.Opinionated = []github.Review{review(mira, "APPROVED", 1), review(rin, "CHANGES_REQUESTED", 1)}
 	p.Requests = []github.ReviewRequest{{Login: me}, {Team: true, Login: "acme/web", Name: "Web"}, {Login: "noor", Name: "Noor H"}}
-	want := []Reviewer{
-		{Kind: "user", Login: "mira", State: ReviewApproved},
-		{Kind: "user", Login: me, Name: "Rin Abe", State: ReviewRequested},
-		{Kind: "team", Login: "acme/web", Name: "Web", State: ReviewRequested},
-		{Kind: "user", Login: "noor", Name: "Noor H", State: ReviewRequested},
+	want := []github.Reviewer{
+		{Kind: "user", Login: "mira", State: github.ReviewApproved},
+		{Kind: "user", Login: me, Name: "Rin Abe", State: github.ReviewRequested},
+		{Kind: "team", Login: "acme/web", Name: "Web", State: github.ReviewRequested},
+		{Kind: "user", Login: "noor", Name: "Noor H", State: github.ReviewRequested},
 	}
 	if got := build(p, me, DocNone, DefaultConfig).pr.Reviewers; !reflect.DeepEqual(got, want) {
 		t.Fatalf("reviewers:\n%+v\nwant (the author's own comment left out):\n%+v", got, want)
 	}
 	p = pr(1, kai)
 	p.Latest = []github.Review{review(mira, "DISMISSED", 1), review(rin, "COMMENTED", 1)}
-	want = []Reviewer{{Kind: "user", Login: "mira", State: ReviewCommented}, {Kind: "user", Login: me, Name: "Rin Abe", State: ReviewCommented}}
+	want = []github.Reviewer{{Kind: "user", Login: "mira", State: github.ReviewCommented}, {Kind: "user", Login: me, Name: "Rin Abe", State: github.ReviewCommented}}
 	if got := build(p, me, DocNone, DefaultConfig).pr.Reviewers; !reflect.DeepEqual(got, want) {
 		t.Fatalf("dismissed and commented: %+v", got)
 	}
@@ -126,7 +126,7 @@ func TestReviewers(t *testing.T) {
 	p.Latest = []github.Review{bot, review(mira, "COMMENTED", 1)}
 	p.Opinionated = []github.Review{bot}
 	p.Requests = []github.ReviewRequest{{Login: "claude", Bot: true}}
-	want = []Reviewer{{Kind: "user", Login: "mira", State: ReviewCommented}}
+	want = []github.Reviewer{{Kind: "user", Login: "mira", State: github.ReviewCommented}}
 	if got := build(p, me, DocNone, DefaultConfig).pr.Reviewers; !reflect.DeepEqual(got, want) {
 		t.Fatalf("bots: %+v", got)
 	}
@@ -134,8 +134,8 @@ func TestReviewers(t *testing.T) {
 
 func TestCI(t *testing.T) {
 	for rollup, want := range map[string]string{
-		"SUCCESS": CIPassed, "FAILURE": CIFailed, "ERROR": CIFailed,
-		"PENDING": CIRunning, "EXPECTED": CIRunning, "": CINone,
+		"SUCCESS": github.CIPassed, "FAILURE": github.CIFailed, "ERROR": github.CIFailed,
+		"PENDING": github.CIRunning, "EXPECTED": github.CIRunning, "": github.CINone,
 	} {
 		p := pr(1, kai)
 		p.Checks = rollup
@@ -151,21 +151,21 @@ func TestMerge(t *testing.T) {
 		draft                   bool
 		want                    string
 	}{
-		{"clean", "MERGEABLE", "CLEAN", false, MergeReady},
-		{"hooks", "MERGEABLE", "HAS_HOOKS", false, MergeReady},
-		{"unstable", "MERGEABLE", "UNSTABLE", false, MergeReady},
-		{"behind", "MERGEABLE", "BEHIND", false, MergeBehind},
-		{"dirty", "CONFLICTING", "DIRTY", false, MergeConflicts},
-		{"conflicting, status not worked out", "CONFLICTING", "UNKNOWN", false, MergeConflicts},
-		{"blocked", "MERGEABLE", "BLOCKED", false, MergeBlocked},
-		{"draft", "MERGEABLE", "DRAFT", true, MergeDraft},
-		{"draft with conflicts", "CONFLICTING", "DIRTY", true, MergeDraft},
-		{"not worked out", "UNKNOWN", "UNKNOWN", false, MergeUnknown},
+		{"clean", "MERGEABLE", "CLEAN", false, github.MergeReady},
+		{"hooks", "MERGEABLE", "HAS_HOOKS", false, github.MergeReady},
+		{"unstable", "MERGEABLE", "UNSTABLE", false, github.MergeReady},
+		{"behind", "MERGEABLE", "BEHIND", false, github.MergeBehind},
+		{"dirty", "CONFLICTING", "DIRTY", false, github.MergeConflicts},
+		{"conflicting, status not worked out", "CONFLICTING", "UNKNOWN", false, github.MergeConflicts},
+		{"blocked", "MERGEABLE", "BLOCKED", false, github.MergeBlocked},
+		{"draft", "MERGEABLE", "DRAFT", true, github.MergeDraft},
+		{"draft with conflicts", "CONFLICTING", "DIRTY", true, github.MergeDraft},
+		{"not worked out", "UNKNOWN", "UNKNOWN", false, github.MergeUnknown},
 	} {
 		p := pr(1, kai)
 		p.Mergeable, p.MergeStateStatus, p.IsDraft = c.mergeable, c.status, c.draft
 		got := build(p, me, DocNone, DefaultConfig).pr
-		if got.Merge != c.want || (got.Blocked != nil) != (c.want == MergeBlocked) {
+		if got.Merge != c.want || (got.Blocked != nil) != (c.want == github.MergeBlocked) {
 			t.Errorf("%s: merge %q, blocked %+v, want %q", c.name, got.Merge, got.Blocked, c.want)
 		}
 	}
@@ -174,14 +174,14 @@ func TestMerge(t *testing.T) {
 func TestBlockedReasons(t *testing.T) {
 	for _, c := range []struct {
 		name, decision, checks string
-		want                   Blocked
+		want                   github.Blocked
 	}{
-		{"changes requested comes first", "CHANGES_REQUESTED", "FAILURE", Blocked{Reason: BlockedChangesRequested, By: []github.Person{kai}}},
-		{"checks failing", "REVIEW_REQUIRED", "FAILURE", Blocked{Reason: BlockedChecksFailing, By: []github.Person{}}},
-		{"approval required", "REVIEW_REQUIRED", "PENDING", Blocked{Reason: BlockedApprovalRequired, By: []github.Person{}}},
-		{"checks running", "APPROVED", "PENDING", Blocked{Reason: BlockedChecksRunning, By: []github.Person{}}},
-		{"no reviews needed, checks running", "", "PENDING", Blocked{Reason: BlockedChecksRunning, By: []github.Person{}}},
-		{"other", "APPROVED", "SUCCESS", Blocked{Reason: BlockedOther, By: []github.Person{}}},
+		{"changes requested comes first", "CHANGES_REQUESTED", "FAILURE", github.Blocked{Reason: github.BlockedChangesRequested, By: []github.Person{kai}}},
+		{"checks failing", "REVIEW_REQUIRED", "FAILURE", github.Blocked{Reason: github.BlockedChecksFailing, By: []github.Person{}}},
+		{"approval required", "REVIEW_REQUIRED", "PENDING", github.Blocked{Reason: github.BlockedApprovalRequired, By: []github.Person{}}},
+		{"checks running", "APPROVED", "PENDING", github.Blocked{Reason: github.BlockedChecksRunning, By: []github.Person{}}},
+		{"no reviews needed, checks running", "", "PENDING", github.Blocked{Reason: github.BlockedChecksRunning, By: []github.Person{}}},
+		{"other", "APPROVED", "SUCCESS", github.Blocked{Reason: github.BlockedOther, By: []github.Person{}}},
 	} {
 		p := pr(1, rin)
 		p.MergeStateStatus, p.ReviewDecision, p.Checks = "BLOCKED", c.decision, c.checks

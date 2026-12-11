@@ -3,7 +3,14 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { recipesSnapshot } from "./fixtures/blocks.ts";
 import { createFixtureHost, type FixtureOptions } from "./fixtures/host.ts";
 import { reviewKeys } from "./fixtures/keys.ts";
-import { live, noCheckout } from "./fixtures/live.ts";
+import {
+	closed,
+	conflicts,
+	draft,
+	live,
+	merged,
+	noCheckout,
+} from "./fixtures/live.ts";
 import {
 	heavySnapshot,
 	historySnapshot,
@@ -38,6 +45,18 @@ export const History = story({ snapshot: historySnapshot });
 export const Refused = story({
 	fail: "Pull request review thread line must be part of the diff",
 });
+
+// The PR was merged: the strip turns purple and says when, and into what.
+export const Merged = story({ live: merged });
+
+// The PR was closed without merging.
+export const Closed = story({ live: closed });
+
+// A draft: the state is outlined with dots, and CI sits under the title.
+export const Draft = story({ live: draft });
+
+// Open with merge conflicts: the pill's marks say so, and its tooltip why.
+export const Conflicts = story({ live: conflicts });
 
 // No server: an exported file.
 export const ReadOnly = story({ live: null, readOnly: true });

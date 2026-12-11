@@ -124,17 +124,29 @@ func GraphQL(ctx context.Context, query string, vars map[string]any, out any) er
 
 // Snapshot is the per-PR state the daemon pushes to pages over SSE. Info
 // (with the PR's stack) is not sent: pages read it from the PR's base, which
-// the daemon updates when it changes (see prs.Stores.Refresh).
+// the daemon updates when it changes (see prs.Stores.Refresh). State is GitHub's: OPEN, MERGED
+// or CLOSED; MergedAt and ClosedAt (RFC 3339) and MergeCommit are null until
+// it is merged or closed. Reviewers, CI, Merge and Blocked are where its
+// reviews, checks and merge stand, as the inbox's rows show them.
 type Snapshot struct {
-	Viewer          string   `json:"viewer"`
-	HeadOid         string   `json:"headOid"`
-	BaseRefName     string   `json:"baseRefName"`
-	BaseRefOid      string   `json:"baseRefOid"`
-	DiffHash        string   `json:"diffHash"`
-	ViewerReview    string   `json:"viewerReview"`
-	PendingReviewID string   `json:"pendingReviewId"`
-	Threads         []Thread `json:"threads"`
-	Info            Info     `json:"-"`
+	Viewer          string     `json:"viewer"`
+	HeadOid         string     `json:"headOid"`
+	BaseRefName     string     `json:"baseRefName"`
+	BaseRefOid      string     `json:"baseRefOid"`
+	DiffHash        string     `json:"diffHash"`
+	ViewerReview    string     `json:"viewerReview"`
+	PendingReviewID string     `json:"pendingReviewId"`
+	Threads         []Thread   `json:"threads"`
+	State           string     `json:"state"`
+	IsDraft         bool       `json:"isDraft"`
+	MergedAt        *string    `json:"mergedAt"`
+	ClosedAt        *string    `json:"closedAt"`
+	MergeCommit     *string    `json:"mergeCommit"`
+	Reviewers       []Reviewer `json:"reviewers"`
+	CI              string     `json:"ci"`
+	Merge           string     `json:"merge"`
+	Blocked         *Blocked   `json:"blocked"`
+	Info            Info       `json:"-"`
 }
 
 // Stack is the GitHub stack a PR is in (GitHub's PullRequestStack), null
@@ -334,9 +346,12 @@ type Author struct {
 	Login string `json:"login"`
 }
 
+// snapshotQuery reads the PR a second time as status, with the inbox's
+// fields, for where its reviews, checks and merge stand.
 var snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
+    status: pullRequest(number: $number) { ...inboxPR state mergedAt closedAt mergeCommit { oid } }
     pullRequest(number: $number) {
       id
       ` + infoSelection + `
@@ -357,7 +372,8 @@ var snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $afte
       }
     }
   }
-}`
+}
+` + inboxFields
 
 // commentsQuery reads the comments of one thread after the first page.
 const commentsQuery = `query($id: ID!, $after: String) {
@@ -394,6 +410,15 @@ type snapshotPage struct {
 		Login string `json:"login"`
 	} `json:"viewer"`
 	Repository struct {
+		Status *struct {
+			inboxNode
+			State       string  `json:"state"`
+			MergedAt    *string `json:"mergedAt"`
+			ClosedAt    *string `json:"closedAt"`
+			MergeCommit *struct {
+				Oid string `json:"oid"`
+			} `json:"mergeCommit"`
+		} `json:"status"`
 		PullRequest struct {
 			infoNode
 			ID                 string `json:"id"`
@@ -424,7 +449,7 @@ func FetchSnapshot(ctx context.Context, pr PR) (Snapshot, error) {
 }
 
 func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, string, map[string]any, any) error) (Snapshot, error) {
-	snap := Snapshot{Threads: []Thread{}}
+	snap := Snapshot{Threads: []Thread{}, Reviewers: []Reviewer{}}
 	vars := map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}
 	for {
 		var page snapshotPage
@@ -447,6 +472,22 @@ func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, str
 		snap.HeadOid = p.HeadRefOid
 		snap.BaseRefName = p.BaseRefName
 		snap.BaseRefOid = p.BaseRefOid
+		if st := page.Repository.Status; st != nil {
+			status, err := st.pr()
+			if err != nil {
+				return snap, err
+			}
+			snap.State, snap.IsDraft, snap.MergedAt, snap.ClosedAt = st.State, st.IsDraft, st.MergedAt, st.ClosedAt
+			if st.MergeCommit != nil {
+				if err := checkOids(st.MergeCommit.Oid); err != nil {
+					return snap, err
+				}
+				snap.MergeCommit = &st.MergeCommit.Oid
+			}
+			snap.Reviewers = status.Reviewers()
+			snap.CI = CI(status.Checks)
+			snap.Merge, snap.Blocked = status.Merge(snap.CI)
+		}
 		if p.ViewerLatestReview != nil {
 			snap.ViewerReview = p.ViewerLatestReview.State
 		}
