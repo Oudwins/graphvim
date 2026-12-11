@@ -7,6 +7,7 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -22,10 +23,12 @@ import (
 )
 
 // Harness starts the agent Command (its first element the program) with
-// Env (KEY=VALUE) added to the daemon's environment.
+// Env (KEY=VALUE) added to the daemon's environment, in Dir (empty: the
+// session's working directory).
 type Harness struct {
 	Command []string
 	Env     []string
+	Dir     string
 }
 
 // protocolVersion is the ACP version graphvim speaks.
@@ -112,12 +115,12 @@ type mcpServer struct {
 	Env     []envVar `json:"env"`
 }
 
-// Start runs the agent in o.Cwd and opens its session: o.Resume continued
+// Start runs the agent in h.Dir, else o.Cwd, and opens its session: o.Resume continued
 // with session/load when the agent can, else a new session. A model asked
 // for that the agent cannot switch to is logged, and the session keeps the
 // agent's default.
 func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(agents.Event)) (agents.Session, error) {
-	c, err := start(h.Command, h.Env, o.Cwd)
+	c, err := start(h.Command, h.Env, cmp.Or(h.Dir, o.Cwd))
 	if err != nil {
 		return nil, err
 	}
