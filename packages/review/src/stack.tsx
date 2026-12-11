@@ -1,34 +1,30 @@
-import type { Live, StackEntry } from "@graphvim/protocol";
+import type { SnapshotPr, StackEntry } from "@graphvim/protocol";
 import { keysOf } from "@graphvim/ui";
 import type { Engine } from "@graphvim/vim";
 import { For, Show } from "@solidjs/web";
 import type { Host } from "./host.ts";
 
-// The PR's place in its GitHub stack, from the live state: the stack, and
-// the index of the PR among its entries (base first). Undefined when the PR
-// is in no stack, or before the live state came.
-export const place = (live: Live | undefined, number: number) => {
-	const stack = live?.stack;
-	const at = stack?.entries.findIndex((entry) => entry.number === number);
+// The PR's place in its GitHub stack, as stored with the PR: the stack,
+// and the index of the PR among its entries (base first). Undefined when
+// the PR is in no stack.
+export const place = (pr: SnapshotPr) => {
+	const stack = pr.stack;
+	const at = stack?.entries.findIndex((entry) => entry.number === pr.number);
 	return stack && at !== undefined && at >= 0 ? { stack, at } : undefined;
 };
 
 // The PR `dir` places up the stack (1, towards its top) or down (-1,
 // towards its base), or why there is none.
-export const neighbour = (
-	live: Live | undefined,
-	number: number,
-	dir: 1 | -1,
-) => {
-	const p = place(live, number);
+export const neighbour = (pr: SnapshotPr, dir: 1 | -1) => {
+	const p = place(pr);
 	if (!p) return { why: "This PR is in no GitHub stack" };
 	const next = p.stack.entries[p.at + dir];
 	if (next) return { next };
 	return {
 		why:
 			dir > 0
-				? `#${number} is the top of its stack`
-				: `#${number} is the base of its stack, on ${p.stack.baseRefName}`,
+				? `#${pr.number} is the top of its stack`
+				: `#${pr.number} is the base of its stack, on ${p.stack.baseRefName}`,
 	};
 };
 
@@ -39,12 +35,8 @@ const key = (engine: Engine | undefined, command: string) => {
 
 // Next to the PR's number: its place in the stack, and links to the PRs
 // below and above it.
-export function StackLine(props: {
-	host: Host;
-	engine: Engine | undefined;
-	number: number;
-}) {
-	const p = () => place(props.host.live(), props.number);
+export function StackLine(props: { host: Host; engine: Engine | undefined }) {
+	const p = () => place(props.host.snapshot().pr);
 	const step = (entry: StackEntry | undefined, dir: 1 | -1, base: string) => {
 		const arrow = dir > 0 ? "↑" : "↓";
 		if (!entry)
@@ -124,8 +116,9 @@ const CHECKS: Record<StackEntry["checks"], { mark: string; tone: string }> = {
 // The whole stack beside the description, top first down to its base
 // branch: each PR's place, number, title, state and checks. A click opens
 // that PR.
-export function StackLadder(props: { host: Host; number: number }) {
-	const p = () => place(props.host.live(), props.number);
+export function StackLadder(props: { host: Host }) {
+	const p = () => place(props.host.snapshot().pr);
+	const number = () => props.host.snapshot().pr.number;
 	return (
 		<Show when={p()}>
 			{(p) => {
@@ -138,7 +131,7 @@ export function StackLadder(props: { host: Host; number: number }) {
 							<For each={[...p().stack.entries].reverse()}>
 								{(entry) => {
 									const s = state(entry);
-									const on = entry.number === props.number;
+									const on = entry.number === number();
 									return (
 										<li
 											class={{

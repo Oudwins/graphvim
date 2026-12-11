@@ -143,6 +143,8 @@ func DefaultRegistry() *Registry {
 	reg.Register("PrKey", "doc", reflect.TypeOf(paths.PR{}), nil)
 	reg.Register("Pr", "doc", reflect.TypeOf(doc.Pr{}), nil)
 	reg.Register("SnapshotPr", "doc", reflect.TypeOf(doc.SnapshotPr{}), nil)
+	reg.Register("Stack", "doc", reflect.TypeOf(github.Stack{}), nil)
+	reg.Register("StackEntry", "doc", reflect.TypeOf(github.StackEntry{}), stackEntrySchema)
 	reg.Register("Tab", "doc", reflect.TypeOf(doc.Tab{}), nil)
 	reg.Register("Doc", "doc", reflect.TypeOf(doc.Doc{}), nil)
 	reg.Register("Snapshot", "doc", reflect.TypeOf(doc.Snapshot{}), nil)
@@ -155,8 +157,6 @@ func DefaultRegistry() *Registry {
 
 	// Live review state from GitHub and the bodies of the routes that change it.
 	reg.Register("Live", "api", reflect.TypeOf(github.Snapshot{}), liveSchema)
-	reg.Register("Stack", "api", reflect.TypeOf(github.Stack{}), nil)
-	reg.Register("StackEntry", "api", reflect.TypeOf(github.StackEntry{}), stackEntrySchema)
 	reg.Register("Thread", "api", reflect.TypeOf(github.Thread{}), threadSchema)
 	reg.Register("ThreadComments", "api", reflect.TypeOf(github.ThreadComments{}), nil)
 	reg.Register("Comment", "api", reflect.TypeOf(github.Comment{}), commentSchema)

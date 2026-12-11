@@ -162,7 +162,7 @@ export function registerReviewCommands(
 
 	// ]s and [s: the page of the PR up or down the GitHub stack.
 	const stack = (dir: 1 | -1) => {
-		const step = neighbour(host.live(), host.snapshot().pr.number, dir);
+		const step = neighbour(host.snapshot().pr, dir);
 		if (step.next) return host.openPr?.(step.next.number);
 		flash(step.why);
 	};

@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -513,7 +514,7 @@ func (s *Stores) refresh(ctx context.Context, pr paths.PR, live github.Snapshot)
 		}
 		// Already built from GitHub for this head.
 	}
-	if infoOf(prev.Pr.SnapshotPr) == live.Info {
+	if reflect.DeepEqual(infoOf(prev.Pr.SnapshotPr), live.Info) {
 		return "", false, nil
 	}
 	setInfo(&prev.Pr.SnapshotPr, live.Info)
@@ -528,11 +529,11 @@ func (s *Stores) refresh(ctx context.Context, pr paths.PR, live github.Snapshot)
 // infoOf and setInfo read and write the part of a stored pr that
 // github.Info holds.
 func infoOf(p doc.SnapshotPr) github.Info {
-	return github.Info{Owner: p.Owner, Repo: p.Repo, URL: p.URL, Title: p.Title, BodyHTML: p.BodyHTML, Author: p.Author, HeadRefName: p.HeadRefName}
+	return github.Info{Owner: p.Owner, Repo: p.Repo, URL: p.URL, Title: p.Title, BodyHTML: p.BodyHTML, Author: p.Author, HeadRefName: p.HeadRefName, Stack: p.Stack}
 }
 
 func setInfo(p *doc.SnapshotPr, i github.Info) {
-	p.Owner, p.Repo, p.URL, p.Title, p.BodyHTML, p.Author, p.HeadRefName = i.Owner, i.Repo, i.URL, i.Title, i.BodyHTML, i.Author, i.HeadRefName
+	p.Owner, p.Repo, p.URL, p.Title, p.BodyHTML, p.Author, p.HeadRefName, p.Stack = i.Owner, i.Repo, i.URL, i.Title, i.BodyHTML, i.Author, i.HeadRefName, i.Stack
 }
 
 // newBase keys the base by pr and names the repository as GitHub spells
@@ -579,7 +580,7 @@ func (s *Stores) store(e *entry, pr paths.PR, base doc.Base) (doc.Base, Diff, er
 			// at most in what content leaves out, such as a hunk header's
 			// context text.
 			base.Files, base.Hunks = prev.Files, prev.Hunks
-			if base.Pr == prev.Pr {
+			if reflect.DeepEqual(base.Pr, prev.Pr) {
 				// The same base again: stored, so the index shows it was
 				// built now, but pages have it already and are not told.
 				if err := e.store.SetBase(base, false); err != nil {

@@ -13,7 +13,6 @@ export type Live = {
   viewerReview: "" | "PENDING" | "COMMENTED" | "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED";
   pendingReviewId: string;
   threads: Thread[];
-  stack: Stack | null;
 };
 
 export type Thread = {
@@ -44,23 +43,6 @@ export type Comment = {
 
 export type Author = {
   login: string;
-};
-
-export type Stack = {
-  number: number;
-  baseRefName: string;
-  size: number;
-  entries: StackEntry[];
-};
-
-export type StackEntry = {
-  position: number;
-  number: number;
-  title: string;
-  state: "OPEN" | "MERGED" | "CLOSED";
-  isDraft: boolean;
-  reviewDecision: "" | "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
-  checks: "" | "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED";
 };
 
 export type AddThreadInput = {

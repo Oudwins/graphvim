@@ -14,6 +14,7 @@ import (
 	"github.com/Oudwins/graphvim/apps/server/internal/catalog"
 	"github.com/Oudwins/graphvim/apps/server/internal/catalog/prose"
 	"github.com/Oudwins/graphvim/apps/server/internal/doc"
+	"github.com/Oudwins/graphvim/apps/server/internal/github"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 	"github.com/Oudwins/graphvim/apps/server/internal/prs"
 	"github.com/Oudwins/graphvim/apps/server/internal/prs/prstest"
@@ -108,6 +109,22 @@ func TestRefreshInfo(t *testing.T) {
 	}
 	if strings.Join(announced, ",") != "unchanged:Spell it" {
 		t.Fatalf("announced %v", announced)
+	}
+	// The stack moving on (a PR of it reviewed or checked) is stored too.
+	l.Info.Stack = &github.Stack{Number: 4, BaseRefName: "main", Size: 1, Entries: []github.StackEntry{{Position: 1, Number: prstest.PR.Number, Checks: "PENDING"}}}
+	if diff, ok, err := s.Refresh(ctx, prstest.PR, l); !ok || err != nil || diff != prs.DiffUnchanged {
+		t.Fatalf("new stack: %q ok %v err %v", diff, ok, err)
+	}
+	l.Info.Stack = &github.Stack{Number: 4, BaseRefName: "main", Size: 1, Entries: []github.StackEntry{{Position: 1, Number: prstest.PR.Number, Checks: "SUCCESS"}}}
+	if diff, ok, err := s.Refresh(ctx, prstest.PR, l); !ok || err != nil || diff != prs.DiffUnchanged {
+		t.Fatalf("stack checks: %q ok %v err %v", diff, ok, err)
+	}
+	if b, _ := store.Base(); b.Pr.Stack == nil || b.Pr.Stack.Entries[0].Checks != "SUCCESS" {
+		t.Fatalf("stored stack = %+v", b.Pr.Stack)
+	}
+	l.Info.Stack = &github.Stack{Number: 4, BaseRefName: "main", Size: 1, Entries: []github.StackEntry{{Position: 1, Number: prstest.PR.Number, Checks: "SUCCESS"}}}
+	if _, ok, err := s.Refresh(ctx, prstest.PR, l); ok || err != nil {
+		t.Fatalf("same stack: ok %v err %v", ok, err)
 	}
 }
 

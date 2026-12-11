@@ -56,7 +56,25 @@ export type Pr = {
   diffHash?: string;
   additions: number;
   deletions: number;
+  stack?: Stack;
   repoDir: string;
+};
+
+export type Stack = {
+  number: number;
+  baseRefName: string;
+  size: number;
+  entries: StackEntry[];
+};
+
+export type StackEntry = {
+  position: number;
+  number: number;
+  title: string;
+  state: "OPEN" | "MERGED" | "CLOSED";
+  isDraft: boolean;
+  reviewDecision: "" | "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+  checks: "" | "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED";
 };
 
 export type SnapshotPr = {
@@ -77,6 +95,7 @@ export type SnapshotPr = {
   diffHash?: string;
   additions: number;
   deletions: number;
+  stack?: Stack;
 };
 
 export type Tab = {

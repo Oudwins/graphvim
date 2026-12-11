@@ -116,7 +116,6 @@ const live: Live = {
 	diffHash: "hash",
 	viewerReview: "",
 	pendingReviewId: "",
-	stack: null,
 	threads: [
 		{
 			id: "t1",
@@ -1202,21 +1201,19 @@ describe("a GitHub stack", () => {
 		checks: "SUCCESS",
 		...rest,
 	});
-	const stacked: Live = {
-		...live,
-		stack: {
-			number: 4,
-			baseRefName: "main",
-			size: 3,
-			entries: [
-				entry(1, 6, { state: "MERGED", reviewDecision: "APPROVED" }),
-				entry(2, 7, { reviewDecision: "CHANGES_REQUESTED", checks: "FAILURE" }),
-				entry(3, 8, { isDraft: true, checks: "" }),
-			],
-		},
+	const stack = {
+		number: 4,
+		baseRefName: "main",
+		size: 3,
+		entries: [
+			entry(1, 6, { state: "MERGED", reviewDecision: "APPROVED" }),
+			entry(2, 7, { reviewDecision: "CHANGES_REQUESTED", checks: "FAILURE" }),
+			entry(3, 8, { isDraft: true, checks: "" }),
+		],
 	};
+	const stacked: Snapshot = { ...snapshot, pr: { ...snapshot.pr, stack } };
 	const withDescription: Snapshot = {
-		...snapshot,
+		...stacked,
 		tabs: [
 			{
 				id: "description",
@@ -1231,9 +1228,12 @@ describe("a GitHub stack", () => {
 	const flat = (el: Element | null | undefined) =>
 		el?.textContent?.replace(/\s+/g, " ").trim();
 
-	it("shows the PR's place next to its number, with the PRs below and above it", async () => {
+	it("shows the PR's place next to its number, with the PRs below and above it, before the live state comes", async () => {
 		const openPr = vi.fn();
-		const { root } = mount({}, { live: () => stacked, openPr });
+		const { root } = mount(
+			{},
+			{ snapshot: () => stacked, live: () => undefined, openPr },
+		);
 		await settle();
 		expect(flat(root.querySelector(".gv-header .gv-stack"))).toBe(
 			"2/3 ↓#6 ↑#8",
@@ -1246,7 +1246,7 @@ describe("a GitHub stack", () => {
 
 	it("goes up with ]s and Ctrl-k, down with [s and Ctrl-j, and says when there is no PR there", async () => {
 		const openPr = vi.fn();
-		mount({}, { live: () => stacked, openPr });
+		mount({}, { snapshot: () => stacked, openPr });
 		await settle();
 		await press("]", "s");
 		expect(openPr).toHaveBeenLastCalledWith(8);
@@ -1258,15 +1258,14 @@ describe("a GitHub stack", () => {
 		expect(openPr).toHaveBeenLastCalledWith(6);
 		expect(document.querySelector(".gv-palette")).toBeNull();
 		for (const fn of cleanups.splice(0)) fn();
-		const top: Live = {
-			...stacked,
-			stack: stacked.stack && {
-				...stacked.stack,
-				entries: stacked.stack.entries.slice(0, 2),
-				size: 2,
+		const top: Snapshot = {
+			...snapshot,
+			pr: {
+				...snapshot.pr,
+				stack: { ...stack, entries: stack.entries.slice(0, 2), size: 2 },
 			},
 		};
-		const { root } = mount({}, { live: () => top, openPr });
+		const { root } = mount({}, { snapshot: () => top, openPr });
 		await settle();
 		await press("]", "s");
 		expect(message(root)).toBe("#7 is the top of its stack");
@@ -1286,10 +1285,7 @@ describe("a GitHub stack", () => {
 
 	it("lists the whole stack beside the description, top first, and opens a PR clicked", async () => {
 		const openPr = vi.fn();
-		const { root } = mount(
-			{},
-			{ snapshot: () => withDescription, live: () => stacked, openPr },
-		);
+		const { root } = mount({}, { snapshot: () => withDescription, openPr });
 		await settle();
 		const rungs = [...root.querySelectorAll(".gv-ladder li")];
 		expect(
@@ -1312,7 +1308,7 @@ describe("a GitHub stack", () => {
 	});
 
 	it("has no ]s or [s, and no links, where no other PR's page opens", async () => {
-		const { root } = mount({}, { live: () => stacked });
+		const { root } = mount({}, { snapshot: () => stacked });
 		await settle();
 		expect(root.querySelector(".gv-stack button")).toBeNull();
 		expect(flat(root.querySelector(".gv-stack"))).toBe("2/3 ↓#6 ↑#8");
