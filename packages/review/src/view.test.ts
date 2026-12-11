@@ -19,6 +19,13 @@ const pr = (generation: string) => ({
 		mergeBaseOid: "",
 		additions: 0,
 		deletions: 0,
+		status: {
+			state: "OPEN" as const,
+			isDraft: false,
+			reviewers: [],
+			ci: "passed" as const,
+			merge: "ready" as const,
+		},
 	},
 });
 

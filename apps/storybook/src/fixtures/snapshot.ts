@@ -1,4 +1,5 @@
 import type { Block, Hunk, Line, Snapshot, Tab } from "@graphvim/protocol";
+import { prStatus } from "./live.ts";
 
 // A hunk from unified-diff body lines (" ", "+" or "-" then the text), with
 // the line numbers counted from where each side starts. Git's "\ No newline
@@ -221,6 +222,7 @@ export const snapshot: Snapshot = {
 		diffHash: "sha256:5f0c",
 		additions: 41,
 		deletions: 18,
+		status: prStatus,
 	},
 	files: [
 		{

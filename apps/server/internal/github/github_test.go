@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -20,9 +21,9 @@ import (
 // $GV_FAKE_GH_FAIL_STDOUT or $GV_FAKE_GH_FAIL_STDERR set it prints them and
 // fails, whatever it was asked. The metadata's refs and line counts are
 // $GV_FAKE_GH_REFS when set, else refsJSON; the snapshot's head is
-// $GV_FAKE_GH_HEAD and its base branch $GV_FAKE_GH_BRANCH when set, and it is
-// open and ready to merge; the PR's
-// Info (snapshot and metadata) is $GV_FAKE_GH_INFO when set, else infoJSON.
+// $GV_FAKE_GH_HEAD and its base branch $GV_FAKE_GH_BRANCH when set; the PR's
+// Info (snapshot and metadata) is $GV_FAKE_GH_INFO when set, else infoJSON,
+// and it is open and ready to merge.
 // The inbox's searches answer $GV_FAKE_GH_INBOX when set, else no PRs, and
 // its reads of PRs by id each id's node in $GV_FAKE_GH_NODES (a JSON object
 // of id to node), null for an id it lacks.
@@ -41,6 +42,7 @@ func TestFakeGH(t *testing.T) {
 	f.Write(append(in, '\n'))
 	f.Close()
 	info := or(os.Getenv("GV_FAKE_GH_INFO"), infoJSON)
+	status := fmt.Sprintf(`{%s,"number":1,"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}`, info)
 	switch {
 	case strings.Contains(string(in), "search("):
 		fmt.Print(or(os.Getenv("GV_FAKE_GH_INBOX"), `{"data":{"viewer":{"login":"me"},"authored":{"pageInfo":{"hasNextPage":false},"nodes":[]},"requested":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviewed":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}`))
@@ -60,9 +62,9 @@ func TestFakeGH(t *testing.T) {
 		out, _ := json.Marshal(map[string]any{"data": map[string]any{"nodes": nodes}})
 		fmt.Print(string(out))
 	case strings.Contains(string(in), "reviewThreads("):
-		fmt.Printf(`{"data":{"viewer":{"login":"me"},"repository":{"status":{%s,"number":1,"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"},"pullRequest":{%s,"id":"PR_1","headRefOid":%q,"baseRefName":%q,"baseRefOid":%q,"reviews":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`, info, info, or(os.Getenv("GV_FAKE_GH_HEAD"), head), or(os.Getenv("GV_FAKE_GH_BRANCH"), "release"), base)
+		fmt.Printf(`{"data":{"viewer":{"login":"me"},"repository":{"status":%s,"pullRequest":{%s,"id":"PR_1","headRefOid":%q,"baseRefName":%q,"baseRefOid":%q,"reviews":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`, status, info, or(os.Getenv("GV_FAKE_GH_HEAD"), head), or(os.Getenv("GV_FAKE_GH_BRANCH"), "release"), base)
 	case strings.Contains(string(in), infoSelection):
-		fmt.Printf(`{"data":{"repository":{"pullRequest":{%s,%s}}}}`, info, or(os.Getenv("GV_FAKE_GH_REFS"), refsJSON))
+		fmt.Printf(`{"data":{"repository":{"status":%s,"pullRequest":{%s,%s}}}}`, status, info, or(os.Getenv("GV_FAKE_GH_REFS"), refsJSON))
 	case strings.Contains(string(in), "reviews(states: PENDING"):
 		nodes := "[]"
 		if id := os.Getenv("GV_FAKE_GH_PENDING"); id != "" {
@@ -124,6 +126,9 @@ var (
 // infoJSON is the fake's Info fields of a pullRequest.
 const infoJSON = `"url":"https://github.com/O/R/pull/1","title":"T","bodyHTML":"<p>b</p>","headRefName":"x","author":{"login":"a"},"repository":{"owner":{"login":"O"},"name":"R"}`
 
+// statusJSON is the PR read again as status: open and ready to merge.
+const statusJSON = `{` + infoJSON + `,"number":1,"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}`
+
 // refsJSON is the fake's metadata fields of a pullRequest besides Info.
 var refsJSON = refs(head, base, "main") + `,"additions":1,"deletions":2`
 
@@ -175,16 +180,17 @@ func TestFetchSnapshotReadsBaseBranch(t *testing.T) {
 }
 
 // The snapshot and the metadata read the same Info, the page's view of
-// what GitHub can change without a commit.
+// what GitHub can change without a commit, its status included.
 func TestInfo(t *testing.T) {
 	requests := fakeGH(t, "", "")
-	want := Info{Owner: "O", Repo: "R", URL: "https://github.com/O/R/pull/1", Title: "T", BodyHTML: "<p>b</p>", Author: "a", HeadRefName: "x"}
+	want := Info{Owner: "O", Repo: "R", URL: "https://github.com/O/R/pull/1", Title: "T", BodyHTML: "<p>b</p>", Author: "a", HeadRefName: "x",
+		Status: Status{State: "OPEN", Reviewers: []Reviewer{}, CI: CINone, Merge: MergeReady}}
 	snap, err := FetchSnapshot(context.Background(), pr)
-	if err != nil || snap.Info != want {
+	if err != nil || !reflect.DeepEqual(snap.Info, want) {
 		t.Fatalf("snapshot info = %+v, %v", snap.Info, err)
 	}
 	meta, err := FetchMetadata(context.Background(), pr)
-	if err != nil || meta.Info != want || meta.BaseRefName != "main" || meta.BaseRefOid != base || meta.HeadRefOid != head || meta.Additions != 1 || meta.Deletions != 2 {
+	if err != nil || !reflect.DeepEqual(meta.Info, want) || meta.BaseRefName != "main" || meta.BaseRefOid != base || meta.HeadRefOid != head || meta.Additions != 1 || meta.Deletions != 2 {
 		t.Fatalf("metadata = %+v, %v", meta, err)
 	}
 	// The snapshot's query, then the metadata's: one gh call reads all of it.
@@ -237,7 +243,7 @@ func TestFetchSnapshotPagesComments(t *testing.T) {
 	answer := func(out any, body string) error { return json.Unmarshal([]byte(body), out) }
 	gql := func(_ context.Context, query string, vars map[string]any, out any) error {
 		if strings.Contains(query, "reviewThreads(") {
-			return answer(out, `{"viewer":{"login":"me"},"repository":{"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","reviews":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[
+			return answer(out, `{"viewer":{"login":"me"},"repository":{"status":`+statusJSON+`,"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","reviews":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[
 				{"id":"T1","path":"a.go","comments":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"id":"1"}]}},
 				{"id":"T2","path":"b.go","comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"9"}]}}]}}}}`)
 		}
@@ -278,7 +284,7 @@ func TestFetchSnapshotReadsStack(t *testing.T) {
 		if !strings.Contains(query, "stack { number baseRefName size entries(") {
 			t.Fatalf("query reads no stack: %s", query)
 		}
-		return json.Unmarshal([]byte(`{"viewer":{"login":"me"},"repository":{"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","stack":`+stack+`,"reviews":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`), out)
+		return json.Unmarshal([]byte(`{"viewer":{"login":"me"},"repository":{"status":`+statusJSON+`,"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","stack":`+stack+`,"reviews":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`), out)
 	}
 	snap, err := fetchSnapshot(context.Background(), pr, gql)
 	if err != nil || snap.Info.Stack != nil {
@@ -303,9 +309,9 @@ func TestFetchSnapshotReadsStack(t *testing.T) {
 	}
 }
 
-// The snapshot carries the PR's state and where its reviews, checks and
-// merge stand, worked out as the inbox's rows work them out; a merge
-// commit that is not an object id is rejected.
+// The snapshot's Info carries the PR's status: its state and where its
+// reviews, checks and merge stand, worked out as the inbox's rows work them
+// out; a merge commit that is not an object id is rejected.
 func TestFetchSnapshotReadsStatus(t *testing.T) {
 	status := `{` + infoJSON + `,"number":1,"isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"CHANGES_REQUESTED",
 		"reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"Team","slug":"web","name":"Web","organization":{"login":"O"}}}]},
@@ -324,12 +330,13 @@ func TestFetchSnapshotReadsStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.State != "MERGED" || *snap.MergedAt != "2026-12-09T10:00:00Z" || *snap.MergeCommit != head || snap.CI != CIRunning || snap.Merge != MergeBlocked || snap.Blocked.Reason != BlockedChangesRequested {
-		t.Fatalf("snapshot = %+v", snap)
+	st := snap.Info.Status
+	if st.State != "MERGED" || *st.MergedAt != "2026-12-09T10:00:00Z" || *st.MergeCommit != head || st.CI != CIRunning || st.Merge != MergeBlocked || st.Blocked.Reason != BlockedChangesRequested {
+		t.Fatalf("status = %+v", st)
 	}
 	want := []Reviewer{{Kind: "user", Login: "anna", State: ReviewChangesRequested}, {Kind: "team", Login: "O/web", Name: "Web", State: ReviewRequested}}
-	if fmt.Sprint(snap.Reviewers) != fmt.Sprint(want) {
-		t.Fatalf("reviewers\n%+v\nwant\n%+v", snap.Reviewers, want)
+	if fmt.Sprint(st.Reviewers) != fmt.Sprint(want) {
+		t.Fatalf("reviewers\n%+v\nwant\n%+v", st.Reviewers, want)
 	}
 	oid = "HEAD"
 	if _, err := fetchSnapshot(context.Background(), pr, gql); err == nil || !strings.Contains(err.Error(), "not a full hex object id") {
@@ -346,7 +353,7 @@ func TestRejectsMalformedNodeIDs(t *testing.T) {
 		{"comment", `[]`, `[{"id":"T1","comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"C1?x=1"}]}}]`},
 	} {
 		gql := func(_ context.Context, _ string, _ map[string]any, out any) error {
-			return json.Unmarshal([]byte(`{"repository":{"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","reviews":{"nodes":`+c.reviews+`},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":`+c.threads+`}}}}`), out)
+			return json.Unmarshal([]byte(`{"repository":{"status":`+statusJSON+`,"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","reviews":{"nodes":`+c.reviews+`},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":`+c.threads+`}}}}`), out)
 		}
 		if _, err := fetchSnapshot(context.Background(), pr, gql); err == nil || !strings.Contains(err.Error(), "not a node id") {
 			t.Fatalf("%s: %v", c.name, err)

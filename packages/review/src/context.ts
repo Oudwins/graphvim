@@ -18,7 +18,7 @@ import type { BlockProps, BlockViews } from "./blocks/types.ts";
 import { sourceKey } from "./code/slice.ts";
 import { fileRules } from "./files.ts";
 import type { Host } from "./host.ts";
-import { applyOutbox, mergeEntries } from "./outbox.ts";
+import { applyOutbox, applyReviews, mergeEntries } from "./outbox.ts";
 import { visibleTabs } from "./state.ts";
 import { anchorKey, anchorThreads, isCollapsed } from "./threads/logic.ts";
 
@@ -63,6 +63,15 @@ export function createReviewState(host: Host, views: BlockViews) {
 	);
 	// What the page shows: GitHub's live state with the writes not in it yet.
 	const live = createMemo(() => applyOutbox(host.live(), entries()));
+	// The PR's reviewers, from its status, with the viewer's reviews not in
+	// it yet.
+	const reviewers = createMemo(() =>
+		applyReviews(
+			host.snapshot().pr.status.reviewers,
+			host.live()?.viewer,
+			entries(),
+		),
+	);
 	const anchored = createMemo(() =>
 		anchorThreads(live()?.threads ?? [], docHunks()),
 	);
@@ -134,6 +143,7 @@ export function createReviewState(host: Host, views: BlockViews) {
 		thread: (id: string) => live()?.threads.find((t) => t.id === id),
 
 		live,
+		reviewers,
 		// The PR's writes to GitHub that failed: rolled back, with GitHub's
 		// message, until dismissed or sent again.
 		failed: () => entries().filter((entry) => entry.state === "failed"),

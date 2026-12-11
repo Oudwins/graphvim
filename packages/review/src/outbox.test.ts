@@ -3,10 +3,11 @@ import type {
 	Live,
 	OutboxEntry,
 	OutboxWrite,
+	Reviewer,
 	Thread,
 } from "@graphvim/protocol";
 import { describe, expect, it } from "vitest";
-import { applyOutbox, isQueued, mergeEntries } from "./outbox.ts";
+import { applyOutbox, applyReviews, isQueued, mergeEntries } from "./outbox.ts";
 
 const comment = (id: string, login: string, state: Comment["state"]) => ({
 	id,
@@ -38,15 +39,6 @@ const live: Live = {
 	diffHash: "h",
 	viewerReview: "PENDING",
 	pendingReviewId: "PRR_1",
-	state: "OPEN",
-	isDraft: false,
-	mergedAt: null,
-	closedAt: null,
-	mergeCommit: null,
-	reviewers: [],
-	ci: "passed",
-	merge: "ready",
-	blocked: null,
 	threads: [
 		thread("T1", [
 			comment("C1", "kai", "SUBMITTED"),
@@ -126,25 +118,34 @@ describe("applyOutbox", () => {
 	it("shows the viewer's review among the reviewers at once", () => {
 		const review = (
 			event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT",
-			over: Partial<Live>,
+			reviewers: Reviewer[],
+			state: OutboxEntry["state"] = "pending",
 		) =>
-			applyOutbox({ ...live, ...over }, [
-				entry("w1", { kind: "review", event, body: "" }),
-			])?.reviewers;
+			applyReviews(reviewers, live.viewer, [
+				entry("w1", { kind: "review", event, body: "" }, state),
+			]);
 		const kai = { kind: "user", login: "kai", state: "approved" } as const;
 		const rin = { kind: "user", login: "rin", state: "requested" } as const;
-		expect(review("APPROVE", { reviewers: [rin, kai] })).toEqual([
+		expect(review("APPROVE", [rin, kai])).toEqual([
 			{ ...rin, state: "approved" },
 			kai,
 		]);
-		expect(review("REQUEST_CHANGES", { reviewers: [kai] })).toEqual([
+		expect(review("REQUEST_CHANGES", [kai])).toEqual([
 			kai,
 			{ kind: "user", login: "rin", state: "changes_requested" },
 		]);
 		// A comment leaves a standing approval standing.
+		expect(review("COMMENT", [{ ...rin, state: "approved" }])).toEqual([
+			{ ...rin, state: "approved" },
+		]);
+		// A failed review is rolled back; before the viewer is known, the
+		// reviewers are GitHub's.
+		expect(review("APPROVE", [rin], "failed")).toEqual([rin]);
 		expect(
-			review("COMMENT", { reviewers: [{ ...rin, state: "approved" }] }),
-		).toEqual([{ ...rin, state: "approved" }]);
+			applyReviews([rin], undefined, [
+				entry("w1", { kind: "review", event: "APPROVE", body: "" }),
+			]),
+		).toEqual([rin]);
 	});
 
 	it("rolls back a failed write", () => {

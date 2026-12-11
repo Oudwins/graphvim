@@ -9,14 +9,14 @@ import {
 	reviewerShort,
 	reviewerTip,
 } from "@graphvim/inbox";
-import type { Live } from "@graphvim/protocol";
+import type { Reviewer, SnapshotPr, Status } from "@graphvim/protocol";
 import { For, type JSX, Show } from "@solidjs/web";
 
 // The PR's state as the header names it: GitHub's, with a draft apart.
-export const prState = (live: Live) => {
-	if (live.state === "MERGED") return "merged";
-	if (live.state === "CLOSED") return "closed";
-	return live.isDraft ? "draft" : "open";
+export const prState = (status: Status) => {
+	if (status.state === "MERGED") return "merged";
+	if (status.state === "CLOSED") return "closed";
+	return status.isDraft ? "draft" : "open";
 };
 
 // GitHub's octicons for each state.
@@ -31,7 +31,7 @@ const ICONS = {
 };
 
 // How long ago a merge or close was: "2d ago", "just now".
-const since = (at: string | null) => {
+const since = (at: string | undefined) => {
 	const short = at ? ago(at, Date.now()) : "";
 	if (!short) return "";
 	return short === "now" ? "just now" : `${short} ago`;
@@ -39,49 +39,53 @@ const since = (at: string | null) => {
 
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
 
-const ciLine = (live: Live) =>
-	`${CI[live.ci].mark} ${sentence(CI[live.ci].text)}`;
+const ciLine = (status: Status) =>
+	`${CI[status.ci].mark} ${sentence(CI[status.ci].text)}`;
 
 // The state pill's words and its tooltip, which spells out its marks.
-const pill = (live: Live) => {
-	const state = prState(live);
+const pill = (pr: SnapshotPr) => {
+	const { status } = pr;
+	const state = prState(status);
 	if (state === "merged") {
-		const sha = live.mergeCommit ? ` as ${live.mergeCommit.slice(0, 7)}` : "";
+		const sha = status.mergeCommit
+			? ` as ${status.mergeCommit.slice(0, 7)}`
+			: "";
 		return {
-			text: ["merged", since(live.mergedAt)].filter(Boolean).join(" · "),
-			tip: `Merged into ${live.baseRefName} ${since(live.mergedAt)}${sha}`,
+			text: ["merged", since(status.mergedAt)].filter(Boolean).join(" · "),
+			tip: `Merged into ${pr.baseRefName} ${since(status.mergedAt)}${sha}`,
 		};
 	}
 	if (state === "closed")
 		return {
-			text: ["closed", since(live.closedAt)].filter(Boolean).join(" · "),
-			tip: `Closed without merging ${since(live.closedAt)}`,
+			text: ["closed", since(status.closedAt)].filter(Boolean).join(" · "),
+			tip: `Closed without merging ${since(status.closedAt)}`,
 		};
 	if (state === "draft")
 		return {
 			text: "draft",
-			tip: `Draft: not ready for review\n${ciLine(live)}`,
+			tip: `Draft: not ready for review\n${ciLine(status)}`,
 		};
 	return {
 		text: "open",
-		tip: `Open\n${ciLine(live)}\n${MERGE[live.merge].mark} ${mergeTip(live)}`,
+		tip: `Open\n${ciLine(status)}\n${MERGE[status.merge].mark} ${mergeTip({ ...status, blocked: status.blocked ?? null, baseRefName: pr.baseRefName })}`,
 	};
 };
 
 // The state at the start of the header's strip. An open PR's pill holds the
 // inbox's CI and merge marks; its tooltip says what they mean.
-export function StatePill(props: { live: Live }) {
-	const state = () => prState(props.live);
+export function StatePill(props: { pr: SnapshotPr }) {
+	const status = () => props.pr.status;
+	const state = () => prState(status());
 	return (
-		<span class="gv-state" data-state={state()} data-tip={pill(props.live).tip}>
+		<span class="gv-state" data-state={state()} data-tip={pill(props.pr).tip}>
 			<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
 				<path d={ICONS[state()]} />
 			</svg>
-			{pill(props.live).text}
+			{pill(props.pr).text}
 			<Show when={state() === "open"}>
 				<span class="gv-marks">
-					<span data-ci={props.live.ci}>{CI[props.live.ci].mark}</span>
-					<span data-m={props.live.merge}>{MERGE[props.live.merge].mark}</span>
+					<span data-ci={status().ci}>{CI[status().ci].mark}</span>
+					<span data-m={status().merge}>{MERGE[status().merge].mark}</span>
 				</span>
 			</Show>
 		</span>
@@ -89,8 +93,10 @@ export function StatePill(props: { live: Live }) {
 }
 
 // The viewer among the PR's reviewers, if they are one.
-export const viewerReviewer = (live: Live) =>
-	live.reviewers.find((r) => r.kind === "user" && r.login === live.viewer);
+export const viewerReviewer = (
+	reviewers: Reviewer[],
+	viewer: string | undefined,
+) => reviewers.find((r) => r.kind === "user" && r.login === viewer);
 
 // How many characters of reviewers the header shows before "+N".
 const REVIEWERS_WIDTH = 48;
@@ -99,20 +105,26 @@ const REVIEWERS_WIDTH = 48;
 // (+approved, !changes requested, ~commented, ?requested; the viewer is
 // "me", first), `approve` right after the viewer's own mark (first when they
 // are not a reviewer), then CI on a draft, whose pill has no marks.
-export function Signals(props: { live: Live; approve: () => JSX.Element }) {
-	const viewer = () => ({ login: props.live.viewer });
+export function Signals(props: {
+	status: Status;
+	reviewers: Reviewer[];
+	viewer: string | undefined;
+	approve: () => JSX.Element;
+}) {
+	const viewer = () => ({ login: props.viewer ?? "" });
+	const me = () => viewerReviewer(props.reviewers, props.viewer);
 	// The viewer first, so their mark and Approve never fall off the row.
 	const ordered = () => {
-		const me = viewerReviewer(props.live);
-		return me
-			? [me, ...props.live.reviewers.filter((r) => r !== me)]
-			: props.live.reviewers;
+		const mine = me();
+		return mine
+			? [mine, ...props.reviewers.filter((r) => r !== mine)]
+			: props.reviewers;
 	};
 	const fit = () => fitReviewers(ordered(), viewer(), REVIEWERS_WIDTH);
 	return (
 		<div class="gv-signals">
 			<span class="gv-reviewers">
-				<Show when={!viewerReviewer(props.live)}>{props.approve()}</Show>
+				<Show when={!me()}>{props.approve()}</Show>
 				<For each={fit().shown}>
 					{(reviewer, i) => (
 						<>
@@ -123,9 +135,7 @@ export function Signals(props: { live: Live; approve: () => JSX.Element }) {
 								{REVIEW[reviewer.state].mark}
 								{reviewerShort(reviewer, viewer())}
 							</span>
-							<Show when={i() === 0 && viewerReviewer(props.live)}>
-								{props.approve()}
-							</Show>
+							<Show when={i() === 0 && me()}>{props.approve()}</Show>
 						</>
 					)}
 				</For>
@@ -136,17 +146,17 @@ export function Signals(props: { live: Live; approve: () => JSX.Element }) {
 						</span>
 					)}
 				</Show>
-				<Show when={!props.live.reviewers.length}>
+				<Show when={!props.reviewers.length}>
 					<span class="gv-no-reviewers">no reviewers</span>
 				</Show>
 			</span>
-			<Show when={prState(props.live) === "draft"}>
+			<Show when={prState(props.status) === "draft"}>
 				<span class="gv-dot" aria-hidden="true">
 					·
 				</span>
-				<span data-ci={props.live.ci} data-tip={CI[props.live.ci].text}>
-					{CI[props.live.ci].mark}{" "}
-					{CI[props.live.ci].text.replace("checks ", "")}
+				<span data-ci={props.status.ci} data-tip={CI[props.status.ci].text}>
+					{CI[props.status.ci].mark}{" "}
+					{CI[props.status.ci].text.replace("checks ", "")}
 				</span>
 			</Show>
 		</div>

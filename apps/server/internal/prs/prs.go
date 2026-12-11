@@ -529,11 +529,11 @@ func (s *Stores) refresh(ctx context.Context, pr paths.PR, live github.Snapshot)
 // infoOf and setInfo read and write the part of a stored pr that
 // github.Info holds.
 func infoOf(p doc.SnapshotPr) github.Info {
-	return github.Info{Owner: p.Owner, Repo: p.Repo, URL: p.URL, Title: p.Title, BodyHTML: p.BodyHTML, Author: p.Author, HeadRefName: p.HeadRefName, Stack: p.Stack}
+	return github.Info{Owner: p.Owner, Repo: p.Repo, URL: p.URL, Title: p.Title, BodyHTML: p.BodyHTML, Author: p.Author, HeadRefName: p.HeadRefName, Stack: p.Stack, Status: p.Status}
 }
 
 func setInfo(p *doc.SnapshotPr, i github.Info) {
-	p.Owner, p.Repo, p.URL, p.Title, p.BodyHTML, p.Author, p.HeadRefName, p.Stack = i.Owner, i.Repo, i.URL, i.Title, i.BodyHTML, i.Author, i.HeadRefName, i.Stack
+	p.Owner, p.Repo, p.URL, p.Title, p.BodyHTML, p.Author, p.HeadRefName, p.Stack, p.Status = i.Owner, i.Repo, i.URL, i.Title, i.BodyHTML, i.Author, i.HeadRefName, i.Stack, i.Status
 }
 
 // newBase keys the base by pr and names the repository as GitHub spells

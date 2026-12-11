@@ -17,6 +17,13 @@ export const snapshot: Snapshot = {
 		mergeBaseOid: "base",
 		additions: 1,
 		deletions: 1,
+		status: {
+			state: "OPEN",
+			isDraft: false,
+			reviewers: [],
+			ci: "passed",
+			merge: "ready",
+		},
 	},
 	files: [
 		{
