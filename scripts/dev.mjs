@@ -2,8 +2,9 @@
 // one exiting, stops both. Each runs in its own process group so `go run`
 // and the daemon it starts stop together.
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const children = [
 	spawn("go", ["run", ".", "serve"], {
 		cwd: `${root}apps/server`,
@@ -31,6 +32,12 @@ const stop = (code) => {
 	}
 };
 
-for (const child of children) child.on("exit", (code) => stop(code ?? 1));
+for (const child of children) {
+	child.on("exit", (code) => stop(code ?? 1));
+	child.on("error", (error) => {
+		console.error(error.message);
+		stop(1);
+	});
+}
 process.on("SIGINT", () => stop(0));
 process.on("SIGTERM", () => stop(0));
