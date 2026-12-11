@@ -259,6 +259,8 @@ func TestDocEventOnWrite(t *testing.T) {
 
 func TestDocWithoutPrepare(t *testing.T) {
 	e := newEnv(t)
+	// The PR's stack comes with its first document, before any live snapshot.
+	e.fix.GitHub.Meta.Stack = &github.Stack{Number: 3, BaseRefName: "main", Size: 2, Entries: []github.StackEntry{{Position: 1, Number: 6, State: "MERGED"}, {Position: 2, Number: 7, State: "OPEN"}}}
 	code, body := e.do(t, "GET", pr+"/doc", "")
 	var snap doc.Snapshot
 	if code != 200 || json.Unmarshal([]byte(body), &snap) != nil {
@@ -266,6 +268,9 @@ func TestDocWithoutPrepare(t *testing.T) {
 	}
 	if len(snap.Tabs) != 2 || snap.Tabs[0].ID != "description" || snap.Tabs[1].ID != "review" || len(snap.Hunks) != 1 || snap.Pr.HeadOid != e.fix.Head || snap.Stale {
 		t.Fatalf("snapshot = %s", body)
+	}
+	if s := snap.Pr.Stack; s == nil || s.Number != 3 || len(s.Entries) != 2 || s.Entries[1].Number != 7 {
+		t.Fatalf("stack = %+v", s)
 	}
 	if strings.Contains(body, "repoDir") {
 		t.Fatalf("repoDir leaked: %s", body)
