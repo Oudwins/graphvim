@@ -321,8 +321,10 @@ func (s *Stores) prepare(ctx context.Context, e *entry, pr paths.PR, repoDir str
 // metadata and GitHub's diff, with no checkout (RepoDir and MergeBaseOid stay
 // empty, so excerpts cannot be read until Provision built it again through
 // one). A base that exists, or that a prepare running meanwhile stores, is
-// left as it is. Either way the PR is queued for Provision, ahead of the
-// PRs the inbox listed (see provisionLater). Fails when GitHub refuses the diff.
+// left as it is, except that one stored with no status (from before Info
+// had one) gets GitHub's Info, as the page cannot show it without.
+// Either way the PR is queued for Provision, ahead of the PRs the inbox
+// listed (see provisionLater). Fails when GitHub refuses the diff or Info.
 func (s *Stores) EnsureBase(ctx context.Context, pr paths.PR) error {
 	if err := s.ensureBase(ctx, pr); err != nil {
 		return err
@@ -332,9 +334,6 @@ func (s *Stores) EnsureBase(ctx context.Context, pr paths.PR) error {
 }
 
 func (s *Stores) ensureBase(ctx context.Context, pr paths.PR) error {
-	if s.Has(pr) {
-		return nil
-	}
 	e, release, err := s.acquire(pr)
 	if err != nil {
 		return err
@@ -342,8 +341,16 @@ func (s *Stores) ensureBase(ctx context.Context, pr paths.PR) error {
 	defer release()
 	e.prepare.Lock()
 	defer e.prepare.Unlock()
-	if _, err := e.store.Base(); err == nil {
-		return nil
+	if prev, err := e.store.Base(); err == nil {
+		if prev.Pr.Status.State != "" {
+			return nil
+		}
+		meta, err := s.GitHub.Metadata(ctx, pr)
+		if err != nil {
+			return err
+		}
+		setInfo(&prev.Pr.SnapshotPr, meta.Info)
+		return s.save(e, pr, prev, DiffUnchanged)
 	}
 	_, _, err = s.prepareFromGitHub(ctx, e, pr, "")
 	return err
