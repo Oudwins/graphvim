@@ -339,6 +339,10 @@ func (s *Stores) ensureBase(ctx context.Context, pr paths.PR) error {
 		return err
 	}
 	defer release()
+	// A whole base needs nothing, so it does not wait for a prepare.
+	if prev, err := e.store.Base(); err == nil && prev.Pr.Status.State != "" {
+		return nil
+	}
 	e.prepare.Lock()
 	defer e.prepare.Unlock()
 	if prev, err := e.store.Base(); err == nil {
@@ -350,6 +354,8 @@ func (s *Stores) ensureBase(ctx context.Context, pr paths.PR) error {
 			return err
 		}
 		setInfo(&prev.Pr.SnapshotPr, meta.Info)
+		e.events.Lock()
+		defer e.events.Unlock()
 		return s.save(e, pr, prev, DiffUnchanged)
 	}
 	_, _, err = s.prepareFromGitHub(ctx, e, pr, "")
