@@ -3,7 +3,6 @@
 
 import type { Block } from "./blocks.gen";
 import type { File, Hunk, PrKey, SnapshotIssue, SnapshotPr, Tab, TabHistory } from "./doc.gen";
-import type { Blocked, Reviewer } from "./inbox.gen";
 
 export type Live = {
   viewer: string;
@@ -14,15 +13,6 @@ export type Live = {
   viewerReview: "" | "PENDING" | "COMMENTED" | "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED";
   pendingReviewId: string;
   threads: Thread[];
-  state: "OPEN" | "MERGED" | "CLOSED";
-  isDraft: boolean;
-  mergedAt: string | null;
-  closedAt: string | null;
-  mergeCommit: string | null;
-  reviewers: Reviewer[];
-  ci: "passed" | "failed" | "running" | "none";
-  merge: "ready" | "behind" | "conflicts" | "blocked" | "draft" | "unknown";
-  blocked: Blocked | null;
 };
 
 export type Thread = {

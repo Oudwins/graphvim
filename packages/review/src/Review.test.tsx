@@ -5,6 +5,7 @@ import type {
 	Live,
 	Snapshot,
 	StackEntry,
+	Status,
 } from "@graphvim/protocol";
 import { configureKeys, defaultBindings } from "@graphvim/vim";
 import { render } from "@solidjs/web";
@@ -60,6 +61,13 @@ const snapshot: Snapshot = {
 		diffHash: "hash",
 		additions: 2,
 		deletions: 2,
+		status: {
+			state: "OPEN",
+			isDraft: false,
+			reviewers: [],
+			ci: "passed",
+			merge: "ready",
+		},
 	},
 	files: [
 		{
@@ -116,15 +124,6 @@ const live: Live = {
 	diffHash: "hash",
 	viewerReview: "",
 	pendingReviewId: "",
-	state: "OPEN",
-	isDraft: false,
-	mergedAt: null,
-	closedAt: null,
-	mergeCommit: null,
-	reviewers: [],
-	ci: "passed",
-	merge: "ready",
-	blocked: null,
 	threads: [
 		{
 			id: "t1",
@@ -563,8 +562,18 @@ describe("Review", () => {
 	});
 
 	describe("header", () => {
-		const header = async (over: Partial<Live>) => {
-			const { root } = mount({}, { live: () => ({ ...live, ...over }) });
+		const header = async (
+			over: Partial<Status>,
+			liveOver: Partial<Live> = {},
+		) => {
+			const status = { ...snapshot.pr.status, ...over };
+			const { root } = mount(
+				{},
+				{
+					snapshot: () => ({ ...snapshot, pr: { ...snapshot.pr, status } }),
+					live: () => ({ ...live, ...liveOver }),
+				},
+			);
 			await settle();
 			const pill = root.querySelector<HTMLElement>(".gv-state");
 			return {
@@ -577,7 +586,7 @@ describe("Review", () => {
 				),
 			};
 		};
-		const reviewers: Live["reviewers"] = [
+		const reviewers: Status["reviewers"] = [
 			{ kind: "user", login: "me", state: "requested" },
 			{ kind: "user", login: "kai", state: "approved" },
 			{ kind: "team", login: "acme/web", state: "requested" },
@@ -591,6 +600,30 @@ describe("Review", () => {
 			expect(shown).toEqual(["?me", "Approve", "+kai", "?web"]);
 		});
 
+		it("shows the PR's state and reviewers before the live state, with Approve only once the viewer is known", async () => {
+			const { root } = mount(
+				{},
+				{
+					snapshot: () => ({
+						...snapshot,
+						pr: {
+							...snapshot.pr,
+							status: { ...snapshot.pr.status, reviewers },
+						},
+					}),
+					live: () => undefined,
+				},
+			);
+			await settle();
+			expect(root.querySelector(".gv-state")?.textContent).toBe("open✓◆");
+			expect(
+				Array.from(
+					root.querySelectorAll(".gv-reviewers > *"),
+					(el) => el.textContent,
+				),
+			).toEqual(["?me", "+kai", "?web"]);
+		});
+
 		it("says why an open PR cannot merge", async () => {
 			const { tip } = await header({
 				ci: "running",
@@ -600,11 +633,14 @@ describe("Review", () => {
 		});
 
 		it("lists the viewer first, puts Approve first when they are not a reviewer, and drops it while their standing review is an approval", async () => {
-			const shown = async (over: Partial<Live>) => {
+			const shown = async (
+				over: Partial<Status>,
+				liveOver: Partial<Live> = {},
+			) => {
 				cleanups.splice(0).forEach((fn) => {
 					fn();
 				});
-				return (await header(over)).reviewers;
+				return (await header(over, liveOver)).reviewers;
 			};
 			expect(await shown({ reviewers: reviewers.slice(1) })).toEqual([
 				"Approve",
@@ -616,14 +652,17 @@ describe("Review", () => {
 			).toEqual(["?me", "Approve", "+kai", "?web"]);
 			// A comment after an approval leaves the approval standing.
 			expect(
-				await shown({
-					viewerReview: "COMMENTED",
-					reviewers: [{ ...reviewers[0], state: "approved" }],
-				}),
+				await shown(
+					{ reviewers: [{ ...reviewers[0], state: "approved" }] },
+					{ viewerReview: "COMMENTED" },
+				),
 			).toEqual(["+me"]);
 			// Asked again after approving: Approve is back.
 			expect(
-				await shown({ viewerReview: "APPROVED", reviewers: [reviewers[0]] }),
+				await shown(
+					{ reviewers: [reviewers[0]] },
+					{ viewerReview: "APPROVED" },
+				),
 			).toEqual(["?me", "Approve"]);
 		});
 

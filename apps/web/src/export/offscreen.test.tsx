@@ -28,6 +28,13 @@ const snapshot: Snapshot = {
 		diffHash: "hash",
 		additions: 0,
 		deletions: 0,
+		status: {
+			state: "OPEN",
+			isDraft: false,
+			reviewers: [],
+			ci: "passed",
+			merge: "ready",
+		},
 	},
 	files: [],
 	hunks: [],

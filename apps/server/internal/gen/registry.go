@@ -35,9 +35,11 @@ var (
 
 	liveSchema = z.Struct(z.Shape{
 		"viewerReview": z.String().OneOf([]string{"", "PENDING", "COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED"}),
-		"state":        z.String().OneOf([]string{"OPEN", "MERGED", "CLOSED"}),
-		"ci":           z.String().OneOf(ciStates),
-		"merge":        z.String().OneOf(mergeStates),
+	})
+	statusSchema = z.Struct(z.Shape{
+		"state": z.String().OneOf([]string{"OPEN", "MERGED", "CLOSED"}),
+		"ci":    z.String().OneOf(ciStates),
+		"merge": z.String().OneOf(mergeStates),
 	})
 	stackEntrySchema = z.Struct(z.Shape{
 		"state":          z.String().OneOf([]string{"OPEN", "MERGED", "CLOSED"}),
@@ -91,7 +93,7 @@ var (
 	})
 )
 
-// Where a PR's checks and merge stand, in the inbox's rows and the live state.
+// Where a PR's checks and merge stand, in the inbox's rows and the PR's status.
 var (
 	ciStates    = []string{github.CIPassed, github.CIFailed, github.CIRunning, github.CINone}
 	mergeStates = []string{github.MergeReady, github.MergeBehind, github.MergeConflicts, github.MergeBlocked, github.MergeDraft, github.MergeUnknown}
@@ -154,6 +156,7 @@ func DefaultRegistry() *Registry {
 	reg.Register("SnapshotPr", "doc", reflect.TypeOf(doc.SnapshotPr{}), nil)
 	reg.Register("Stack", "doc", reflect.TypeOf(github.Stack{}), nil)
 	reg.Register("StackEntry", "doc", reflect.TypeOf(github.StackEntry{}), stackEntrySchema)
+	reg.Register("Status", "doc", reflect.TypeOf(github.Status{}), statusSchema)
 	reg.Register("Tab", "doc", reflect.TypeOf(doc.Tab{}), nil)
 	reg.Register("Doc", "doc", reflect.TypeOf(doc.Doc{}), nil)
 	reg.Register("Snapshot", "doc", reflect.TypeOf(doc.Snapshot{}), nil)

@@ -39,6 +39,13 @@ const snapshot: Snapshot = {
 		diffHash: "hash",
 		additions: 1,
 		deletions: 1,
+		status: {
+			state: "OPEN",
+			isDraft: false,
+			reviewers: [],
+			ci: "passed",
+			merge: "ready",
+		},
 	},
 	files: [
 		{
@@ -98,15 +105,6 @@ function mount() {
 		diffHash: "hash",
 		viewerReview: "",
 		pendingReviewId: "",
-		state: "OPEN",
-		isDraft: false,
-		mergedAt: null,
-		closedAt: null,
-		mergeCommit: null,
-		reviewers: [],
-		ci: "passed",
-		merge: "ready",
-		blocked: null,
 		threads: [],
 	});
 	const host: Host = {

@@ -123,30 +123,18 @@ func GraphQL(ctx context.Context, query string, vars map[string]any, out any) er
 }
 
 // Snapshot is the per-PR state the daemon pushes to pages over SSE. Info
-// (with the PR's stack) is not sent: pages read it from the PR's base, which
-// the daemon updates when it changes (see prs.Stores.Refresh). State is GitHub's: OPEN, MERGED
-// or CLOSED; MergedAt and ClosedAt (RFC 3339) and MergeCommit are null until
-// it is merged or closed. Reviewers, CI, Merge and Blocked are where its
-// reviews, checks and merge stand, as the inbox's rows show them.
+// (with the PR's stack and status) is not sent: pages read it from the PR's
+// base, which the daemon updates when it changes (see prs.Stores.Refresh).
 type Snapshot struct {
-	Viewer          string     `json:"viewer"`
-	HeadOid         string     `json:"headOid"`
-	BaseRefName     string     `json:"baseRefName"`
-	BaseRefOid      string     `json:"baseRefOid"`
-	DiffHash        string     `json:"diffHash"`
-	ViewerReview    string     `json:"viewerReview"`
-	PendingReviewID string     `json:"pendingReviewId"`
-	Threads         []Thread   `json:"threads"`
-	State           string     `json:"state"`
-	IsDraft         bool       `json:"isDraft"`
-	MergedAt        *string    `json:"mergedAt"`
-	ClosedAt        *string    `json:"closedAt"`
-	MergeCommit     *string    `json:"mergeCommit"`
-	Reviewers       []Reviewer `json:"reviewers"`
-	CI              string     `json:"ci"`
-	Merge           string     `json:"merge"`
-	Blocked         *Blocked   `json:"blocked"`
-	Info            Info       `json:"-"`
+	Viewer          string   `json:"viewer"`
+	HeadOid         string   `json:"headOid"`
+	BaseRefName     string   `json:"baseRefName"`
+	BaseRefOid      string   `json:"baseRefOid"`
+	DiffHash        string   `json:"diffHash"`
+	ViewerReview    string   `json:"viewerReview"`
+	PendingReviewID string   `json:"pendingReviewId"`
+	Threads         []Thread `json:"threads"`
+	Info            Info     `json:"-"`
 }
 
 // Stack is the GitHub stack a PR is in (GitHub's PullRequestStack), null
@@ -233,11 +221,12 @@ func (n *stackNode) stack() *Stack {
 // Info is what a page shows of a PR that GitHub can change without a
 // commit: the title and description are edited, and the repository, its
 // owner, the author's account and the head branch can be renamed, and the
-// PR's GitHub stack moves on as its PRs are reviewed, checked and merged.
-// Owner and Repo are the repository's names as GitHub spells them; Stack is
-// nil when the PR is in no stack. FetchMetadata and FetchSnapshot read it
-// with the same selection (infoSelection), so the stack is stored with the
-// PR's base as soon as it is built.
+// PR's GitHub stack and its Status move on as it and its stack's PRs are
+// reviewed, checked, merged or closed. Owner and Repo are the repository's
+// names as GitHub spells them; Stack is nil when the PR is in no stack.
+// FetchMetadata and FetchSnapshot read it with the same selections
+// (infoSelection and statusSelection), so the stack and status are stored
+// with the PR's base as soon as it is built.
 type Info struct {
 	Owner       string
 	Repo        string
@@ -247,6 +236,7 @@ type Info struct {
 	Author      string
 	HeadRefName string
 	Stack       *Stack
+	Status      Status
 }
 
 // infoSelection reads Info on a pullRequest, into an infoNode.
@@ -346,12 +336,10 @@ type Author struct {
 	Login string `json:"login"`
 }
 
-// snapshotQuery reads the PR a second time as status, with the inbox's
-// fields, for where its reviews, checks and merge stand.
 var snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
-    status: pullRequest(number: $number) { ...inboxPR state mergedAt closedAt mergeCommit { oid } }
+    ` + statusSelection + `
     pullRequest(number: $number) {
       id
       ` + infoSelection + `
@@ -410,15 +398,7 @@ type snapshotPage struct {
 		Login string `json:"login"`
 	} `json:"viewer"`
 	Repository struct {
-		Status *struct {
-			inboxNode
-			State       string  `json:"state"`
-			MergedAt    *string `json:"mergedAt"`
-			ClosedAt    *string `json:"closedAt"`
-			MergeCommit *struct {
-				Oid string `json:"oid"`
-			} `json:"mergeCommit"`
-		} `json:"status"`
+		Status      *statusNode `json:"status"`
 		PullRequest struct {
 			infoNode
 			ID                 string `json:"id"`
@@ -449,7 +429,7 @@ func FetchSnapshot(ctx context.Context, pr PR) (Snapshot, error) {
 }
 
 func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, string, map[string]any, any) error) (Snapshot, error) {
-	snap := Snapshot{Threads: []Thread{}, Reviewers: []Reviewer{}}
+	snap := Snapshot{Threads: []Thread{}}
 	vars := map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}
 	for {
 		var page snapshotPage
@@ -467,27 +447,14 @@ func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, str
 		if err != nil {
 			return snap, err
 		}
+		if info.Status, err = page.Repository.Status.status(); err != nil {
+			return snap, err
+		}
 		snap.Info = info
 		snap.Viewer = page.Viewer.Login
 		snap.HeadOid = p.HeadRefOid
 		snap.BaseRefName = p.BaseRefName
 		snap.BaseRefOid = p.BaseRefOid
-		if st := page.Repository.Status; st != nil {
-			status, err := st.pr()
-			if err != nil {
-				return snap, err
-			}
-			snap.State, snap.IsDraft, snap.MergedAt, snap.ClosedAt = st.State, st.IsDraft, st.MergedAt, st.ClosedAt
-			if st.MergeCommit != nil {
-				if err := checkOids(st.MergeCommit.Oid); err != nil {
-					return snap, err
-				}
-				snap.MergeCommit = &st.MergeCommit.Oid
-			}
-			snap.Reviewers = status.Reviewers()
-			snap.CI = CI(status.Checks)
-			snap.Merge, snap.Blocked = status.Merge(snap.CI)
-		}
 		if p.ViewerLatestReview != nil {
 			snap.ViewerReview = p.ViewerLatestReview.State
 		}
@@ -814,6 +781,7 @@ type Metadata struct {
 func FetchMetadata(ctx context.Context, pr PR) (Metadata, error) {
 	var res struct {
 		Repository struct {
+			Status      *statusNode `json:"status"`
 			PullRequest struct {
 				infoNode
 				BaseRefName string `json:"baseRefName"`
@@ -825,8 +793,12 @@ func FetchMetadata(ctx context.Context, pr PR) (Metadata, error) {
 		} `json:"repository"`
 	}
 	if err := GraphQL(ctx, `query($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) { pullRequest(number: $number) { `+infoSelection+` baseRefName baseRefOid headRefOid additions deletions } }
-}`, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
+  repository(owner: $owner, name: $repo) {
+    `+statusSelection+`
+    pullRequest(number: $number) { `+infoSelection+` baseRefName baseRefOid headRefOid additions deletions }
+  }
+}
+`+inboxFields, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
 		return Metadata{}, err
 	}
 	p := res.Repository.PullRequest
@@ -838,6 +810,9 @@ func FetchMetadata(ctx context.Context, pr PR) (Metadata, error) {
 	}
 	info, err := p.info()
 	if err != nil {
+		return Metadata{}, err
+	}
+	if info.Status, err = res.Repository.Status.status(); err != nil {
 		return Metadata{}, err
 	}
 	return Metadata{

@@ -542,22 +542,23 @@ function Header(props: {
 	const host = props.review.host;
 	const pr = () => host.snapshot().pr;
 	const live = () => props.review.live();
+	const status = () => pr().status;
 	const pending = () => pendingCount(live());
-	const state = () => {
-		const l = live();
-		return l && prState(l);
-	};
+	const state = () => prState(status());
 	const done = () => state() === "merged" || state() === "closed";
 	const arrow = () =>
 		state() === "merged" ? "⇒" : state() === "closed" ? "✕" : "→";
-	// Approve goes once the viewer's standing review is an approval, as
-	// their mark says.
-	const approved = () => {
-		const l = live();
-		return l && viewerReviewer(l)?.state === "approved";
-	};
+	// Approve waits for the viewer, and goes once their standing review is
+	// an approval, as their mark says.
+	const approved = () =>
+		viewerReviewer(props.review.reviewers(), live()?.viewer)?.state ===
+		"approved";
 	const approve = () => (
-		<Show when={host.mutations && live()?.state === "OPEN" && !approved()}>
+		<Show
+			when={
+				host.mutations && live() && status().state === "OPEN" && !approved()
+			}
+		>
 			<button
 				type="button"
 				class="gv-approve"
@@ -578,7 +579,7 @@ function Header(props: {
 	return (
 		<header class="gv-header" data-state={state()}>
 			<div class="gv-strip">
-				<Show when={live()}>{(l) => <StatePill live={l()} />}</Show>
+				<StatePill pr={pr()} />
 				<a class="gv-ref" href={pr().url} target="_blank" rel="noreferrer">
 					{pr().owner}/{pr().repo}#{pr().number}
 				</a>
@@ -590,7 +591,7 @@ function Header(props: {
 					</Show>
 					<span class="gv-base">
 						{arrow()} {pr().baseRefName}
-						<Show when={state() === "merged" && live()?.mergeCommit}>
+						<Show when={state() === "merged" && status().mergeCommit}>
 							{(oid) => ` (${oid().slice(0, 7)})`}
 						</Show>
 					</span>
@@ -649,9 +650,12 @@ function Header(props: {
 					<h1 class="gv-title" title={pr().title}>
 						{pr().title}
 					</h1>
-					<Show when={live()}>
-						{(l) => <Signals live={l()} approve={approve} />}
-					</Show>
+					<Signals
+						status={status()}
+						reviewers={props.review.reviewers()}
+						viewer={live()?.viewer}
+						approve={approve}
+					/>
 				</div>
 				{props.tabs}
 			</div>

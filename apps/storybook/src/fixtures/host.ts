@@ -6,6 +6,7 @@ import type {
 	Outbox,
 	OutboxWrite,
 	Snapshot,
+	Status,
 	Thread,
 	View,
 } from "@graphvim/protocol";
@@ -22,6 +23,8 @@ import { snapshot as fixtureSnapshot } from "./snapshot.ts";
 
 export type FixtureOptions = {
 	snapshot?: Snapshot;
+	// Where the PR stands on GitHub, in place of the snapshot's.
+	status?: Status;
 	// null: no live state (an exported file, or before the first event).
 	live?: Live | null;
 	connection?: ConnectionState;
@@ -73,8 +76,11 @@ function storyStorage(snapshot: Snapshot) {
 // outbox takes each write at once and sends it 150 ms later, changing the
 // in-memory `Live`, so stories are interactive.
 export function createFixtureHost(options: FixtureOptions = {}): Host {
+	const initial = options.snapshot ?? fixtureSnapshot;
 	const [snapshot, setSnapshot] = createSignal(
-		options.snapshot ?? fixtureSnapshot,
+		options.status
+			? { ...initial, pr: { ...initial.pr, status: options.status } }
+			: initial,
 	);
 	// The e2e script dispatches this to deliver the document again, as the
 	// server does on a `doc` event; the surface re-renders the tab.
@@ -249,6 +255,7 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 								})),
 							);
 							const current = live();
+							const doc = snapshot();
 							const state: Record<typeof input.event, Live["viewerReview"]> = {
 								APPROVE: "APPROVED",
 								REQUEST_CHANGES: "CHANGES_REQUESTED",
@@ -259,16 +266,23 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 								REQUEST_CHANGES: "changes_requested",
 								COMMENT: "commented",
 							} as const;
-							if (current)
-								setLive({
-									...current,
-									viewerReview: state[input.event],
-									reviewers: current.reviewers.map((r) =>
-										r.kind === "user" && r.login === current.viewer
-											? { ...r, state: standing[input.event] }
-											: r,
-									),
+							if (current) {
+								setLive({ ...current, viewerReview: state[input.event] });
+								setSnapshot({
+									...doc,
+									pr: {
+										...doc.pr,
+										status: {
+											...doc.pr.status,
+											reviewers: doc.pr.status.reviewers.map((r) =>
+												r.kind === "user" && r.login === current.viewer
+													? { ...r, state: standing[input.event] }
+													: r,
+											),
+										},
+									},
 								});
+							}
 						}),
 					attach: (file) =>
 						new Promise((resolve, reject) => {

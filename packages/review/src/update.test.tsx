@@ -50,6 +50,13 @@ const snapshot: Snapshot = {
 		diffHash: "hash",
 		additions: 2,
 		deletions: 2,
+		status: {
+			state: "OPEN",
+			isDraft: false,
+			reviewers: [],
+			ci: "passed",
+			merge: "ready",
+		},
 	},
 	files: ["a.ts", "b.ts"].map((path, i) => ({
 		path,
@@ -107,15 +114,6 @@ function mount(initial = snapshot) {
 		diffHash: "hash",
 		viewerReview: "",
 		pendingReviewId: "",
-		state: "OPEN",
-		isDraft: false,
-		mergedAt: null,
-		closedAt: null,
-		mergeCommit: null,
-		reviewers: [],
-		ci: "passed",
-		merge: "ready",
-		blocked: null,
 		threads: [],
 	});
 	const host: Host = {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -338,6 +339,35 @@ func TestEnsureBase(t *testing.T) {
 	}
 	if err := prs.New(t.TempDir(), f.GitHub.Reader()).EnsureBase(ctx, prstest.PR); err == nil || !strings.Contains(err.Error(), "diff too large") {
 		t.Fatalf("want gh's error, got %v", err)
+	}
+}
+
+// A base stored before Info had the PR's status gets GitHub's, with its
+// diff and tabs kept.
+func TestEnsureBaseFillsMissingStatus(t *testing.T) {
+	f := prstest.NewFixture(t)
+	s := prs.New(t.TempDir(), f.GitHub.Reader())
+	ctx := context.Background()
+	if _, _, err := s.Prepare(ctx, prstest.PR, f.Repo.Dir); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := s.TestStore(t, prstest.PR)
+	writeNotes(t, store, "h1")
+	old, _ := store.Base()
+	old.Pr.Status = github.Status{}
+	if err := store.SetBase(old, false); err != nil {
+		t.Fatal(err)
+	}
+	f.GitHub.DiffErr = errors.New("diff too large")
+	if err := s.EnsureBase(ctx, prstest.PR); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := store.Base()
+	if !reflect.DeepEqual(b.Pr.Status, prstest.Info.Status) || b.Pr.MergeBaseOid != f.Base {
+		t.Fatalf("base = %+v", b.Pr)
+	}
+	if snap, _ := store.Snapshot(); len(snap.Tabs) == 0 || snap.Stale {
+		t.Fatalf("tabs %d, stale %v", len(snap.Tabs), snap.Stale)
 	}
 }
 

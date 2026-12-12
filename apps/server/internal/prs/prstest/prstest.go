@@ -130,7 +130,7 @@ func (g *GitHub) Reader() prs.GitHub {
 // its commits.
 var (
 	PR   = paths.PR{Owner: "acme", Repo: "widgets", Number: 7}
-	Info = github.Info{Owner: "acme", Repo: "widgets", URL: "https://github.com/acme/widgets/pull/7", Title: "Spell three", Author: "dev", HeadRefName: "spell"}
+	Info = github.Info{Owner: "acme", Repo: "widgets", URL: "https://github.com/acme/widgets/pull/7", Title: "Spell three", Author: "dev", HeadRefName: "spell", Status: github.Status{State: "OPEN", Reviewers: []github.Reviewer{}, CI: github.CINone, Merge: github.MergeReady}}
 )
 
 // Fixture is a repo with a base commit and a head commit that changes

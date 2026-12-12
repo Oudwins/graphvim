@@ -60,8 +60,9 @@ type Doc struct {
 // hash then (empty when GitHub refused the diff): the page compares it with
 // the live one to tell whether its base is behind; it never decides
 // whether the diff changed or tabs are stale. Stack is the PR's GitHub
-// stack (null in none) as GitHub last said, stored with the rest of Info
-// (see github.Info) so the page shows it as it opens.
+// stack (null in none) and Status where the PR stands (open, merged or
+// closed, its reviewers, checks and merge) as GitHub last said, stored with
+// the rest of Info (see github.Info) so the page shows them as it opens.
 type SnapshotPr struct {
 	Key          paths.PR      `json:"key"`
 	Generation   string        `json:"generation"`
@@ -81,6 +82,7 @@ type SnapshotPr struct {
 	Additions    int           `json:"additions"`
 	Deletions    int           `json:"deletions"`
 	Stack        *github.Stack `json:"stack,omitempty"`
+	Status       github.Status `json:"status"`
 }
 
 // Snapshot is what the web renders and the exported HTML inlines. One flat

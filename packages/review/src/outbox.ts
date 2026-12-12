@@ -1,4 +1,10 @@
-import type { Comment, Live, OutboxEntry, Thread } from "@graphvim/protocol";
+import type {
+	Comment,
+	Live,
+	OutboxEntry,
+	Reviewer,
+	Thread,
+} from "@graphvim/protocol";
 
 // What the page shows of a write GitHub does not have yet carries an id of
 // its own: no write can name it (reply to it, resolve or delete it).
@@ -37,23 +43,42 @@ const reviewStates: Record<string, Live["viewerReview"]> = {
 
 // The viewer among the reviewers once their review is in: an approval or
 // change request is their standing review; a comment leaves one standing.
-const reviewed = (live: Live, event: string): Live["reviewers"] => {
+const reviewed = (
+	reviewers: Reviewer[],
+	viewer: string,
+	event: string,
+): Reviewer[] => {
 	const state =
 		event === "APPROVE"
 			? "approved"
 			: event === "REQUEST_CHANGES"
 				? "changes_requested"
 				: "commented";
-	const me = live.reviewers.find(
-		(r) => r.kind === "user" && r.login === live.viewer,
-	);
-	if (!me)
-		return [...live.reviewers, { kind: "user", login: live.viewer, state }];
+	const me = reviewers.find((r) => r.kind === "user" && r.login === viewer);
+	if (!me) return [...reviewers, { kind: "user", login: viewer, state }];
 	const keep =
 		state === "commented" &&
 		(me.state === "approved" || me.state === "changes_requested");
-	return live.reviewers.map((r) => (r === me && !keep ? { ...r, state } : r));
+	return reviewers.map((r) => (r === me && !keep ? { ...r, state } : r));
 };
+
+// The PR's reviewers as they will be once the viewer's reviews not on
+// GitHub yet are in; a failed one is rolled back. Who the viewer is comes
+// with the live state, so until then the reviewers are GitHub's.
+export const applyReviews = (
+	reviewers: Reviewer[],
+	viewer: string | undefined,
+	entries: readonly OutboxEntry[],
+) =>
+	viewer === undefined
+		? reviewers
+		: entries.reduce(
+				(next, entry) =>
+					entry.kind === "review" && entry.state !== "failed"
+						? reviewed(next, viewer, entry.event ?? "COMMENT")
+						: next,
+				reviewers,
+			);
 
 const changeThread = (
 	live: Live,
@@ -116,7 +141,6 @@ function apply(live: Live, entry: OutboxEntry): Live {
 			return {
 				...live,
 				viewerReview: reviewStates[entry.event ?? "COMMENT"] ?? "COMMENTED",
-				reviewers: reviewed(live, entry.event ?? "COMMENT"),
 				pendingReviewId: "",
 				threads: live.threads.map((thread) => ({
 					...thread,

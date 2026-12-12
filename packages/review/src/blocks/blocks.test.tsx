@@ -50,6 +50,13 @@ const snapshot = (
 		diffHash: "hash",
 		additions: 2,
 		deletions: 2,
+		status: {
+			state: "OPEN",
+			isDraft: false,
+			reviewers: [],
+			ci: "passed",
+			merge: "ready",
+		},
 	},
 	files: [],
 	hunks: [

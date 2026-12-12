@@ -2,6 +2,7 @@
 // Source: doc types from apps/server.
 
 import type { Block } from "./blocks.gen";
+import type { Blocked, Reviewer } from "./inbox.gen";
 
 export type File = {
   path: string;
@@ -57,6 +58,7 @@ export type Pr = {
   additions: number;
   deletions: number;
   stack?: Stack;
+  status: Status;
   repoDir: string;
 };
 
@@ -75,6 +77,18 @@ export type StackEntry = {
   isDraft: boolean;
   reviewDecision: "" | "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
   checks: "" | "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED";
+};
+
+export type Status = {
+  state: "OPEN" | "MERGED" | "CLOSED";
+  isDraft: boolean;
+  mergedAt?: string;
+  closedAt?: string;
+  mergeCommit?: string;
+  reviewers: Reviewer[];
+  ci: "passed" | "failed" | "running" | "none";
+  merge: "ready" | "behind" | "conflicts" | "blocked" | "draft" | "unknown";
+  blocked?: Blocked;
 };
 
 export type SnapshotPr = {
@@ -96,6 +110,7 @@ export type SnapshotPr = {
   additions: number;
   deletions: number;
   stack?: Stack;
+  status: Status;
 };
 
 export type Tab = {

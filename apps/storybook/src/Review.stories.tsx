@@ -47,16 +47,16 @@ export const Refused = story({
 });
 
 // The PR was merged: the strip turns purple and says when, and into what.
-export const Merged = story({ live: merged });
+export const Merged = story({ status: merged });
 
 // The PR was closed without merging.
-export const Closed = story({ live: closed });
+export const Closed = story({ status: closed });
 
 // A draft: the state is outlined with dots, and CI sits under the title.
-export const Draft = story({ live: draft });
+export const Draft = story({ status: draft });
 
 // Open with merge conflicts: the pill's marks say so, and its tooltip why.
-export const Conflicts = story({ live: conflicts });
+export const Conflicts = story({ status: conflicts });
 
 // No server: an exported file.
 export const ReadOnly = story({ live: null, readOnly: true });

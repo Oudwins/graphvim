@@ -70,6 +70,13 @@ const pr: SnapshotPr = {
 	diffHash: "hash-1",
 	additions: 0,
 	deletions: 0,
+	status: {
+		state: "OPEN",
+		isDraft: false,
+		reviewers: [],
+		ci: "passed",
+		merge: "ready",
+	},
 };
 
 const thread = (over: Partial<Thread>): Thread => ({
@@ -94,15 +101,6 @@ const live = (over: Partial<Live>): Live => ({
 	diffHash: "hash-1",
 	viewerReview: "",
 	pendingReviewId: "",
-	state: "OPEN",
-	isDraft: false,
-	mergedAt: null,
-	closedAt: null,
-	mergeCommit: null,
-	reviewers: [],
-	ci: "passed",
-	merge: "ready",
-	blocked: null,
 	threads: [],
 	...over,
 });

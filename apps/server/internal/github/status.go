@@ -1,9 +1,65 @@
 package github
 
-import "slices"
+import (
+	"errors"
+	"slices"
+)
 
 // Where a PR's reviews, checks and merge stand, from what GitHub reports of
 // it (an InboxPR): the inbox's rows and the PR page's header both show them.
+
+// Status is where a PR stands on GitHub, part of its Info. State is
+// GitHub's: OPEN, MERGED or CLOSED; MergedAt and ClosedAt (RFC 3339) and
+// MergeCommit are left out until it is merged or closed. Reviewers, CI,
+// Merge and Blocked (left out unless blocked) are where its reviews, checks
+// and merge stand, as the inbox's rows show them.
+type Status struct {
+	State       string     `json:"state"`
+	IsDraft     bool       `json:"isDraft"`
+	MergedAt    *string    `json:"mergedAt,omitempty"`
+	ClosedAt    *string    `json:"closedAt,omitempty"`
+	MergeCommit *string    `json:"mergeCommit,omitempty"`
+	Reviewers   []Reviewer `json:"reviewers"`
+	CI          string     `json:"ci"`
+	Merge       string     `json:"merge"`
+	Blocked     *Blocked   `json:"blocked,omitempty"`
+}
+
+// statusSelection reads a Status, into a statusNode: the PR read a second
+// time under the alias status, with the inbox's fields, so a query using it
+// ends with inboxFields.
+const statusSelection = `status: pullRequest(number: $number) { ...inboxPR state mergedAt closedAt mergeCommit { oid } }`
+
+type statusNode struct {
+	inboxNode
+	State       string  `json:"state"`
+	MergedAt    *string `json:"mergedAt"`
+	ClosedAt    *string `json:"closedAt"`
+	MergeCommit *struct {
+		Oid string `json:"oid"`
+	} `json:"mergeCommit"`
+}
+
+// status returns n as a Status, rejecting a missing one and a merge commit
+// that is not an object id.
+func (n *statusNode) status() (Status, error) {
+	if n == nil {
+		return Status{}, errors.New("GitHub sent no status for the pull request")
+	}
+	p, err := n.pr()
+	if err != nil {
+		return Status{}, err
+	}
+	s := Status{State: n.State, IsDraft: n.IsDraft, MergedAt: n.MergedAt, ClosedAt: n.ClosedAt, Reviewers: p.Reviewers(), CI: CI(p.Checks)}
+	if n.MergeCommit != nil {
+		if err := checkOids(n.MergeCommit.Oid); err != nil {
+			return Status{}, err
+		}
+		s.MergeCommit = &n.MergeCommit.Oid
+	}
+	s.Merge, s.Blocked = p.Merge(s.CI)
+	return s, nil
+}
 
 // Reviewer is a person (Kind "user") or team (Kind "team", Login org/slug,
 // Name the team's name) and where their review stands: approved, changes
