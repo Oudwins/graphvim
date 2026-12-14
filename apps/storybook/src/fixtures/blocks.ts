@@ -1,4 +1,5 @@
 import type {
+	Block,
 	EntitiesBlock,
 	ExcerptBlock,
 	FindingsBlock,
@@ -692,3 +693,37 @@ addEventListener("message", async (event) => {
 });
 </script>`,
 };
+
+// One of every block type the agent can render, in catalog order: what the
+// "every block" stories show, for reviewing them side by side.
+export const everyBlock: Block[] = [
+	{ id: "description", type: "description" },
+	{
+		id: "prose",
+		type: "prose",
+		markdown:
+			"## Why\n\nUploads were limited by a **plan quota**; now each user gets a token bucket in `RateLimiter`.",
+	},
+	{ id: "diff", type: "diff", hunks: ["h2", "h4"], folded: [], files: [] },
+	highlights,
+	pseudocode,
+	graph,
+	interfaces,
+	entities,
+	findings,
+	excerpt,
+	table,
+	html,
+	{
+		id: "section",
+		type: "section",
+		title: "A section",
+		blocks: [
+			{
+				id: "section-prose",
+				type: "prose",
+				markdown: "A section groups blocks under a title.",
+			},
+		],
+	},
+];
