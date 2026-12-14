@@ -285,3 +285,47 @@ func TestEventsStartWithOutbox(t *testing.T) {
 	}
 	t.Fatal("no outbox event")
 }
+
+// A review sent has the inbox read GitHub again, so the PR moves between
+// its sections at once; the other writes do not.
+func TestReviewReadsInbox(t *testing.T) {
+	gh := &fakeGitHub{}
+	m := watch.New(func(github.PR) string { return filepath.Join(t.TempDir(), "snap.json") })
+	m.FetchSnapshot = func(context.Context, github.PR) (github.Snapshot, error) {
+		return github.Snapshot{Viewer: "rin", Threads: []github.Thread{}}, nil
+	}
+	m.DiffHash = func(context.Context, github.PR) (string, error) { return "h", nil }
+	stores := prs.New(t.TempDir(), prs.GitHub{})
+	dir := t.TempDir()
+	var mu sync.Mutex
+	reads := 0
+	fetch := func(context.Context) (github.Inbox, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		return github.Inbox{Viewer: github.Person{Login: "rin"}}, nil
+	}
+	read := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return reads
+	}
+	in := inbox.New(t.Context(), filepath.Join(dir, "inbox.json"), filepath.Join(dir, "inbox-read.json"), filepath.Join(dir, "config.json"), fetch, stores)
+	d := Deps{Watch: m, Registry: fakeRegistry{ok: true}, PRs: stores, Inbox: in, Outbox: testOutbox(t, gh.run)}
+	StartOutbox(d)
+
+	if _, err := d.Outbox.Add("w1", widgets, outbox.Write{Kind: outbox.KindComment, Body: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	idle(t, d.Outbox)
+	if n := read(); n != 0 {
+		t.Fatalf("a comment read the inbox %d times", n)
+	}
+	if _, err := d.Outbox.Add("w2", widgets, outbox.Write{Kind: outbox.KindReview, Event: "APPROVE"}); err != nil {
+		t.Fatal(err)
+	}
+	idle(t, d.Outbox)
+	if n := read(); n != 1 {
+		t.Fatalf("a review read the inbox %d times, want 1", n)
+	}
+}

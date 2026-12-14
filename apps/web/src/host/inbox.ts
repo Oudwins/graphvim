@@ -1,6 +1,7 @@
-import type { InboxHost, View } from "@graphvim/inbox";
-import type { Inbox, InboxPR } from "@graphvim/protocol";
+import { hasApproval, type InboxHost, type View } from "@graphvim/inbox";
+import type { Inbox, InboxPR, PrKey } from "@graphvim/protocol";
 import type { Keymap } from "@graphvim/vim";
+import { action, createOptimistic, createSignal, until } from "solid-js";
 import * as api from "../api/client.ts";
 
 const VIEW_KEY = "graphvim:inbox";
@@ -12,13 +13,41 @@ let last: Inbox | undefined;
 // Who follows the inbox: each newer inbox goes to all of them.
 const followers = new Set<(inbox: Inbox) => void>();
 
+// The newest inbox again, for the approvals to wait on.
+const [current, setCurrent] = createSignal(last);
+
 // The stream's pushes and the writes' answers arrive in any order: only one
 // at least as new as the last is kept and given to the followers.
 const take = (next: Inbox) => {
 	if (last && next.version < last.version) return;
 	last = next;
+	setCurrent(next);
 	for (const follower of followers) follower(next);
 };
+
+// How long an approval waits for the daemon's inbox to show it once the
+// daemon took the review; the daemon reads GitHub again as soon as it sent
+// it, so only a review GitHub refused, or a read that failed, waits so long.
+const CONFIRM_TIMEOUT = 60_000;
+
+// The PRs approved on their page whose approval the inbox does not show yet.
+// Each stays until the inbox shows it, the daemon refuses the review or the
+// wait times out, so the PR leaves its group at once and comes back only
+// when the approval did not happen.
+const [approving, setApproving] = createOptimistic<PrKey[]>([]);
+export const approve = action(function* (pr: PrKey, sent: Promise<unknown>) {
+	setApproving((keys) => [...keys, pr]);
+	try {
+		yield sent;
+		yield until(
+			() => {
+				const inbox = current();
+				return inbox !== undefined && hasApproval(inbox, pr);
+			},
+			{ timeout: CONFIRM_TIMEOUT },
+		);
+	} catch {}
+});
 
 // The inbox's host: the daemon's inbox stream and routes, and the view kept
 // in this browser tab's session, so the cursor, folds and filter are back
@@ -85,6 +114,7 @@ export const createInboxHost = (
 		api.warm(pr.key, signal).catch(() => {});
 	},
 	last: () => last,
+	approving,
 	keys,
 	view: {
 		get: () => {

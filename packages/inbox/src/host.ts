@@ -1,4 +1,10 @@
-import type { Inbox, InboxPR, Person, SnoozeInput } from "@graphvim/protocol";
+import type {
+	Inbox,
+	InboxPR,
+	Person,
+	PrKey,
+	SnoozeInput,
+} from "@graphvim/protocol";
 import type { Keymap } from "@graphvim/vim";
 import { matches } from "./filter.ts";
 import { type SectionId, SNOOZED } from "./text.ts";
@@ -41,6 +47,9 @@ export type InboxHost = {
 	warm(pr: InboxPR, signal: AbortSignal): void;
 	// The last inbox the daemon gave, shown at once until `follow` gives one.
 	last(): Inbox | undefined;
+	// The PRs approved on their page whose approval the daemon's inbox may
+	// not have yet, each shown out of its group meanwhile. Reactive.
+	approving?(): readonly PrKey[];
 	view: { get(): View | undefined; set(view: View): void };
 	// The keys from the config file (the inbox group), and why they were not
 	// used. Absent: every key is the default.
