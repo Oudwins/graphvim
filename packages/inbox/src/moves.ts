@@ -1,4 +1,4 @@
-import type { Inbox, InboxPR, SnoozeInput } from "@graphvim/protocol";
+import type { Inbox, InboxPR, PrKey, SnoozeInput } from "@graphvim/protocol";
 import { prKey } from "./host.ts";
 
 // What a write does to the inbox, shown at once over the daemon's until it
@@ -68,3 +68,34 @@ export const closeMove = (pr: InboxPR) => (inbox: Inbox) => without(inbox, pr);
 // pr comes back as it was when closed.
 export const reopenMove = (pr: InboxPR) => (inbox: Inbox) =>
 	put(without(inbox, pr), pr);
+
+// The PR keyed key in a group while the viewer is not among its reviewers
+// as approved.
+const unapproved = (inbox: Inbox, key: PrKey) =>
+	inbox.groups
+		.flatMap((g) => g.prs)
+		.find(
+			(pr) =>
+				pr.key.owner === key.owner &&
+				pr.key.repo === key.repo &&
+				pr.key.number === key.number &&
+				!pr.reviewers.some(
+					(r) =>
+						r.kind === "user" &&
+						r.login === inbox.viewer.login &&
+						r.state === "approved",
+				),
+		);
+
+// Whether the inbox has the viewer's approval of the PR keyed key: it is in
+// no group without it.
+export const hasApproval = (inbox: Inbox, key: PrKey) =>
+	!unapproved(inbox, key);
+
+// An approval from the PR's page, until the daemon's inbox has it: the PR
+// leaves its group. Where it goes next is the daemon's rules, which the page
+// does not have.
+export const approveMove = (key: PrKey) => (inbox: Inbox) => {
+	const pr = unapproved(inbox, key);
+	return pr ? without(inbox, pr) : inbox;
+};

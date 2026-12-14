@@ -6,6 +6,7 @@ import type { Config } from "../config.ts";
 import { type ExportStatus, exportReview } from "../export/download.ts";
 import { liveEngines } from "./engines.ts";
 import { connectEvents } from "./events.ts";
+import { approve } from "./inbox.ts";
 import { imageMarkdown } from "./markdown.ts";
 import { applyDoc, keepSame } from "./snapshot.ts";
 import { createPrStorage } from "./storage.ts";
@@ -174,7 +175,12 @@ export function createLiveHost(
 			deleteComment: (comment, input) =>
 				api.deleteComment(pr, comment, input).then(keepOutbox),
 			addComment: (input) => api.addComment(pr, input).then(keepOutbox),
-			submitReview: (input) => api.submitReview(pr, input).then(keepOutbox),
+			// An approval leaves the inbox's group at once (see approve).
+			submitReview: (input) => {
+				const sent = api.submitReview(pr, input).then(keepOutbox);
+				if (input.event === "APPROVE") approve(pr, sent);
+				return sent;
+			},
 			dismiss: (id) => api.dismissWrite(pr, id).then(keepOutbox),
 			retry: (id) => api.retryWrite(pr, id).then(keepOutbox),
 			attach: async (file) => {

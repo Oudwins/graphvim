@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/Oudwins/graphvim/apps/server/internal/agents"
@@ -148,9 +149,17 @@ func StartOutbox(d Deps) {
 		d.Watch.Broadcast(pr, watch.Event{Name: "outbox", Data: data})
 	}
 	d.Outbox.Refresh = func(ctx context.Context, pr github.PR) {
-		ctx, cancel := context.WithTimeout(ctx, watch.RefreshTimeout)
+		refresh, cancel := context.WithTimeout(ctx, watch.RefreshTimeout)
 		defer cancel()
-		d.Watch.Refresh(ctx, pr)
+		d.Watch.Refresh(refresh, pr)
+		// A review sent moves the PR between the inbox's sections: the inbox
+		// reads GitHub again now, so a page waiting on it hears at once.
+		reviewed := func(e outbox.Entry) bool { return e.Kind == outbox.KindReview && e.State == outbox.StateDone }
+		if d.Inbox != nil && slices.ContainsFunc(d.Outbox.View(pr).Entries, reviewed) {
+			if _, err := d.Inbox.Read(ctx, true); err != nil {
+				log.Printf("inbox after review of %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
+			}
+		}
 	}
 	if d.Inbox != nil {
 		d.Inbox.Queue = func(id string, pr github.PR, w outbox.Write) error {

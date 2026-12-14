@@ -30,6 +30,7 @@ import {
 	SNOOZE_LINE_HELP,
 } from "./keys.ts";
 import {
+	approveMove,
 	closeMove,
 	type Move,
 	reopenMove,
@@ -104,12 +105,16 @@ export function Inbox(props: { host: InboxHost }) {
 	const host = props.host;
 	const saved = host.view.get() ?? DEFAULT_VIEW;
 	// The daemon's inbox, and the writes not answered yet, each moving its
-	// PR at once: the page shows the one with the others applied.
+	// PR at once: the page shows the one with the others applied. So are the
+	// approvals made on a PR's page the daemon's inbox does not have yet.
 	const [daemon, setDaemon] = createSignal(host.last());
 	const [moves, setMoves] = createSignal<{ apply: Move }[]>([]);
+	const approving = () => host.approving?.() ?? [];
 	const data = createMemo(() => {
 		const inbox = daemon();
-		return inbox && moves().reduce((shown, move) => move.apply(shown), inbox);
+		if (!inbox) return inbox;
+		const moved = moves().reduce((shown, move) => move.apply(shown), inbox);
+		return approving().reduce((shown, key) => approveMove(key)(shown), moved);
 	});
 	const [error, setError] = createSignal("");
 	// How many R reads run.

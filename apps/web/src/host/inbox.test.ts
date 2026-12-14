@@ -1,4 +1,5 @@
-import type { Inbox, InboxPR } from "@graphvim/protocol";
+import type { Inbox, InboxPR, Reviewer } from "@graphvim/protocol";
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -160,5 +161,71 @@ describe("the inbox host", () => {
 		expect(FakeSource.all).toHaveLength(2);
 		vi.advanceTimersByTime(1);
 		expect(FakeSource.all).toHaveLength(3);
+	});
+
+	describe("an approval", () => {
+		const key = { owner: "acme", repo: "api", number: 1 };
+		// The daemon's inbox at version v with the PR in "requested", the
+		// viewer's mark in state.
+		const withPr = (version: number, state: Reviewer["state"]): Inbox => ({
+			...at(version),
+			groups: [
+				{
+					id: "requested",
+					name: "Review requested",
+					prs: [
+						{
+							key,
+							reviewers: [{ kind: "user", login: "rin", state }],
+						} as InboxPR,
+					],
+				},
+			],
+		});
+		const approval = async () => {
+			const module = await import("./inbox.ts");
+			const { host } = await following();
+			return { approve: module.approve, approving: () => host.approving?.() };
+		};
+
+		it("stands until the daemon's inbox shows it", async () => {
+			const { approve, approving } = await approval();
+			latest()?.push("inbox", withPr(1, "requested"));
+			const done = approve(key, Promise.resolve());
+			flush();
+			expect(approving()).toEqual([key]);
+			await vi.advanceTimersByTimeAsync(10_000);
+			latest()?.push("inbox", withPr(2, "requested"));
+			await vi.advanceTimersByTimeAsync(0);
+			flush();
+			expect(approving()).toEqual([key]);
+			latest()?.push("inbox", withPr(3, "approved"));
+			await done;
+			flush();
+			expect(approving()).toEqual([]);
+		});
+
+		it("goes when the daemon refuses the review", async () => {
+			const { approve, approving } = await approval();
+			const done = approve(key, Promise.reject(new Error("refused")));
+			flush();
+			expect(approving()).toEqual([key]);
+			await done;
+			flush();
+			expect(approving()).toEqual([]);
+		});
+
+		it("goes when the inbox never shows it", async () => {
+			const { approve, approving } = await approval();
+			latest()?.push("inbox", withPr(1, "requested"));
+			const done = approve(key, Promise.resolve());
+			await vi.advanceTimersByTimeAsync(59_000);
+			flush();
+			expect(approving()).toEqual([key]);
+			await vi.advanceTimersByTimeAsync(1_000);
+			await done;
+			flush();
+			expect(approving()).toEqual([]);
+		});
 	});
 });

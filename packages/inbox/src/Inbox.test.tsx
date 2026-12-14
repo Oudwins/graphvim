@@ -1,7 +1,7 @@
-import type { Inbox as InboxData, InboxPR } from "@graphvim/protocol";
+import type { Inbox as InboxData, InboxPR, PrKey } from "@graphvim/protocol";
 import { configureKeys, type Keymap } from "@graphvim/vim";
 import { render } from "@solidjs/web";
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { InboxHost, View } from "./host.ts";
 import { Inbox } from "./Inbox.tsx";
@@ -82,7 +82,12 @@ const failingHost = (failure: string, keys?: Keymap): InboxHost => ({
 	keys,
 });
 
-async function mount(data: InboxData, view?: View, keys?: Keymap) {
+async function mount(
+	data: InboxData,
+	view?: View,
+	keys?: Keymap,
+	approving?: () => readonly PrKey[],
+) {
 	let current = data;
 	let saved = view;
 	const daemon = following();
@@ -99,6 +104,7 @@ async function mount(data: InboxData, view?: View, keys?: Keymap) {
 		open: vi.fn((_pr: InboxPR) => {}),
 		warm: vi.fn((_pr: InboxPR, _signal: AbortSignal) => {}),
 		last: () => undefined,
+		approving,
 		view: {
 			get: () => saved,
 			set: (next: View) => {
@@ -1243,5 +1249,40 @@ describe("the config file's keys", () => {
 		document.querySelector<HTMLButtonElement>(".gv-keys-error button")?.click();
 		flush();
 		expect(document.querySelector(".gv-keys-error")).toBeNull();
+	});
+});
+
+describe("approving", () => {
+	const mine = { kind: "user" as const, login: "rin" };
+
+	it("takes a PR approved on its page out of its group at once, and back when the approval goes", async () => {
+		const [approving, setApproving] = createSignal<PrKey[]>([]);
+		await mount(base(), OPEN, undefined, approving);
+		const approved = r[1] as InboxPR;
+		expect(keys()).toContain(key(approved));
+		setApproving([approved.key]);
+		await settle();
+		expect(keys()).not.toContain(key(approved));
+		expect(keys()).toContain(key(r[0] as InboxPR));
+		setApproving([]);
+		await settle();
+		expect(keys()).toContain(key(approved));
+		// The cursor moves onto it again.
+		await press("]]jj");
+		expect(at()).toBe(key(approved));
+	});
+
+	it("leaves a PR the daemon's inbox shows approved where the daemon put it", async () => {
+		const approved = pr("web", 8, {
+			reviewers: [{ ...mine, state: "approved" }],
+		});
+		const [approving] = createSignal<PrKey[]>([approved.key]);
+		await mount(
+			inbox({ attention: a, approved: [approved] }),
+			OPEN,
+			undefined,
+			approving,
+		);
+		expect(sectionOf(approved)).toBe("approved");
 	});
 });
