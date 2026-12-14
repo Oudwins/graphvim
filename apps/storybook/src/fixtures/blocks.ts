@@ -694,7 +694,7 @@ addEventListener("message", async (event) => {
 </script>`,
 };
 
-// One of every block type the agent can render, in catalog order: what the
+// One of every block type the agent can render: what the
 // "every block" stories show, for reviewing them side by side.
 export const everyBlock: Block[] = [
 	{ id: "description", type: "description" },
