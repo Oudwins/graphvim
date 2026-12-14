@@ -77,10 +77,11 @@ type chat struct {
 	session Session
 	// model is the one the session runs; unprompted is set while a new
 	// session has not had its first prompt. starting serialises starts.
-	model      string
-	unprompted bool
-	starting   sync.Mutex
-	token      string
+	model        string
+	levelPending bool // the user chose a level for the next prompt
+	unprompted   bool
+	starting     sync.Mutex
+	token        string
 	// handover is set when the next session must be told the earlier
 	// turns: the harness changed, or the old session could not be resumed.
 	handover bool
@@ -449,6 +450,26 @@ func (m *Manager) Interrupt(pr paths.PR) error {
 	return nil
 }
 
+// SetReasoning selects a level for the next prompt of the displayed model.
+func (m *Manager) SetReasoning(pr paths.PR, harness, model, level string) error {
+	c, err := m.get(pr)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if harness != c.state.Harness || model != c.state.Model || !hasLevel(c.state.Levels, level) {
+		return fmt.Errorf("agents: reasoning level %q is not available for this model", level)
+	}
+	c.levelPending = true
+	c.setState(func(s *ChatState) { s.Reasoning = level })
+	return nil
+}
+
+func hasLevel(levels []Model, level string) bool {
+	return slices.ContainsFunc(levels, func(l Model) bool { return l.ID == level })
+}
+
 // SetAgent changes pr's harness or model. A new harness starts a new
 // session that is told the earlier turns; a new model is switched to
 // before the next turn.
@@ -481,14 +502,21 @@ func (m *Manager) SetAgent(pr paths.PR, harness, model string) error {
 		c.closeSession()
 		c.handover = c.hasTurns()
 		c.switches++
+		c.levelPending = false
 		c.setState(func(s *ChatState) {
 			s.Harness, s.Model, s.Models, s.Session = harness, model, nil, ""
+			s.Reasoning, s.Levels = "", nil
 		})
 		return nil
 	}
-	// The session switches at its next turn (see prompt), never in the
-	// middle of one.
-	c.setState(func(s *ChatState) { s.Model = model })
+	// Only the new model can tell us which levels it supports.
+	c.levelPending = false
+	c.setState(func(s *ChatState) {
+		s.Model, s.Reasoning, s.Levels = model, "", nil
+		if c.session != nil && model == c.model {
+			s.Reasoning, s.Levels = c.session.Reasoning()
+		}
+	})
 	return nil
 }
 
@@ -510,6 +538,9 @@ func (c *chat) next() {
 			}
 		})
 		c.armIdle()
+		if c.session != nil && c.state.Model != c.model {
+			go c.warm()
+		}
 		return
 	}
 	q := c.queue[0]
@@ -553,38 +584,29 @@ func (c *chat) run(ctx context.Context, r *running) {
 
 func (c *chat) prompt(ctx context.Context, r *running) error {
 	c.mu.Lock()
-	session, model := c.session, c.model
+	refresh := c.session != nil
 	c.mu.Unlock()
-	if session == nil {
-		var err error
-		if session, err = c.ensure(ctx); err != nil {
-			return err
-		}
-		c.mu.Lock()
-		model = c.model
-		c.mu.Unlock()
-	} else {
+	if refresh {
 		c.refreshWorkdir(ctx)
 	}
+	session, err := c.ensure(ctx, false)
+	if err != nil {
+		return err
+	}
 	c.mu.Lock()
-	want := c.state.Model
+	reasoning := c.state.Reasoning
+	c.levelPending = false
 	c.mu.Unlock()
-	// No model is the harness's default, which only a new session starts
-	// with; the picker offers the harness's own models.
-	if want != model && want != "" {
-		if err := session.SetModel(ctx, want); err != nil {
-			c.mu.Lock()
-			// The picker goes back to the model the session runs, unless
-			// it was changed again meanwhile or the turn was stopped.
-			if c.state.Model == want && ctx.Err() == nil {
-				c.setState(func(s *ChatState) { s.Model = model })
-			}
-			c.mu.Unlock()
-			return fmt.Errorf("switch to the model %q: %w", want, err)
-		}
+	if current, _ := session.Reasoning(); reasoning != "" && reasoning != current {
+		err := session.SetReasoning(ctx, reasoning)
 		c.mu.Lock()
-		c.model = want
+		if c.session == session && c.model == c.state.Model && !c.levelPending && ctx.Err() == nil {
+			c.setState(func(s *ChatState) { s.Reasoning, s.Levels = session.Reasoning() })
+		}
 		c.mu.Unlock()
+		if err != nil {
+			return fmt.Errorf("set reasoning level %q: %w", reasoning, err)
+		}
 	}
 	// A stop while the turn was being prepared ends it before the agent
 	// is sent anything; a new session keeps its first prompt for the next
@@ -625,21 +647,44 @@ func (c *chat) refreshWorkdir(ctx context.Context) {
 	}
 }
 
-// ensure returns the chat's session, starting it when there is none: one
-// start at a time, so a turn and a warm-up (see Warm) share it.
-func (c *chat) ensure(ctx context.Context) (Session, error) {
+// ensure serialises session starts and model changes. A prompt waits for
+// a warm-up already in progress, and a warm-up never interrupts a turn.
+func (c *chat) ensure(ctx context.Context, warm bool) (Session, error) {
 	c.starting.Lock()
 	defer c.starting.Unlock()
 	for {
 		c.mu.Lock()
-		session := c.session
+		session, model, want := c.session, c.model, c.state.Model
+		busy := c.running != nil
 		c.mu.Unlock()
-		if session != nil {
+		if warm && busy {
+			return nil, nil
+		}
+		if session == nil {
+			if _, err := c.start(ctx); err != nil && !errors.Is(err, errSwitched) {
+				return nil, err
+			}
+			continue
+		}
+		if model == want || want == "" {
 			return session, nil
 		}
-		session, err := c.start(ctx)
-		if !errors.Is(err, errSwitched) {
-			return session, err
+		err := session.SetModel(ctx, want)
+		c.mu.Lock()
+		if c.session == session {
+			if err == nil {
+				c.model = want
+			}
+			if c.state.Model == want && ctx.Err() == nil {
+				c.setState(func(s *ChatState) {
+					s.Model = c.model
+					s.Reasoning, s.Levels = session.Reasoning()
+				})
+			}
+		}
+		c.mu.Unlock()
+		if err != nil {
+			return nil, fmt.Errorf("switch to the model %q: %w", want, err)
 		}
 	}
 }
@@ -652,32 +697,32 @@ var errSwitched = errors.New("agents: the harness was switched while it started"
 // the chat's turns behind it.
 const startTimeout = 2 * time.Minute
 
-// Warm starts pr's agent, when it has none and no turn is running, so the
-// panel can show its models before the first message. A failure is the
-// first message's to report.
+// Warm prepares the selected model so its options are available before
+// the first message. It never reconfigures an agent during a turn.
 func (m *Manager) Warm(pr paths.PR) error {
 	c, err := m.get(pr)
 	if err != nil {
 		return err
 	}
 	c.mu.Lock()
-	idle := c.session == nil && c.running == nil
-	c.mu.Unlock()
-	if !idle {
-		return nil
+	defer c.mu.Unlock()
+	if c.running == nil && (c.session == nil || c.model != c.state.Model) {
+		go c.warm()
 	}
-	go func() {
-		if _, err := c.ensure(context.Background()); err != nil {
-			log.Printf("warm the agent of %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
-			return
-		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.running == nil {
-			c.armIdle()
-		}
-	}()
 	return nil
+}
+
+func (c *chat) warm() {
+	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+	defer cancel()
+	if _, err := c.ensure(ctx, true); err != nil {
+		log.Printf("warm the agent of %s/%s#%d: %v", c.pr.Owner, c.pr.Repo, c.pr.Number, err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.running == nil {
+		c.armIdle()
+	}
 }
 
 // pick is the model a session uses when the chat has not chosen one: the
@@ -716,6 +761,19 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	token := newToken()
 	h := c.m.NewHarness(state.Harness, hc)
 	opts := StartOptions{Cwd: dir, MCPServers: []MCPServer{c.m.MCP(c.pr, token)}, Model: state.Model, Resume: state.Session}
+	opts.OptionsChanged = func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.token == token && c.model == c.state.Model {
+			c.setState(func(s *ChatState) {
+				current, levels := c.session.Reasoning()
+				s.Levels = levels
+				if !c.levelPending || !hasLevel(levels, s.Reasoning) {
+					s.Reasoning, c.levelPending = current, false
+				}
+			})
+		}
+	}
 	c.m.addToken(token, c.pr)
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
@@ -747,7 +805,17 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	// A new session's id is kept once it had its first prompt (see
 	// prompt): resumed before that, it would not get the preamble.
 	c.setState(func(s *ChatState) {
-		s.Models, s.Model = session.Models(), model
+		s.Models = session.Models()
+		if s.Model == state.Model {
+			s.Model = model
+			current, levels := session.Reasoning()
+			s.Levels = levels
+			if !hasLevel(levels, s.Reasoning) {
+				s.Reasoning, c.levelPending = current, false
+			} else if s.Reasoning != current {
+				c.levelPending = true
+			}
+		}
 		if session.Resumed() {
 			s.Session = session.ID()
 		}

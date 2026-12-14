@@ -184,8 +184,9 @@ func (h *handlers) chatWarm(w http.ResponseWriter, r *http.Request) {
 // AgentInput is the body of PUT .../chat/agent: the harness (a name from
 // GET /api/agents) and model (empty: the harness's default) to use.
 type AgentInput struct {
-	Harness string `json:"harness"`
-	Model   string `json:"model"`
+	Harness   string `json:"harness"`
+	Model     string `json:"model"`
+	Reasoning string `json:"reasoning,omitempty"`
 }
 
 func (h *handlers) chatAgent(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +199,12 @@ func (h *handlers) chatAgent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	err := h.d.Agents.SetAgent(pr, in.Harness, in.Model)
+	var err error
+	if in.Reasoning != "" {
+		err = h.d.Agents.SetReasoning(pr, in.Harness, in.Model, in.Reasoning)
+	} else {
+		err = h.d.Agents.SetAgent(pr, in.Harness, in.Model)
+	}
 	switch {
 	case errors.Is(err, agents.ErrBusy):
 		http.Error(w, "the agent is answering; stop it or wait before changing harness", http.StatusConflict)

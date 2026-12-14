@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -69,7 +70,7 @@ type sessionResult struct {
 type configOption struct {
 	ID           string         `json:"id"`
 	Category     string         `json:"category"`
-	CurrentValue string         `json:"currentValue"`
+	CurrentValue any            `json:"currentValue"`
 	Options      []optionChoice `json:"options"`
 }
 
@@ -79,6 +80,22 @@ type optionChoice struct {
 	Options []optionChoice `json:"options"`
 }
 
+func (o configOption) choices() (string, []agents.Model) {
+	current, _ := o.CurrentValue.(string)
+	var choices []agents.Model
+	var add func([]optionChoice)
+	add = func(options []optionChoice) {
+		for _, c := range options {
+			if c.Value != "" {
+				choices = append(choices, agents.Model{ID: c.Value, Name: c.Name})
+			}
+			add(c.Options)
+		}
+	}
+	add(o.Options)
+	return current, choices
+}
+
 // models is what res offers, the current one, and the config option that
 // switches it ("" when the agent switches with session/set_model).
 func (res sessionResult) models() (models []agents.Model, current, option string) {
@@ -86,17 +103,8 @@ func (res sessionResult) models() (models []agents.Model, current, option string
 		if o.Category != "model" {
 			continue
 		}
-		var add func([]optionChoice)
-		add = func(choices []optionChoice) {
-			for _, c := range choices {
-				if c.Value != "" {
-					models = append(models, agents.Model{ID: c.Value, Name: c.Name})
-				}
-				add(c.Options)
-			}
-		}
-		add(o.Options)
-		return models, o.CurrentValue, o.ID
+		current, models = o.choices()
+		return models, current, o.ID
 	}
 	if res.Models != nil {
 		for _, m := range res.Models.AvailableModels {
@@ -130,7 +138,7 @@ func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(age
 	}
 	tag := make([]byte, 4)
 	rand.Read(tag)
-	s := &session{conn: c, emit: emit, tag: hex.EncodeToString(tag), tools: map[string]*agents.Item{}}
+	s := &session{conn: c, emit: emit, optionsChanged: o.OptionsChanged, tag: hex.EncodeToString(tag), tools: map[string]*agents.Item{}}
 	c.onRequest = s.request
 	c.onNotify = s.notify
 	fail := func(err error) (agents.Session, error) {
@@ -166,7 +174,7 @@ func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(age
 	if o.Resume != "" && init.AgentCapabilities.LoadSession {
 		err = c.call(ctx, "session/load", map[string]any{"sessionId": o.Resume, "cwd": o.Cwd, "mcpServers": servers}, &res)
 		if err == nil {
-			s.id, s.resumed = o.Resume, true
+			res.SessionID, s.resumed = o.Resume, true
 		} else if ctx.Err() != nil {
 			return fail(err)
 		} else {
@@ -181,11 +189,13 @@ func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(age
 		if res.SessionID == "" {
 			return fail(errors.New("acp: session/new answered no sessionId"))
 		}
-		s.id = res.SessionID
 	}
-	var current string
-	s.models, current, s.modelOption = res.models()
-	if o.Model != "" && o.Model != current {
+	s.configMu.Lock()
+	s.id = res.SessionID
+	s.models, s.model, s.modelOption = res.models()
+	s.readReasoning(res.ConfigOptions)
+	s.configMu.Unlock()
+	if o.Model != "" && o.Model != s.model {
 		if err := s.SetModel(ctx, o.Model); err != nil {
 			log.Printf("acp: session %s keeps its default model: %v", s.id, err)
 		}
@@ -201,7 +211,14 @@ type session struct {
 	models  []agents.Model
 	// modelOption is the config option that switches the model, when the
 	// agent has one.
-	modelOption string
+	modelOption     string
+	model           string
+	configVersion   int
+	optionsChanged  func()
+	configMu        sync.Mutex // guards updates to reasoning options from the agent
+	reasoningOption string
+	reasoning       string
+	levels          []agents.Model
 	// images is whether the agent takes images in a prompt.
 	images bool
 	// tag is drawn at random per session, so the ids of its items never
@@ -328,18 +345,83 @@ func (s *session) finish(completed bool) {
 	s.tools = map[string]*agents.Item{}
 }
 
+// ACP calls this category thought_level. Some adapters only provide the
+// reasoning_effort ID. Never forward arbitrary option IDs from the page.
+func (s *session) readReasoning(options []configOption) {
+	s.configVersion++
+	s.reasoningOption, s.reasoning, s.levels = "", "", nil
+	for _, option := range options {
+		if option.Category == "thought_level" || option.ID == "reasoning_effort" {
+			s.reasoningOption = option.ID
+			s.reasoning, s.levels = option.choices()
+			return
+		}
+	}
+}
+
+func (s *session) Reasoning() (string, []agents.Model) {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	return s.reasoning, s.levels
+}
+
+func (s *session) SetReasoning(ctx context.Context, level string) error {
+	s.configMu.Lock()
+	id, levels := s.reasoningOption, s.levels
+	s.configMu.Unlock()
+	if id == "" || !slices.ContainsFunc(levels, func(l agents.Model) bool { return l.ID == level }) {
+		return fmt.Errorf("unsupported reasoning level %q", level)
+	}
+	return s.setOption(ctx, id, level)
+}
+
+func (s *session) setOption(ctx context.Context, id, value string) error {
+	var result sessionResult
+	if err := s.conn.call(ctx, "session/set_config_option", map[string]string{"sessionId": s.id, "configId": id, "value": value}, &result); err != nil {
+		return err
+	}
+	// Changing the model can change the available reasoning levels.
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	if result.ConfigOptions != nil {
+		s.readReasoning(result.ConfigOptions)
+	} else if id == s.reasoningOption {
+		s.reasoning = value
+	}
+	return nil
+}
+
 // SetModel asks the agent to use model from the next turn on: through its
 // model config option when it has one, else session/set_model.
 func (s *session) SetModel(ctx context.Context, model string) error {
+	if model == s.model {
+		return nil
+	}
+	s.configMu.Lock()
+	version := s.configVersion
+	s.configMu.Unlock()
+	var err error
 	if s.modelOption != "" {
-		return s.conn.call(ctx, "session/set_config_option", map[string]string{"sessionId": s.id, "configId": s.modelOption, "value": model}, nil)
+		err = s.setOption(ctx, s.modelOption, model)
+	} else {
+		err = s.conn.call(ctx, "session/set_model", map[string]string{"sessionId": s.id, "modelId": model}, nil)
+		var ce *callError
+		if errors.As(err, &ce) && ce.Code == codeMethodNotFound {
+			return fmt.Errorf("acp: this harness cannot switch models: %w", err)
+		}
 	}
-	err := s.conn.call(ctx, "session/set_model", map[string]string{"sessionId": s.id, "modelId": model}, nil)
-	var ce *callError
-	if errors.As(err, &ce) && ce.Code == codeMethodNotFound {
-		return fmt.Errorf("acp: this harness cannot switch models: %w", err)
+	if err != nil {
+		return err
 	}
-	return err
+	s.model = model
+	// Fresh options can arrive in the response or in a notification.
+	// With neither, the previous model's levels no longer apply.
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	if version == s.configVersion {
+		s.readReasoning(nil)
+	}
+	return nil
 }
 
 // Cancel asks the agent to stop the running turn.
@@ -412,7 +494,8 @@ func indexOfKind(options []permissionOption, kind string) int {
 // update is the payload of a session/update notification, every variant's
 // fields in one.
 type update struct {
-	SessionUpdate string `json:"sessionUpdate"`
+	SessionUpdate string         `json:"sessionUpdate"`
+	ConfigOptions []configOption `json:"configOptions"`
 	// agent_message_chunk, agent_thought_chunk
 	Content json.RawMessage `json:"content"`
 	// tool_call, tool_call_update
@@ -451,9 +534,23 @@ func (s *session) notify(method string, params json.RawMessage) {
 		SessionID string `json:"sessionId"`
 		Update    update `json:"update"`
 	}
-	if json.Unmarshal(params, &p) != nil || p.SessionID != s.id {
+	if json.Unmarshal(params, &p) != nil {
 		return
 	}
+	s.configMu.Lock()
+	if s.id == "" || p.SessionID != s.id {
+		s.configMu.Unlock()
+		return
+	}
+	if p.Update.SessionUpdate == "config_option_update" {
+		s.readReasoning(p.Update.ConfigOptions)
+		s.configMu.Unlock()
+		if s.optionsChanged != nil {
+			s.optionsChanged()
+		}
+		return
+	}
+	s.configMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.active {

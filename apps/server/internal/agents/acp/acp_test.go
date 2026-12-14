@@ -132,6 +132,7 @@ func fakeAgent(mode string) {
 			}
 			if mode == "config" {
 				respond(m.ID, map[string]any{"sessionId": session, "configOptions": []map[string]any{
+					{"id": "effort", "category": "thought_level", "currentValue": "medium", "options": []map[string]string{{"value": "high", "name": "High"}, {"value": "medium", "name": "Medium"}}},
 					{"id": "mode", "category": "mode", "type": "select", "currentValue": "auto", "options": []map[string]string{{"value": "auto", "name": "Auto"}}},
 					{"id": "model", "category": "model", "type": "select", "currentValue": model, "options": []map[string]any{
 						{"value": "sonnet", "name": "Sonnet"},
@@ -140,7 +141,11 @@ func fakeAgent(mode string) {
 				}})
 				continue
 			}
-			respond(m.ID, map[string]any{"sessionId": session, "models": map[string]any{
+			var levels []map[string]any
+			if mode == "levels" {
+				levels = []map[string]any{{"id": "effort", "category": "thought_level", "currentValue": "low", "options": []map[string]string{{"value": "low"}}}}
+			}
+			respond(m.ID, map[string]any{"sessionId": session, "configOptions": levels, "models": map[string]any{
 				"availableModels": []map[string]string{{"modelId": "opus", "name": "Opus"}, {"modelId": "sonnet", "name": "Sonnet"}},
 				"currentModelId":  model,
 			}})
@@ -164,11 +169,20 @@ func fakeAgent(mode string) {
 				Value    string `json:"value"`
 			}
 			json.Unmarshal(m.Params, &p)
+			if mode == "config" && p.ConfigID == "effort" && p.Value == "high" {
+				respond(m.ID, map[string]any{"configOptions": []map[string]any{
+					{"id": "effort", "category": "thought_level", "currentValue": "high", "options": []map[string]string{{"value": "high", "name": "High"}}},
+				}})
+				continue
+			}
 			if mode != "config" || p.ConfigID != "model" {
 				fail(m.ID, -32602, "bad config option")
 				continue
 			}
 			model = p.Value
+			update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []map[string]any{
+				{"id": "effort", "category": "thought_level", "currentValue": "max", "options": []map[string]string{{"value": "max", "name": "Max"}}},
+			}})
 			respond(m.ID, map[string]any{})
 		case "session/set_model":
 			if mode == "nomodel" || mode == "config" {
@@ -514,6 +528,44 @@ func TestModelConfigOption(t *testing.T) {
 	}
 	if e := rec.take()[1]; e.Text != "opus" {
 		t.Fatalf("model after start: %s", shape(e))
+	}
+}
+
+func TestReasoningConfigOption(t *testing.T) {
+	o := options(t)
+	changed := false
+	o.OptionsChanged = func() { changed = true }
+	s, _ := startSession(t, harness(t, "config"), o)
+	if current, levels := s.Reasoning(); current != "medium" || len(levels) != 2 || levels[0].Name != "High" {
+		t.Fatalf("reasoning %q %v", current, levels)
+	}
+	if err := s.SetReasoning(context.Background(), "auto"); err == nil {
+		t.Fatal("accepted a mode as a reasoning level")
+	}
+	if err := s.SetReasoning(context.Background(), "high"); err != nil {
+		t.Fatal(err)
+	}
+	if current, levels := s.Reasoning(); current != "high" || len(levels) != 1 {
+		t.Fatalf("did not refresh choices: %q %v", current, levels)
+	}
+	if err := s.SetModel(context.Background(), "opus"); err != nil {
+		t.Fatal(err)
+	}
+	if current, levels := s.Reasoning(); !changed || current != "max" || len(levels) != 1 || levels[0].ID != "max" {
+		t.Fatalf("idle config update: %q %v", current, levels)
+	}
+}
+
+func TestModelSwitchWithoutNewOptions(t *testing.T) {
+	s, _ := startSession(t, harness(t, "levels"), options(t))
+	if level, _ := s.Reasoning(); level != "low" {
+		t.Fatalf("initial level %q", level)
+	}
+	if err := s.SetModel(context.Background(), "opus"); err != nil {
+		t.Fatal(err)
+	}
+	if level, levels := s.Reasoning(); level != "" || len(levels) != 0 {
+		t.Fatalf("previous model's options: %q %v", level, levels)
 	}
 }
 

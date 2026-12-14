@@ -22,6 +22,8 @@ export type ChatState = {
   harness: string;
   model?: string;
   models?: ChatModel[];
+  reasoning?: string;
+  levels?: ChatModel[];
   status: "idle" | "running" | "failed";
   session?: string;
 };
@@ -109,6 +111,7 @@ export type ImageInput = {
 export type AgentInput = {
   harness: string;
   model: string;
+  reasoning?: string;
 };
 
 export type VersionInput = {

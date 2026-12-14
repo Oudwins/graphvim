@@ -2916,7 +2916,7 @@ check(
 		);
 		eq(
 			(await text(".gv-chat-tool summary")).trim(),
-			"▸ Read src/server/upload.ts",
+			"Read src/server/upload.ts",
 			"the tool row",
 		);
 		ok((await text(".gv-chat-text")).includes("429"), "the answer's text");
@@ -3012,21 +3012,56 @@ check(
 			),
 			"the harness's error",
 		);
-		await js(`(() => {
-			const select = document.querySelector(".gv-chat-picker select");
-			select.value = "codex";
-			select.dispatchEvent(new Event("change", { bubbles: true }));
-		})()`);
-		await wait(50);
-		eq(
-			await js(`document.querySelector(".gv-chat-picker select").value`),
-			"codex",
-			"the harness",
-		);
+		await page.click(".gv-model-trigger");
+		await page.click(".gv-providers [aria-label=codex]");
 		ok(
-			await exists(`.gv-chat-picker select[aria-label=Model]`),
-			"the model picker",
+			(await text(".gv-model-trigger")).includes("GPT 6.3 Astra High"),
+			"the new provider's model and reasoning",
 		);
+	},
+);
+
+check(
+	"chat: search, favorite and pick a model and reasoning level without losing the draft",
+	async () => {
+		await page.open("chat--default");
+		await page.keys("gC");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		await page.type("check the tests");
+		await page.click(".gv-model-trigger");
+		ok(
+			!(await exists(".gv-levels")),
+			"no reasoning control without provider support",
+		);
+		await page.click(".gv-providers [aria-label=codex]");
+		await page.type("sol");
+		eq(await count(".gv-model-name"), 2, "matching models");
+		await page.click(".gv-model-star");
+		await page.click(".gv-providers [aria-label=Favorites]");
+		eq(await count(".gv-model-name"), 1, "only the starred model");
+		await page.keys("<ArrowDown><Enter>");
+		await page.click(".gv-levels button:nth-of-type(2)");
+		ok(
+			(await text(".gv-model-trigger")).includes("GPT 6.2 Sol Medium"),
+			"the chosen model and level",
+		);
+		await page.click(".gv-model-trigger");
+		await page.keys("<Escape>");
+		ok(
+			!(await exists(".gv-model-menu")) &&
+				(await exists(".gv-chat[data-mode=full]")),
+			"Escape closes only the picker",
+		);
+		eq(
+			await js(`document.querySelector(".gv-chat-input").value`),
+			"check the tests",
+			"the draft",
+		);
+		await page.click(".gv-chat-send");
+		await chatAnswered(1);
+		eq((await chatSent())[0].text, "check the tests", "the send button");
 	},
 );
 
@@ -3128,9 +3163,7 @@ check("chat: ⌘K and the page's ⌘ keys work from the composer", async () => {
 	await page.keys("<Escape>");
 	await page.keys("<C-l>");
 	await page.keys("<C-k>");
-	ok(await exists(".gv-palette"), "Ctrl-k too");
-	await page.keys("<Escape>");
-	await page.keys("<C-l>");
+	ok(!(await exists(".gv-palette")), "Ctrl-k stays in the composer");
 	await page.waitFor(
 		`document.activeElement?.classList.contains("gv-chat-input")`,
 	);

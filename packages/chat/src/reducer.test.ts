@@ -72,6 +72,28 @@ describe("reduce", () => {
 		expect(done.chat.harness).toBe("claude");
 	});
 
+	it("times work from the first activity and skips canceled queued turns", () => {
+		const view = fold([
+			ev({ type: "turn.started", turn: "t1", text: "review" }),
+			ev({ type: "turn.started", turn: "t2", text: "queued" }),
+			{
+				...ev({
+					type: "item.started",
+					turn: "t1",
+					item: { id: "a", kind: "tool" },
+				}),
+				at: "2026-12-07T10:00:24Z",
+			},
+			{
+				...ev({ type: "turn.ended", turn: "t2", status: "interrupted" }),
+				at: "2026-12-07T10:01:00Z",
+			},
+			{ ...ev({ type: "turn.ended", turn: "t1" }), at: "2026-12-07T10:01:24Z" },
+		]);
+		expect(view.turns[0].duration).toBe(60);
+		expect(view.turns[1].duration).toBeUndefined();
+	});
+
 	it("ignores an event it has folded already", () => {
 		const start = ev({ type: "turn.started", turn: "t1", text: "hi" });
 		const once = fold([start]);

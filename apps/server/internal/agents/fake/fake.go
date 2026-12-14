@@ -32,6 +32,8 @@ type Harness struct {
 	Script    func(prompt string) Reply
 	Resumable bool
 	Models    []agents.Model
+	Levels    []agents.Model
+	Reasoning string
 	// StartErr fails every Start.
 	StartErr error
 	// Hold, when set, holds every Start until it is closed.
@@ -119,6 +121,15 @@ type session struct {
 func (s *session) ID() string             { return s.id }
 func (s *session) Resumed() bool          { return s.resumed }
 func (s *session) Models() []agents.Model { return s.h.Models }
+
+func (s *session) Reasoning() (string, []agents.Model) {
+	return s.h.Reasoning, s.h.Levels
+}
+
+func (s *session) SetReasoning(_ context.Context, level string) error {
+	s.h.Reasoning = level
+	return nil
+}
 
 func (s *session) Prompt(ctx context.Context, text string, images []agents.ImageData) error {
 	s.h.mu.Lock()

@@ -113,14 +113,48 @@ export function createFixtureChat(
 ): ChatHost {
 	let seq = 0;
 	let turns = 0;
-	let chat: ChatState = {
-		harness: "claude",
-		status: "idle",
-		models: [
-			{ id: "sonnet", name: "Sonnet" },
-			{ id: "opus", name: "Opus" },
+	const catalog = new Map([
+		[
+			"claude",
+			[
+				{ id: "sonnet", name: "Claude Sonnet 5.5" },
+				{ id: "opus", name: "Claude Opus 5.5" },
+			],
 		],
+		[
+			"codex",
+			[
+				"6.3 Astra",
+				"6.2 Sol",
+				"6.2 Astra",
+				"6.1 Terra",
+				"6.1 Sol",
+				"6.0 Astra",
+				"6.0 Luna",
+			].map((name) => ({
+				id: `gpt-${name.toLowerCase().replace(" ", "-")}`,
+				name: `GPT ${name}`,
+			})),
+		],
+		["cursor", [{ id: "composer", name: "Composer 2.5" }]],
+	]);
+	const agent = (harness: string, model = "", reasoning?: string) => {
+		const models = catalog.get(harness);
+		const levels =
+			harness === "codex"
+				? ["Low", "Medium", "High", "Extra High", "Max", "Ultra"].map(
+						(name) => ({ id: name.toLowerCase(), name }),
+					)
+				: undefined;
+		return {
+			harness,
+			model: model || models?.[0]?.id,
+			models,
+			levels,
+			reasoning: reasoning || (levels ? "high" : undefined),
+		};
 	};
+	let chat: ChatState = { ...agent("claude"), status: "idle" };
 	const event = (e: Omit<ChatEvent, "seq" | "at">): ChatEvent => ({
 		...e,
 		seq: ++seq,
@@ -155,7 +189,7 @@ export function createFixtureChat(
 	const images = new Map<string, string>();
 	return {
 		view,
-		harnesses: () => ["claude", "codex", "cursor"],
+		harnesses: () => [...catalog.keys()],
 		connection: () => "live",
 		send: async ({ id: turn, text, context, images: sentImages = [] }) => {
 			sent.push({ text, context });
@@ -184,7 +218,8 @@ export function createFixtureChat(
 			if (turn) push({ type: "turn.ended", turn, status: "interrupted" });
 			state({ status: "idle" });
 		},
-		setAgent: async (harness, model) => state({ harness, model }),
+		setAgent: async (harness, model, reasoning) =>
+			state(agent(harness, model, reasoning)),
 		// The script's agent is there from the start.
 		warm: async () => {},
 		screen: async (screen) => {

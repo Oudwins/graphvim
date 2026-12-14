@@ -74,6 +74,7 @@ describe("createLiveChatHost", () => {
 			context: { tab: "review" },
 		});
 		await host.setAgent("codex", "");
+		await host.setAgent("codex", "astra", "high");
 		await host.interrupt();
 		await host.warm();
 		await host.pin({ id: "chat-t1", title: "Retry", blocks: [] });
@@ -84,6 +85,7 @@ describe("createLiveChatHost", () => {
 				{ id: "t2", text: "and on 429?", context: { tab: "review" } },
 			],
 			["agent", pr, { harness: "codex", model: "" }],
+			["agent", pr, { harness: "codex", model: "astra", reasoning: "high" }],
 			["interrupt", pr],
 			["warm", pr],
 			["tab", pr, "chat-t1", { title: "Retry", blocks: [] }],
