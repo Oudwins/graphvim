@@ -13,8 +13,12 @@ const handoverLimit = 60_000
 // preamble (and, after a harness change or a session that could not be
 // resumed, the earlier turns), then where the reviewer's cursor was, on a
 // fresh session or when it moved since the message before, and what the
-// message mentions, then the message. The caller holds c.mu.
+// message mentions, then the message. A slash command is sent alone, as
+// the harness runs it only at the prompt's start. The caller holds c.mu.
 func (c *chat) promptText(q queued, fresh bool) string {
+	if isCommand(q.text) {
+		return q.text
+	}
 	var b strings.Builder
 	if fresh {
 		fmt.Fprintf(&b, preamble, c.pr.Owner, c.pr.Repo, c.pr.Number)
@@ -35,6 +39,11 @@ func (c *chat) promptText(q queued, fresh bool) string {
 	}
 	b.WriteString(q.text)
 	return b.String()
+}
+
+// isCommand is whether text is a slash command, such as a skill: /name.
+func isCommand(text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text), "/")
 }
 
 const preamble = `You are the agent of graphvim's review page for the pull request %s/%s#%d. The reviewer asks quick questions about the code or the PR, asks for tabs of the review document and changes to them, and asks for explanations with diagrams and tables.
@@ -87,7 +96,8 @@ func (c *chat) contextBefore(turn string) TurnContext {
 		if e.Turn == turn {
 			break
 		}
-		if e.Context != nil {
+		// A slash command was sent without its cursor.
+		if e.Context != nil && !isCommand(e.Text) {
 			before = *e.Context
 		}
 	}

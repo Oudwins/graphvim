@@ -187,6 +187,36 @@ func TestCursorIsSentWhenItMoves(t *testing.T) {
 	}
 }
 
+func TestSlashCommandIsSentAlone(t *testing.T) {
+	claude := &fake.Harness{Resumable: true, Script: func(string) fake.Reply {
+		return fake.Reply{Events: fake.Text("a1", "ok")}
+	}}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
+	at := agents.TurnContext{Tab: "review", Path: "api/retry.go", Lines: []int{10, 10}, Mentions: []string{"api/http.go"}}
+	e.m.Send(pr, "", "/review-doc focus on retries", at)
+	e.wait(t, ended(1))
+	if state, _ := e.m.State(pr); state.Session != "" {
+		t.Fatalf("kept session %q that never had the preamble", state.Session)
+	}
+	e.m.Send(pr, "", "and on 429?", at)
+	e.wait(t, ended(2))
+	p := claude.Prompts()
+	if p[0] != "/review-doc focus on retries" {
+		t.Fatalf("slash command sent as %q", p[0])
+	}
+	if !strings.Contains(p[1], "acme/api#128") {
+		t.Fatalf("the message after a slash command lacks the preamble:\n%s", p[1])
+	}
+	// The cursor moved with a command is sent with the message after it.
+	moved := agents.TurnContext{Tab: "review", Path: "api/retry.go", Lines: []int{20, 20}}
+	e.m.Send(pr, "", "/review-doc", moved)
+	e.m.Send(pr, "", "and here?", moved)
+	e.wait(t, ended(4))
+	if p := claude.Prompts(); !strings.Contains(p[3], "api/retry.go:20") {
+		t.Fatalf("the message after a command lacks the moved cursor:\n%s", p[3])
+	}
+}
+
 func TestDeltasCoalesce(t *testing.T) {
 	claude := &fake.Harness{Script: func(string) fake.Reply {
 		return fake.Reply{Events: fake.Text("a1", "It retries.")[:3], Hold: true}
