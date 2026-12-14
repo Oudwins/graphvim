@@ -113,6 +113,34 @@ export const Answered = story({
 	},
 });
 
+// An answer with a markdown table (its # column right-aligned) whose short
+// columns must not break mid-word.
+export const Table = story({
+	chat: {
+		history: [
+			{
+				text: "what does the checklist check?",
+				items: [
+					{
+						id: "a1",
+						kind: "text",
+						text: [
+							"| # | Item | Kind | Pass when |",
+							"|--:|---|---|---|",
+							"| 1 | **Platform and category are set** | auto | `platform` is set to a non-default option and `category` is set |",
+							"| 2 | **At least one CTA added** | auto | `ctas.length >= 1` |",
+							"| 3 | **SEO links applied** | auto | `publishChecklist.seoLinksRunAt` is set (the Apply SEO Links tool has run) |",
+							'| 4 | **I ran this article through the Ask Growth copy bot** | confirm | `publishChecklist.copyBot === true` (hinted: "Ask in #ask-growth and tick once the bot replies.") |',
+							"",
+							'The list is complete when every item\'s `status !== "fail"`.',
+						].join("\n"),
+					},
+				],
+			},
+		],
+	},
+});
+
 // A chat many screens tall, to scroll.
 export const Long = story({
 	chat: {

@@ -172,6 +172,14 @@ html.gv-chat-open .gv-prompt {
 	max-width: 100%;
 	overflow-x: auto;
 }
+/* Breaking words anywhere would let a table squeeze a column to one
+   letter; long code still breaks, so the table fits the panel. */
+.gv-chat-text table {
+	overflow-wrap: normal;
+}
+.gv-chat-text table code {
+	overflow-wrap: anywhere;
+}
 .gv-chat-wait {
 	color: var(--gv-muted);
 }
