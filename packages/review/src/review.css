@@ -622,6 +622,30 @@
 	max-width: 100%;
 }
 
+/* Separate borders, so the table keeps the padding that lines it up with
+   the text around it. */
+.gv-md table {
+	border-spacing: 0;
+	font-size: 13.5px;
+}
+
+.gv-md th,
+.gv-md td {
+	padding: 3px 12px 3px 0;
+	border-bottom: 1px solid var(--gv-border);
+	vertical-align: top;
+}
+
+.gv-md th {
+	color: var(--gv-muted);
+	font-weight: 600;
+}
+
+/* A column the markdown aligns keeps its align attribute. */
+.gv-md th:not([align]) {
+	text-align: left;
+}
+
 .gv-md h1,
 .gv-md h2,
 .gv-md h3 {
