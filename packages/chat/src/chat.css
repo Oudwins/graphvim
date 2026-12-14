@@ -98,6 +98,48 @@ html.gv-chat-open .gv-prompt {
 	background: var(--gv-cursor);
 	white-space: pre-wrap;
 }
+.gv-chat-images,
+.gv-chat-attached {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem;
+}
+.gv-chat-images:not(:only-child) {
+	margin-bottom: 0.3rem;
+}
+.gv-chat-images img {
+	display: block;
+	max-width: 100%;
+	max-height: 12rem;
+	border-radius: 4px;
+}
+.gv-chat-attached {
+	margin-bottom: 0.35rem;
+}
+.gv-chat-attached span {
+	position: relative;
+}
+.gv-chat-attached img {
+	display: block;
+	height: 3.5rem;
+	border: 1px solid var(--gv-border);
+	border-radius: 4px;
+}
+.gv-chat-attached button {
+	position: absolute;
+	top: -0.35rem;
+	right: -0.35rem;
+	width: 1.1rem;
+	height: 1.1rem;
+	padding: 0;
+	border: 1px solid var(--gv-border);
+	border-radius: 50%;
+	background: var(--gv-bg);
+	color: var(--gv-fg);
+	font-size: 11px;
+	line-height: 1;
+	cursor: pointer;
+}
 .gv-chat-text.is-streaming {
 	white-space: pre-wrap;
 }

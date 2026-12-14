@@ -11,6 +11,7 @@ export type ChatEvent = {
   turn?: string;
   text?: string;
   context?: TurnContext;
+  images?: ChatImage[];
   item?: ChatItem;
   itemId?: string;
   status?: "" | "completed" | "interrupted" | "failed";
@@ -38,6 +39,11 @@ export type TurnContext = {
   side?: string;
   lines?: number[];
   mentions?: string[];
+};
+
+export type ChatImage = {
+  id: string;
+  mimeType: string;
 };
 
 export type ChatItem = {
@@ -92,6 +98,12 @@ export type TurnInput = {
   id: string;
   text: string;
   context: TurnContext;
+  images?: ImageInput[];
+};
+
+export type ImageInput = {
+  mimeType: string;
+  data: string;
 };
 
 export type AgentInput = {

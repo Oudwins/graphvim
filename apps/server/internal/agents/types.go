@@ -20,7 +20,8 @@ import (
 const (
 	// The harness, model or status changed. Chat is set.
 	EventChat = "chat.updated"
-	// A message was sent: Turn, Text and Context are set.
+	// A message was sent: Turn, Text and Context are set, and Images when
+	// it carries any.
 	EventTurnStarted = "turn.started"
 	// An item began. Turn and Item are set.
 	EventItemStarted = "item.started"
@@ -81,6 +82,7 @@ type Event struct {
 	Turn    string       `json:"turn,omitempty"`
 	Text    string       `json:"text,omitempty"`
 	Context *TurnContext `json:"context,omitempty"`
+	Images  []Image      `json:"images,omitempty"`
 	Item    *Item        `json:"item,omitempty"`
 	ItemID  string       `json:"itemId,omitempty"`
 	Status  string       `json:"status,omitempty"`
@@ -148,6 +150,21 @@ type TurnContext struct {
 	Side     string   `json:"side,omitempty"`
 	Lines    []int    `json:"lines,omitempty"`
 	Mentions []string `json:"mentions,omitempty"`
+}
+
+// Image is an image sent with a message, kept in the PR's folder (see
+// Manager.ImageFile): ID is its file's name, its content's hash and an
+// extension of its type.
+type Image struct {
+	ID       string `json:"id"`
+	MimeType string `json:"mimeType"`
+}
+
+// ImageData is an image's bytes and type, as a message brings it and a
+// session is sent it.
+type ImageData struct {
+	MimeType string
+	Data     []byte
 }
 
 // Item is one thing a turn shows: text or reasoning (Text), a plan (Steps),
@@ -241,9 +258,10 @@ type Session interface {
 	Resumed() bool
 	// Models is what the agent offers; may be empty.
 	Models() []Model
-	// Prompt sends one message and returns when the agent's turn ends:
-	// nil when it completed, ErrInterrupted after Cancel.
-	Prompt(ctx context.Context, text string) error
+	// Prompt sends one message, its text and images, and returns when the
+	// agent's turn ends: nil when it completed, ErrInterrupted after
+	// Cancel.
+	Prompt(ctx context.Context, text string, images []ImageData) error
 	// SetModel switches the model for the next turns.
 	SetModel(ctx context.Context, model string) error
 	// Cancel stops the running turn, if any.

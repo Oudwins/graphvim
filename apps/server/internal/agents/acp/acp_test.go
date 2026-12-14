@@ -34,8 +34,9 @@ func TestMain(m *testing.M) {
 //	wait    nothing until session/cancel, then stopReason cancelled
 //	crash   writes to stderr and exits
 //	model   one message chunk naming the current model
+//	look    one message chunk naming each image sent after the text
 //
-// Mode "nomodel" has no session/set_model.
+// Mode "nomodel" has no session/set_model; mode "image" takes images.
 func fakeAgent(mode string) {
 	out := json.NewEncoder(os.Stdout)
 	var writeMu sync.Mutex
@@ -106,7 +107,9 @@ func fakeAgent(mode string) {
 				fail(m.ID, -32602, "bad initialize")
 				continue
 			}
-			respond(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true}})
+			respond(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{
+				"loadSession": true, "promptCapabilities": map[string]bool{"image": mode == "image"},
+			}})
 		case "session/new":
 			var p struct {
 				Cwd        string `json:"cwd"`
@@ -183,13 +186,24 @@ func fakeAgent(mode string) {
 		case "session/prompt":
 			var p struct {
 				Prompt []struct {
-					Text string `json:"text"`
+					Type     string `json:"type"`
+					Text     string `json:"text"`
+					MimeType string `json:"mimeType"`
+					Data     string `json:"data"`
 				} `json:"prompt"`
 			}
 			json.Unmarshal(m.Params, &p)
 			id := m.ID
+			first := p.Prompt[0]
 			go func() {
-				switch p.Prompt[0].Text {
+				switch first.Text {
+				case "look":
+					seen := []string{}
+					for _, b := range p.Prompt[1:] {
+						seen = append(seen, b.Type+" "+b.MimeType+" "+b.Data)
+					}
+					update(text("agent_message_chunk", strings.Join(seen, ", ")))
+					respond(id, map[string]any{"stopReason": "end_turn"})
 				case "stream":
 					update(text("agent_message_chunk", "Hel"))
 					update(text("agent_message_chunk", "lo"))
@@ -341,7 +355,7 @@ func TestNewSessionAndStream(t *testing.T) {
 	if !reflect.DeepEqual(s.Models(), want) {
 		t.Fatalf("models %v", s.Models())
 	}
-	if err := s.Prompt(context.Background(), "stream"); err != nil {
+	if err := s.Prompt(context.Background(), "stream", nil); err != nil {
 		t.Fatal(err)
 	}
 	events := rec.take()
@@ -379,7 +393,7 @@ func TestNewSessionAndStream(t *testing.T) {
 func TestCancel(t *testing.T) {
 	s, rec := startSession(t, harness(t, "full"), options(t))
 	done := make(chan error, 1)
-	go func() { done <- s.Prompt(context.Background(), "wait") }()
+	go func() { done <- s.Prompt(context.Background(), "wait", nil) }()
 	rec.wait(t, 1)
 	s.Cancel()
 	select {
@@ -400,7 +414,26 @@ func TestContextCancelsTurn(t *testing.T) {
 	s, _ := startSession(t, harness(t, "full"), options(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if err := s.Prompt(ctx, "wait"); !errors.Is(err, agents.ErrInterrupted) {
+	if err := s.Prompt(ctx, "wait", nil); !errors.Is(err, agents.ErrInterrupted) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// Images go to an agent that takes them as image blocks after the text;
+// an agent that does not take them is not sent the turn.
+func TestPromptWithImages(t *testing.T) {
+	images := []agents.ImageData{{MimeType: "image/png", Data: []byte("png!")}, {MimeType: "image/jpeg", Data: []byte("jpg")}}
+	s, rec := startSession(t, harness(t, "image"), options(t))
+	if err := s.Prompt(context.Background(), "look", images); err != nil {
+		t.Fatal(err)
+	}
+	events := rec.take()
+	got := shape(events[len(events)-1])
+	if want := `item.completed text "image image/png cG5nIQ==, image image/jpeg anBn"`; got != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
+	plain, _ := startSession(t, harness(t, "full"), options(t))
+	if err := plain.Prompt(context.Background(), "look", images); err == nil || !strings.Contains(err.Error(), "does not take images") {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -412,7 +445,7 @@ func TestResume(t *testing.T) {
 	if s.ID() != "old" || !s.Resumed() {
 		t.Fatalf("id %q resumed %v", s.ID(), s.Resumed())
 	}
-	if err := s.Prompt(context.Background(), "model"); err != nil {
+	if err := s.Prompt(context.Background(), "model", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range rec.take() {
@@ -433,7 +466,7 @@ func TestResumeFallsBackToNew(t *testing.T) {
 
 func TestCrash(t *testing.T) {
 	s, rec := startSession(t, harness(t, "full"), options(t))
-	err := s.Prompt(context.Background(), "crash")
+	err := s.Prompt(context.Background(), "crash", nil)
 	if err == nil || !strings.Contains(err.Error(), "boom: out of cheese") {
 		t.Fatalf("err %v", err)
 	}
@@ -442,7 +475,7 @@ func TestCrash(t *testing.T) {
 		t.Fatalf("last event %s", shape(last))
 	}
 	// The process is gone: the next turn fails at once with the same story.
-	if err := s.Prompt(context.Background(), "model"); err == nil || !strings.Contains(err.Error(), "boom") {
+	if err := s.Prompt(context.Background(), "model", nil); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("second prompt: %v", err)
 	}
 }
@@ -451,7 +484,7 @@ func TestSetModel(t *testing.T) {
 	o := options(t)
 	o.Model = "opus"
 	s, rec := startSession(t, harness(t, "full"), o)
-	if err := s.Prompt(context.Background(), "model"); err != nil {
+	if err := s.Prompt(context.Background(), "model", nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := rec.take()[1]; e.Text != "opus" {
@@ -460,7 +493,7 @@ func TestSetModel(t *testing.T) {
 	if err := s.SetModel(context.Background(), "sonnet"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Prompt(context.Background(), "model"); err != nil {
+	if err := s.Prompt(context.Background(), "model", nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := rec.take()[1]; e.Text != "sonnet" {
@@ -476,7 +509,7 @@ func TestModelConfigOption(t *testing.T) {
 	if !reflect.DeepEqual(s.Models(), want) {
 		t.Fatalf("models %v", s.Models())
 	}
-	if err := s.Prompt(context.Background(), "model"); err != nil {
+	if err := s.Prompt(context.Background(), "model", nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := rec.take()[1]; e.Text != "opus" {
@@ -500,7 +533,7 @@ func TestCloseStopsEmitting(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- s.Prompt(context.Background(), "wait") }()
+	go func() { done <- s.Prompt(context.Background(), "wait", nil) }()
 	rec.wait(t, 1)
 	s.Close()
 	s.Close()

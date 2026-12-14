@@ -237,6 +237,8 @@ func DefaultRegistry() *Registry {
 	reg.Register("ScreenGraph", "chat", reflect.TypeOf(agents.ScreenGraph{}), nil)
 	reg.Register("Cite", "chat", reflect.TypeOf(agents.Cite{}), citeSchema)
 	reg.Register("TurnInput", "chat", reflect.TypeOf(api.TurnInput{}), nil)
+	reg.Register("ImageInput", "chat", reflect.TypeOf(api.ImageInput{}), nil)
+	reg.Register("ChatImage", "chat", reflect.TypeOf(agents.Image{}), nil)
 	reg.Register("AgentInput", "chat", reflect.TypeOf(api.AgentInput{}), nil)
 	reg.Register("VersionInput", "chat", reflect.TypeOf(api.VersionInput{}), nil)
 	reg.Register("PinInput", "chat", reflect.TypeOf(api.PinInput{}), nil)

@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,10 @@ const maxOutput = 4000
 type initializeResult struct {
 	ProtocolVersion   int `json:"protocolVersion"`
 	AgentCapabilities struct {
-		LoadSession bool `json:"loadSession"`
+		LoadSession        bool `json:"loadSession"`
+		PromptCapabilities struct {
+			Image bool `json:"image"`
+		} `json:"promptCapabilities"`
 	} `json:"agentCapabilities"`
 }
 
@@ -157,6 +161,7 @@ func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(age
 		}
 		servers = append(servers, mcpServer{Name: m.Name, Command: m.Command, Args: args, Env: env})
 	}
+	s.images = init.AgentCapabilities.PromptCapabilities.Image
 	var res sessionResult
 	if o.Resume != "" && init.AgentCapabilities.LoadSession {
 		err = c.call(ctx, "session/load", map[string]any{"sessionId": o.Resume, "cwd": o.Cwd, "mcpServers": servers}, &res)
@@ -197,6 +202,8 @@ type session struct {
 	// modelOption is the config option that switches the model, when the
 	// agent has one.
 	modelOption string
+	// images is whether the agent takes images in a prompt.
+	images bool
 	// tag is drawn at random per session, so the ids of its items never
 	// repeat those of an earlier session of the same chat.
 	tag string
@@ -242,9 +249,21 @@ type promptResult struct {
 	StopReason string `json:"stopReason"`
 }
 
-// Prompt sends text and returns when the agent ends the turn. Ending ctx
-// cancels the turn, which still waits for the agent's answer.
-func (s *session) Prompt(ctx context.Context, text string) error {
+// Prompt sends text and images and returns when the agent ends the turn.
+// Ending ctx cancels the turn, which still waits for the agent's answer.
+func (s *session) Prompt(ctx context.Context, text string, images []agents.ImageData) error {
+	if len(images) > 0 && !s.images {
+		return errors.New("this agent does not take images")
+	}
+	// The text first: a harness runs a slash command only at the prompt's
+	// start.
+	prompt := []map[string]string{}
+	if text != "" {
+		prompt = append(prompt, map[string]string{"type": "text", "text": text})
+	}
+	for _, img := range images {
+		prompt = append(prompt, map[string]string{"type": "image", "mimeType": img.MimeType, "data": base64.StdEncoding.EncodeToString(img.Data)})
+	}
 	s.mu.Lock()
 	if s.active {
 		s.mu.Unlock()
@@ -260,7 +279,7 @@ func (s *session) Prompt(ctx context.Context, text string) error {
 	var res promptResult
 	err := s.conn.call(context.Background(), "session/prompt", map[string]any{
 		"sessionId": s.id,
-		"prompt":    []map[string]string{{"type": "text", "text": text}},
+		"prompt":    prompt,
 	}, &res)
 	stop()
 

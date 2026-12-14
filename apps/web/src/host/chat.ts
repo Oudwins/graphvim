@@ -35,6 +35,7 @@ export function createLiveChatHost(pr: PrKey) {
 		harnesses,
 		connection,
 		send: (turn) => api.sendTurn(pr, turn),
+		image: (id) => api.chatImageUrl(pr, id),
 		interrupt: () => api.interrupt(pr),
 		warm: () => api.warmChat(pr),
 		setAgent: (harness, model) => api.setAgent(pr, { harness, model }),
