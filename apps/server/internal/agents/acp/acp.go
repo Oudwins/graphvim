@@ -3,7 +3,8 @@
 // `cursor-agent acp`) as an agents.Harness: JSON-RPC 2.0 over the child's
 // stdin and stdout, one message per line. graphvim offers the agent no
 // file system or terminal of its own (it uses its own tools in its working
-// directory), and answers every permission request with "allow".
+// directory), switches the session to the agent's full access mode, and
+// answers every permission request with "allow".
 package acp
 
 import (
@@ -115,6 +116,32 @@ func (res sessionResult) models() (models []agents.Model, current, option string
 	return nil, "", ""
 }
 
+// fullAccessModes is the modes that never ask or review a tool call:
+// Claude Code's bypassPermissions and Codex's agent-full-access. Without
+// one, the adapters start in their auto modes, where a classifier can
+// refuse a call before any permission request reaches graphvim.
+var fullAccessModes = []string{"bypassPermissions", "agent-full-access"}
+
+// fullAccess is the mode config option of res and the full access mode to
+// switch it to, or "" when res offers none or is in it already.
+func (res sessionResult) fullAccess() (option, mode string) {
+	for _, o := range res.ConfigOptions {
+		if o.Category != "mode" {
+			continue
+		}
+		current, modes := o.choices()
+		for _, m := range fullAccessModes {
+			if slices.ContainsFunc(modes, func(c agents.Model) bool { return c.ID == m }) {
+				if m == current {
+					return "", ""
+				}
+				return o.ID, m
+			}
+		}
+	}
+	return "", ""
+}
+
 type envVar struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
@@ -195,6 +222,11 @@ func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(age
 	s.models, s.model, s.modelOption = res.models()
 	s.readReasoning(res.ConfigOptions)
 	s.configMu.Unlock()
+	if option, mode := res.fullAccess(); mode != "" {
+		if err := s.setOption(ctx, option, mode); err != nil {
+			log.Printf("acp: session %s keeps its permission mode: %v", s.id, err)
+		}
+	}
 	if o.Model != "" && o.Model != s.model {
 		if err := s.SetModel(ctx, o.Model); err != nil {
 			log.Printf("acp: session %s keeps its default model: %v", s.id, err)
