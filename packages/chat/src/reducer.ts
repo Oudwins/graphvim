@@ -19,6 +19,8 @@ export type Turn = {
 	readonly items: readonly ChatItem[];
 	readonly status: "waiting" | "running" | NonNullable<ChatEvent["status"]>;
 	readonly error?: string;
+	readonly started?: number;
+	readonly duration?: number;
 	// The ids of its items whose text is still arriving.
 	readonly streaming: ReadonlySet<string>;
 };
@@ -95,13 +97,20 @@ export function reduce(view: ChatView, e: ChatEvent): ChatView {
 				...turn,
 				status: e.status || "completed",
 				error: e.error,
+				duration: turn.started
+					? Math.max(0, Math.floor((Date.parse(e.at) - turn.started) / 1000))
+					: undefined,
 				streaming: new Set(),
 			}));
 		case "item.started": {
 			const item = e.item;
 			if (!item) return next;
 			return changeTurn(next, e.turn, (turn) => {
-				const put = putItem(turn, item);
+				// A queued turn can wait a long time before its first activity.
+				const put = putItem(
+					{ ...turn, started: turn.started ?? Date.parse(e.at) },
+					item,
+				);
 				return item.kind === "text" || item.kind === "reasoning"
 					? { ...put, streaming: new Set(turn.streaming).add(item.id) }
 					: put;

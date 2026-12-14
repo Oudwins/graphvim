@@ -95,14 +95,16 @@ type Event struct {
 // Session is the harness's own id for the conversation, used to resume it
 // after a restart; empty until a session started.
 type ChatState struct {
-	Harness string  `json:"harness"`
-	Model   string  `json:"model,omitempty"`
-	Models  []Model `json:"models,omitempty"`
-	Status  string  `json:"status"`
-	Session string  `json:"session,omitempty"`
+	Harness   string  `json:"harness"`
+	Model     string  `json:"model,omitempty"`
+	Models    []Model `json:"models,omitempty"`
+	Reasoning string  `json:"reasoning,omitempty"`
+	Levels    []Model `json:"levels,omitempty"`
+	Status    string  `json:"status"`
+	Session   string  `json:"session,omitempty"`
 }
 
-// Model is one model a harness offers.
+// Model names a choice in the model or reasoning selector.
 type Model struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -239,6 +241,8 @@ type StartOptions struct {
 	MCPServers []MCPServer
 	Model      string
 	Resume     string
+	// OptionsChanged reports a provider update, even between prompts.
+	OptionsChanged func()
 }
 
 // MCPServer is a stdio MCP server the agent runs, as ACP's session/new
@@ -258,6 +262,9 @@ type Session interface {
 	Resumed() bool
 	// Models is what the agent offers; may be empty.
 	Models() []Model
+	// Reasoning returns the active level and the choices offered by the agent.
+	Reasoning() (string, []Model)
+	SetReasoning(ctx context.Context, level string) error
 	// Prompt sends one message, its text and images, and returns when the
 	// agent's turn ends: nil when it completed, ErrInterrupted after
 	// Cancel.

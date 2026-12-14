@@ -18,6 +18,7 @@ import { For, Show } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, flush } from "solid-js";
 import type { ChatHost } from "./host.ts";
 import { CHAT_BINDINGS, COMPOSER } from "./keys.ts";
+import { Picker } from "./Picker.tsx";
 import { busy, newest, type Turn } from "./reducer.ts";
 
 type Mode = "closed" | "panel" | "full";
@@ -67,6 +68,7 @@ export function Chat(props: {
 	// Images pasted or dropped whose bytes are still being read: a plain
 	// count, as a signal's write shows only after the batch it is in.
 	let reading = 0;
+	let upload: HTMLInputElement | undefined;
 	let composer: HTMLTextAreaElement | undefined;
 	let log: HTMLDivElement | undefined;
 	let aside: HTMLElement | undefined;
@@ -93,7 +95,7 @@ export function Chat(props: {
 	const scroll = (command: string) => {
 		const step = { "chat.scrollDown": 1, "chat.scrollUp": -1 }[command];
 		if (!step) return false;
-		log?.scrollBy({ top: (step * log.clientHeight) / 2 });
+		log?.scrollBy({ top: step * Math.round(log.clientHeight / 2) });
 		return true;
 	};
 	const toPage = () => {
@@ -188,7 +190,11 @@ export function Chat(props: {
 				if (command.startsWith("tab.")) engine.execute(command);
 			};
 			const onKey = (ev: KeyboardEvent) => {
-				if (ev.target instanceof HTMLTextAreaElement) return;
+				if (
+					ev.target instanceof HTMLTextAreaElement ||
+					(ev.target instanceof Element && ev.target.closest(".gv-model-menu"))
+				)
+					return;
 				if (ev.target instanceof HTMLIFrameElement) return;
 				if (["Shift", "Control", "Alt", "Meta"].includes(ev.key)) return;
 				if (ev.key === "Escape") {
@@ -580,7 +586,6 @@ export function Chat(props: {
 				style={mode() === "full" ? { top: `${top()}px` } : undefined}
 			>
 				<header class="gv-chat-head">
-					<Picker host={props.host} />
 					<Show when={busy(view())}>
 						<span class="gv-chat-working">● working</span>
 					</Show>
@@ -702,8 +707,10 @@ export function Chat(props: {
 					</Show>
 					<textarea
 						class="gv-chat-input"
-						rows={mode() === "full" ? 3 : 2}
-						placeholder="Ask the agent… (@ mentions a file, hunk or tab; paste or drop images)"
+						rows={2}
+						placeholder="Ask about this PR…"
+						aria-label="Ask about this PR"
+						title={`@ mentions a file, hunk or tab · Paste or drop images · Enter sends · Shift-Enter adds a line · ${key("chat.leave")} returns to the page`}
 						value={draft()}
 						ref={(el) => {
 							composer = el;
@@ -728,19 +735,58 @@ export function Chat(props: {
 						}}
 						onBlur={() => setMention(undefined)}
 					/>
-					<div class="gv-chat-hint">
-						<span>
-							↵ send · ⇧↵ newline · <kbd>{key("chat.leave")}</kbd> page
-							<Show when={busy(view())}>
-								{" "}
-								· <kbd>{key("chat.stop")}</kbd> stop
-							</Show>
-						</span>
+					<div class="gv-chat-actions">
+						<input
+							hidden
+							type="file"
+							multiple
+							accept={IMAGE_TYPES.join(",")}
+							ref={(el) => {
+								upload = el;
+							}}
+							onChange={(ev) => {
+								attach([...(ev.currentTarget.files ?? [])]);
+								ev.currentTarget.value = "";
+								focusComposer();
+							}}
+						/>
+						<button
+							type="button"
+							aria-label="Attach images"
+							title="Attach images"
+							onClick={() => upload?.click()}
+						>
+							<svg aria-hidden="true" viewBox="0 0 24 24">
+								<path d="m20 12-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 1 1-2.8-2.8l8.2-8.2" />
+							</svg>
+						</button>
+						<Picker host={props.host} focusComposer={focusComposer} />
 						<Show when={busy(view())}>
-							<button type="button" class="gv-chat-stop" onClick={stop}>
-								■ Stop
+							<button
+								type="button"
+								class="gv-chat-stop"
+								aria-label="Stop"
+								title={`Stop (${key("chat.stop")})`}
+								onClick={stop}
+							>
+								■
 							</button>
 						</Show>
+						<button
+							type="button"
+							class="gv-chat-send"
+							aria-label="Send"
+							title="Send (Enter)"
+							disabled={!draft().trim() && !attached().length}
+							onClick={() => {
+								send();
+								focusComposer();
+							}}
+						>
+							<svg aria-hidden="true" viewBox="0 0 24 24">
+								<path d="M12 20V4m-7 7 7-7 7 7" />
+							</svg>
+						</button>
 					</div>
 					<Show when={note()}>
 						<output class="gv-chat-error">{note()}</output>
@@ -748,58 +794,6 @@ export function Chat(props: {
 				</div>
 			</aside>
 		</Show>
-	);
-}
-
-// The harness and model the chat runs. A harness change starts a new agent,
-// which is told the conversation so far; not while one is answering.
-function Picker(props: { host: ChatHost }) {
-	const chat = () => props.host.view().chat;
-	const [error, setError] = createSignal("");
-	// A new harness starts at once, so its models show; with a session
-	// running, the warm-up does nothing.
-	const set = (harness: string, model: string) =>
-		props.host
-			.setAgent(harness, model)
-			.then(() => props.host.warm())
-			.then(
-				() => setError(""),
-				(err: unknown) => setError(errorText(err)),
-			);
-	return (
-		<span class="gv-chat-picker">
-			<select
-				aria-label="Harness"
-				disabled={busy(props.host.view())}
-				value={chat().harness}
-				onChange={(ev) => set(ev.currentTarget.value, "")}
-			>
-				<For each={props.host.harnesses()}>
-					{(name) => <option value={name}>{name}</option>}
-				</For>
-			</select>
-			<Show when={chat().models?.length}>
-				<select
-					aria-label="Model"
-					value={chat().model ?? ""}
-					onChange={(ev) => set(chat().harness, ev.currentTarget.value)}
-				>
-					<Show when={!chat().model}>
-						<option value="" disabled>
-							default
-						</option>
-					</Show>
-					<For each={chat().models ?? []}>
-						{(m) => <option value={m.id}>{m.name || m.id}</option>}
-					</For>
-				</select>
-			</Show>
-			<Show when={error()}>
-				<span class="gv-chat-error" title={error()}>
-					!
-				</span>
-			</Show>
-		</span>
 	);
 }
 
@@ -827,6 +821,15 @@ function TurnView(props: {
 				</Show>
 				{props.turn.text}
 			</div>
+			<Show when={props.turn.duration}>
+				{(seconds) => (
+					<div class="gv-chat-duration">
+						Worked for{" "}
+						{seconds() >= 60 ? `${Math.floor(seconds() / 60)}m ` : ""}
+						{seconds() % 60}s
+					</div>
+				)}
+			</Show>
 			<For each={props.turn.items}>
 				{(item) => (
 					<ItemView
@@ -875,14 +878,14 @@ function ItemView(props: {
 			</Show>
 			<Show when={item().kind === "reasoning"}>
 				<details class="gv-chat-reasoning">
-					<summary>thinking</summary>
+					<summary>Thinking</summary>
 					<div>{item().text}</div>
 				</details>
 			</Show>
 			<Show when={item().kind === "tool"}>
 				<details class="gv-chat-tool" data-status={item().status}>
 					<summary>
-						▸ {toolTitle(item())}
+						<span title={toolTitle(item())}>{toolTitle(item())}</span>
 						<Show when={item().status === "failed"}> · failed</Show>
 						<Show
 							when={

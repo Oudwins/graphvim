@@ -486,6 +486,69 @@ func TestFailedFirstPromptIsNotResumed(t *testing.T) {
 	}
 }
 
+func TestReasoningIsAppliedBeforeTheNextPrompt(t *testing.T) {
+	h := &fake.Harness{Models: []agents.Model{{ID: "opus"}}, Levels: []agents.Model{{ID: "high"}, {ID: "low"}}, Reasoning: "low"}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": h})
+	e.m.Send(pr, "", "first", agents.TurnContext{})
+	e.wait(t, ended(1))
+	if err := e.m.SetReasoning(pr, "claude", "opus", "invalid"); err == nil {
+		t.Fatal("accepted an unavailable level")
+	}
+	if err := e.m.SetReasoning(pr, "claude", "opus", "high"); err != nil {
+		t.Fatal(err)
+	}
+	// A provider refresh before send must preserve a still-valid choice.
+	h.Starts()[0].OptionsChanged()
+	if state, _ := e.m.State(pr); state.Reasoning != "high" || h.Reasoning != "low" {
+		t.Fatalf("before next prompt: %+v, session %q", state, h.Reasoning)
+	}
+	e.m.Send(pr, "", "second", agents.TurnContext{})
+	e.wait(t, ended(2))
+	if h.Reasoning != "high" {
+		t.Fatalf("session reasoning %q", h.Reasoning)
+	}
+	if err := e.m.SetAgent(pr, "codex", ""); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := e.m.State(pr); state.Reasoning != "" || len(state.Levels) != 0 {
+		t.Fatal("carried reasoning across providers")
+	}
+}
+
+func TestWarmRefreshesReasoningBeforePrompt(t *testing.T) {
+	h := &fake.Harness{Models: []agents.Model{{ID: "sonnet"}, {ID: "opus"}}, Levels: []agents.Model{{ID: "low"}}, Reasoning: "low"}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": h})
+	e.m.Send(pr, "", "first", agents.TurnContext{})
+	e.wait(t, ended(1))
+	if err := e.m.SetAgent(pr, "claude", "opus"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.SetReasoning(pr, "claude", "opus", "low"); err == nil {
+		t.Fatal("accepted the previous model's level")
+	}
+	h.Reasoning, h.Levels = "high", []agents.Model{{ID: "high"}, {ID: "max"}}
+	if err := e.m.Warm(pr); err != nil {
+		t.Fatal(err)
+	}
+	e.wait(t, func([]agents.Event) bool {
+		s, _ := e.m.State(pr)
+		return s.Model == "opus" && s.Reasoning == "high" && len(s.Levels) == 2
+	})
+	if err := e.m.SetReasoning(pr, "claude", "opus", "max"); err != nil {
+		t.Fatal(err)
+	}
+	e.m.Send(pr, "", "second", agents.TurnContext{})
+	e.wait(t, ended(2))
+	if h.Reasoning != "max" {
+		t.Fatal("first prompt on opus did not use max")
+	}
+	h.Reasoning, h.Levels = "auto", []agents.Model{{ID: "auto"}}
+	h.Starts()[0].OptionsChanged()
+	if s, _ := e.m.State(pr); s.Reasoning != "auto" || len(s.Levels) != 1 || s.Levels[0].ID != "auto" {
+		t.Fatalf("idle update: %+v", s)
+	}
+}
+
 func TestWarmStartsTheAgentWithAModel(t *testing.T) {
 	models := []agents.Model{{ID: "sonnet", Name: "Sonnet"}, {ID: "opus", Name: "Opus"}}
 	claude := &fake.Harness{Models: models}

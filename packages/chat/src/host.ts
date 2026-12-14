@@ -18,7 +18,7 @@ export type ChatHost = {
 	interrupt(): Promise<void>;
 	// Starts the agent ahead of the first message, so its models show.
 	warm(): Promise<void>;
-	setAgent(harness: string, model: string): Promise<void>;
+	setAgent(harness: string, model: string, reasoning?: string): Promise<void>;
 	// Tells the daemon what the page shows, for the agent's screen tool.
 	screen(screen: Screen): Promise<void>;
 	// Puts blocks as a new tab of the review document (gP).
