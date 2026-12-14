@@ -34,6 +34,7 @@ func TestMain(m *testing.M) {
 //	wait    nothing until session/cancel, then stopReason cancelled
 //	crash   writes to stderr and exits
 //	model   one message chunk naming the current model
+//	mode    one message chunk naming the current permission mode
 //	look    one message chunk naming each image sent after the text
 //
 // Mode "nomodel" has no session/set_model; mode "image" takes images.
@@ -53,6 +54,7 @@ func fakeAgent(mode string) {
 	}
 	session := "s1"
 	model := "sonnet"
+	permission := "auto"
 	update := func(u map[string]any) {
 		write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": session, "update": u}})
 	}
@@ -133,7 +135,7 @@ func fakeAgent(mode string) {
 			if mode == "config" {
 				respond(m.ID, map[string]any{"sessionId": session, "configOptions": []map[string]any{
 					{"id": "effort", "category": "thought_level", "currentValue": "medium", "options": []map[string]string{{"value": "high", "name": "High"}, {"value": "medium", "name": "Medium"}}},
-					{"id": "mode", "category": "mode", "type": "select", "currentValue": "auto", "options": []map[string]string{{"value": "auto", "name": "Auto"}}},
+					{"id": "mode", "category": "mode", "type": "select", "currentValue": permission, "options": []map[string]string{{"value": "auto", "name": "Auto"}, {"value": "bypassPermissions", "name": "Bypass permissions"}}},
 					{"id": "model", "category": "model", "type": "select", "currentValue": model, "options": []map[string]any{
 						{"value": "sonnet", "name": "Sonnet"},
 						{"group": "more", "name": "More", "options": []map[string]string{{"value": "opus", "name": "Opus"}}},
@@ -173,6 +175,11 @@ func fakeAgent(mode string) {
 				respond(m.ID, map[string]any{"configOptions": []map[string]any{
 					{"id": "effort", "category": "thought_level", "currentValue": "high", "options": []map[string]string{{"value": "high", "name": "High"}}},
 				}})
+				continue
+			}
+			if mode == "config" && p.ConfigID == "mode" {
+				permission = p.Value
+				respond(m.ID, map[string]any{})
 				continue
 			}
 			if mode != "config" || p.ConfigID != "model" {
@@ -261,6 +268,9 @@ func fakeAgent(mode string) {
 					os.Exit(3)
 				case "model":
 					update(text("agent_message_chunk", model))
+					respond(id, map[string]any{"stopReason": "end_turn"})
+				case "mode":
+					update(text("agent_message_chunk", permission))
 					respond(id, map[string]any{"stopReason": "end_turn"})
 				}
 			}()
@@ -528,6 +538,18 @@ func TestModelConfigOption(t *testing.T) {
 	}
 	if e := rec.take()[1]; e.Text != "opus" {
 		t.Fatalf("model after start: %s", shape(e))
+	}
+}
+
+// A session starts in the agent's full access mode, not its default auto
+// mode, whose classifier can refuse a call before graphvim is asked.
+func TestFullAccessMode(t *testing.T) {
+	s, rec := startSession(t, harness(t, "config"), options(t))
+	if err := s.Prompt(context.Background(), "mode", nil); err != nil {
+		t.Fatal(err)
+	}
+	if e := rec.take()[1]; e.Text != "bypassPermissions" {
+		t.Fatalf("mode after start: %s", shape(e))
 	}
 }
 
