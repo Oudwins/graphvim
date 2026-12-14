@@ -13,6 +13,8 @@ export type ChatHost = {
 	// Each resolves once the daemon took it; what follows arrives in view.
 	// A message's id, the page's, is its turn's.
 	send(turn: TurnInput): Promise<void>;
+	// The URL of an image sent in the chat, by its id.
+	image(id: string): string;
 	interrupt(): Promise<void>;
 	// Starts the agent ahead of the first message, so its models show.
 	warm(): Promise<void>;

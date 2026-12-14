@@ -183,6 +183,8 @@ export const showVersion = (pr: PrRef, tab: string, input: VersionInput) =>
 // and its writes, which answer at once (what follows comes as events).
 export const agents = () => get<Agents>("/api/agents");
 export const chatEventsUrl = (pr: PrRef) => prRoute(pr, "chat", "events");
+export const chatImageUrl = (pr: PrRef, id: string) =>
+	prRoute(pr, "chat", "images", id);
 export const sendTurn = (pr: PrRef, input: TurnInput) =>
 	write("POST", prRoute(pr, "chat", "turns"), input);
 export const interrupt = (pr: PrRef) =>

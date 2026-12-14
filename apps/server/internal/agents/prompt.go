@@ -128,6 +128,9 @@ func (c *chat) transcript(except string) string {
 			index[e.Turn] = len(builders)
 			builders = append(builders, cur)
 			fmt.Fprintf(cur, "Reviewer: %s\n", e.Text)
+			if len(e.Images) > 0 {
+				fmt.Fprintf(cur, "  (with %d images, not shown here)\n", len(e.Images))
+			}
 			continue
 		}
 		i, ok := index[e.Turn]

@@ -28,6 +28,7 @@ func registerChat(mux *http.ServeMux, h *handlers) {
 	mux.HandleFunc("GET /api/agents", h.agents)
 	mux.HandleFunc("GET "+prPath+"/chat/events", h.chatEvents)
 	mux.HandleFunc("POST "+prPath+"/chat/turns", h.chatTurn)
+	mux.HandleFunc("GET "+prPath+"/chat/images/{image}", h.chatImage)
 	mux.HandleFunc("POST "+prPath+"/chat/interrupt", h.chatInterrupt)
 	mux.HandleFunc("POST "+prPath+"/chat/warm", h.chatWarm)
 	mux.HandleFunc("PUT "+prPath+"/chat/agent", h.chatAgent)
@@ -103,11 +104,19 @@ func (h *handlers) chatEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // TurnInput is the body of POST .../chat/turns: a message, where the
-// page's cursor was, and the turn's id, the page's (see agents.Manager.Send).
+// page's cursor was, the images pasted in it, and the turn's id, the
+// page's (see agents.Manager.Send).
 type TurnInput struct {
 	ID      string             `json:"id"`
 	Text    string             `json:"text"`
 	Context agents.TurnContext `json:"context"`
+	Images  []ImageInput       `json:"images,omitempty"`
+}
+
+// ImageInput is an image of a message: its type and its bytes in base64.
+type ImageInput struct {
+	MimeType string `json:"mimeType"`
+	Data     []byte `json:"data"`
 }
 
 func (h *handlers) chatTurn(w http.ResponseWriter, r *http.Request) {
@@ -120,11 +129,30 @@ func (h *handlers) chatTurn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := h.d.Agents.Send(pr, in.ID, in.Text, in.Context); err != nil {
+	images := []agents.ImageData{}
+	for _, img := range in.Images {
+		images = append(images, agents.ImageData{MimeType: img.MimeType, Data: img.Data})
+	}
+	if err := h.d.Agents.Send(pr, in.ID, in.Text, in.Context, images...); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// chatImage serves an image sent in the PR's chat.
+func (h *handlers) chatImage(w http.ResponseWriter, r *http.Request) {
+	pr, ok := h.pr(w, r)
+	if !ok {
+		return
+	}
+	file, ok := h.d.Agents.ImageFile(pr, r.PathValue("image"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	http.ServeFile(w, r, file)
 }
 
 func (h *handlers) chatInterrupt(w http.ResponseWriter, r *http.Request) {

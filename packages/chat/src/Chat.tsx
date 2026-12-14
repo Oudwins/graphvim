@@ -25,6 +25,30 @@ type Mode = "closed" | "panel" | "full";
 const errorText = (err: unknown) =>
 	err instanceof Error ? err.message : String(err);
 
+// The images a message may carry, as the daemon takes them.
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const MAX_IMAGE_BYTES = 5 << 20;
+const MAX_IMAGES = 10;
+
+// An image pasted or dropped in the composer: its type, its bytes in
+// base64, and both as a data URL to preview it.
+type Attachment = { mimeType: string; data: string; url: string };
+
+const readImage = (file: File) =>
+	new Promise<Attachment>((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => {
+			const url = String(reader.result);
+			resolve({
+				mimeType: file.type,
+				data: url.slice(url.indexOf(",") + 1),
+				url,
+			});
+		};
+		reader.onerror = () => reject(reader.error);
+		reader.readAsDataURL(file);
+	});
+
 // The PR page's agent chat: a panel docked on the right (gc), or the whole
 // page (gC), over the page's engine. `page` is the review's host: answers
 // render with the review's own block views, and the PR's files, hunks and
@@ -39,6 +63,10 @@ export function Chat(props: {
 	const [mode, setMode] = createSignal<Mode>("closed");
 	const [draft, setDraft] = createSignal("");
 	const [note, setNote] = createSignal("");
+	const [attached, setAttached] = createSignal<readonly Attachment[]>([]);
+	// Images pasted or dropped whose bytes are still being read: a plain
+	// count, as a signal's write shows only after the batch it is in.
+	let reading = 0;
 	let composer: HTMLTextAreaElement | undefined;
 	let log: HTMLDivElement | undefined;
 	let aside: HTMLElement | undefined;
@@ -331,27 +359,78 @@ export function Chat(props: {
 			.catch((err: unknown) => engine.flash(errorText(err)));
 	};
 
+	// Attaches the images among files, and says whether there were any.
+	const attach = (files: readonly File[]) => {
+		const images = files.filter((file) => file.type.startsWith("image/"));
+		for (const file of images) {
+			if (!IMAGE_TYPES.includes(file.type)) {
+				setNote(`${file.name} is not a PNG, JPEG, GIF or WebP image`);
+				continue;
+			}
+			if (file.size > MAX_IMAGE_BYTES) {
+				setNote(`${file.name} is over 5 MB`);
+				continue;
+			}
+			if (attached().length + reading >= MAX_IMAGES) {
+				setNote(`A message carries at most ${MAX_IMAGES} images`);
+				break;
+			}
+			reading++;
+			readImage(file)
+				.then(
+					(image) => setAttached((all) => [...all, image]),
+					(err: unknown) => setNote(errorText(err)),
+				)
+				.finally(() => reading--);
+		}
+		return images.length > 0;
+	};
+
 	const send = () => {
 		const text = draft().trim();
-		if (!text) return;
+		const images = attached();
+		if (reading) return setNote("Wait for the images to load");
+		if (images.length > MAX_IMAGES)
+			return setNote(
+				`A message carries at most ${MAX_IMAGES} images: remove ${images.length - MAX_IMAGES}`,
+			);
+		if (!text && !images.length) return;
 		const context = props.engine ? cursorContext(props.engine) : {};
 		const mentions = mentionsIn(text, candidates());
 		if (mentions.length) context.mentions = mentions;
 		setNote("");
 		setDraft("");
+		setAttached([]);
 		pinned = true;
 		toEnd();
 		const id = crypto.randomUUID();
 		const shown = new Set(view().turns.map((turn) => turn.id));
 		setSending((all) => [
 			...all.filter((turn) => !shown.has(turn.id)),
-			{ id, text, context, items: [], status: "waiting", streaming: new Set() },
+			{
+				id,
+				text,
+				context,
+				images: [],
+				previews: images.map((image) => image.url),
+				items: [],
+				status: "waiting",
+				streaming: new Set(),
+			},
 		]);
-		props.host.send({ id, text, context }).catch((err: unknown) => {
-			setSending((all) => all.filter((turn) => turn.id !== id));
-			setDraft(text);
-			setNote(errorText(err));
-		});
+		props.host
+			.send({
+				id,
+				text,
+				context,
+				images: images.map(({ mimeType, data }) => ({ mimeType, data })),
+			})
+			.catch((err: unknown) => {
+				setSending((all) => all.filter((turn) => turn.id !== id));
+				setDraft(text);
+				setAttached((all) => [...images, ...all]);
+				setNote(errorText(err));
+			});
 	};
 	const stop = () =>
 		props.host.interrupt().catch((err: unknown) => setNote(errorText(err)));
@@ -562,6 +641,7 @@ export function Chat(props: {
 									{(turn) => (
 										<TurnView
 											turn={turn}
+											image={props.host.image}
 											onCite={(c) => props.engine && jump(props.engine, c)}
 										/>
 									)}
@@ -599,10 +679,31 @@ export function Chat(props: {
 							</For>
 						</div>
 					</Show>
+					<Show when={attached().length}>
+						<div class="gv-chat-attached">
+							<For each={attached()}>
+								{(image, i) => (
+									<span>
+										<img src={image.url} alt={`Attachment ${i() + 1}`} />
+										<button
+											type="button"
+											aria-label={`Remove image ${i() + 1}`}
+											title="Remove"
+											onClick={() =>
+												setAttached((all) => all.filter((a) => a !== image))
+											}
+										>
+											×
+										</button>
+									</span>
+								)}
+							</For>
+						</div>
+					</Show>
 					<textarea
 						class="gv-chat-input"
 						rows={mode() === "full" ? 3 : 2}
-						placeholder="Ask the agent… (@ mentions a file, hunk or tab)"
+						placeholder="Ask the agent… (@ mentions a file, hunk or tab; paste or drop images)"
 						value={draft()}
 						ref={(el) => {
 							composer = el;
@@ -612,6 +713,19 @@ export function Chat(props: {
 							readMention(ev.currentTarget);
 						}}
 						onKeyDown={onKey}
+						onDragOver={(ev) => {
+							if (ev.dataTransfer?.types.includes("Files")) ev.preventDefault();
+						}}
+						onDrop={(ev) => {
+							if (attach([...(ev.dataTransfer?.files ?? [])])) {
+								ev.preventDefault();
+								composer?.focus();
+							}
+						}}
+						onPaste={(ev) => {
+							if (attach([...(ev.clipboardData?.files ?? [])]))
+								ev.preventDefault();
+						}}
 						onBlur={() => setMention(undefined)}
 					/>
 					<div class="gv-chat-hint">
@@ -689,10 +803,30 @@ function Picker(props: { host: ChatHost }) {
 	);
 }
 
-function TurnView(props: { turn: Turn; onCite: (cite: Cite) => void }) {
+function TurnView(props: {
+	turn: Turn;
+	image: (id: string) => string;
+	onCite: (cite: Cite) => void;
+}) {
+	const images = () =>
+		props.turn.previews ??
+		props.turn.images.map((image) => props.image(image.id));
 	return (
 		<section class="gv-chat-turn" data-status={props.turn.status}>
-			<div class="gv-chat-you">{props.turn.text}</div>
+			<div class="gv-chat-you">
+				<Show when={images().length}>
+					<div class="gv-chat-images">
+						<For each={images()}>
+							{(src, i) => (
+								<a href={src} target="_blank" rel="noreferrer">
+									<img src={src} alt={`Sent ${i() + 1}`} />
+								</a>
+							)}
+						</For>
+					</div>
+				</Show>
+				{props.turn.text}
+			</div>
 			<For each={props.turn.items}>
 				{(item) => (
 					<ItemView

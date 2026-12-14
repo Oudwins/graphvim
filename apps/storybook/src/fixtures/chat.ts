@@ -151,14 +151,21 @@ export function createFixtureChat(
 	const screens: Screen[] = [];
 	Object.assign(window, { graphvimChat: { sent, pinned, screens } });
 	let running: string | undefined;
+	// The images sent, as data URLs by the ids the daemon would give them.
+	const images = new Map<string, string>();
 	return {
 		view,
 		harnesses: () => ["claude", "codex", "cursor"],
 		connection: () => "live",
-		send: async ({ id: turn, text, context }) => {
+		send: async ({ id: turn, text, context, images: sentImages = [] }) => {
 			sent.push({ text, context });
 			running = turn;
-			push({ type: "turn.started", turn, text, context });
+			const kept = sentImages.map(({ mimeType, data }) => {
+				const id = `image${images.size + 1}`;
+				images.set(id, `data:${mimeType};base64,${data}`);
+				return { id, mimeType };
+			});
+			push({ type: "turn.started", turn, text, context, images: kept });
 			state({ status: "running" });
 			for (const step of answer(text)) {
 				await new Promise((resolve) => setTimeout(resolve, 40));
@@ -170,6 +177,7 @@ export function createFixtureChat(
 				state({ status: text.includes("fail") ? "failed" : "idle" });
 			}
 		},
+		image: (id) => images.get(id) ?? "",
 		interrupt: async () => {
 			const turn = running;
 			running = undefined;

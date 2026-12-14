@@ -40,6 +40,7 @@ type Harness struct {
 	mu      sync.Mutex
 	starts  []agents.StartOptions
 	prompts []string
+	images  [][]agents.ImageData
 	models  []string
 	closed  int
 }
@@ -82,6 +83,13 @@ func (h *Harness) Prompts() []string {
 	return append([]string{}, h.prompts...)
 }
 
+// Images is the images sent with every prompt, in order.
+func (h *Harness) Images() [][]agents.ImageData {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([][]agents.ImageData{}, h.images...)
+}
+
 // SetModels is every model switch asked of a running session.
 func (h *Harness) SetModels() []string {
 	h.mu.Lock()
@@ -112,9 +120,10 @@ func (s *session) ID() string             { return s.id }
 func (s *session) Resumed() bool          { return s.resumed }
 func (s *session) Models() []agents.Model { return s.h.Models }
 
-func (s *session) Prompt(ctx context.Context, text string) error {
+func (s *session) Prompt(ctx context.Context, text string, images []agents.ImageData) error {
 	s.h.mu.Lock()
 	s.h.prompts = append(s.h.prompts, text)
+	s.h.images = append(s.h.images, images)
 	script := s.h.Script
 	s.h.mu.Unlock()
 	reply := Reply{}

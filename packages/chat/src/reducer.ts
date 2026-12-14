@@ -1,5 +1,6 @@
 import type {
 	ChatEvent,
+	ChatImage,
 	ChatItem,
 	ChatState,
 	TurnContext,
@@ -11,6 +12,10 @@ export type Turn = {
 	readonly id: string;
 	readonly text: string;
 	readonly context: TurnContext;
+	// The images sent with it, as the daemon keeps them; a message the
+	// daemon has not brought back yet shows its own as previews (data URLs).
+	readonly images: readonly ChatImage[];
+	readonly previews?: readonly string[];
 	readonly items: readonly ChatItem[];
 	readonly status: "waiting" | "running" | NonNullable<ChatEvent["status"]>;
 	readonly error?: string;
@@ -78,6 +83,7 @@ export function reduce(view: ChatView, e: ChatEvent): ChatView {
 						id: e.turn ?? "",
 						text: e.text ?? "",
 						context: e.context ?? {},
+						images: e.images ?? [],
 						items: [],
 						status: "waiting",
 						streaming: new Set(),

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Oudwins/graphvim/apps/server/internal/atomicfile"
 	"github.com/Oudwins/graphvim/apps/server/internal/paths"
 )
 
@@ -99,6 +100,7 @@ type queued struct {
 	turn    string
 	text    string
 	context TurnContext
+	images  []Image
 }
 
 type running struct {
@@ -305,11 +307,30 @@ func (m *Manager) Subscribe(pr paths.PR) (<-chan struct{}, func(), error) {
 // turnID is what a client's turn id may be.
 var turnID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
+// imageTypes are the image types a message may carry, as the agents take
+// them, and their files' extensions.
+var imageTypes = map[string]string{
+	"image/png":  ".png",
+	"image/jpeg": ".jpg",
+	"image/gif":  ".gif",
+	"image/webp": ".webp",
+}
+
+// Limits of a message's images: the agents refuse bigger ones.
+const (
+	maxImages     = 10
+	maxImageBytes = 5 << 20
+)
+
+// imageID is what an image's id is: its content's sha256 and extension.
+var imageID = regexp.MustCompile(`^[0-9a-f]{64}\.(png|jpg|gif|webp)$`)
+
 // Send adds a message to pr's chat as the turn id, the client's so its
 // page tells the turn it shows before the daemon has it (empty: the daemon
-// makes one). It runs now, or after the turns queued before it.
-func (m *Manager) Send(pr paths.PR, id, text string, tc TurnContext) error {
-	if strings.TrimSpace(text) == "" {
+// makes one). Its images are kept in the PR's folder. It runs now, or after
+// the turns queued before it.
+func (m *Manager) Send(pr paths.PR, id, text string, tc TurnContext, images ...ImageData) error {
+	if strings.TrimSpace(text) == "" && len(images) == 0 {
 		return errors.New("agents: the message is empty")
 	}
 	if id == "" {
@@ -318,20 +339,75 @@ func (m *Manager) Send(pr paths.PR, id, text string, tc TurnContext) error {
 	if !turnID.MatchString(id) {
 		return fmt.Errorf("agents: the turn id %q is not 1 to 100 letters, digits, '-' or '_'", id)
 	}
+	kept, err := m.keepImages(pr, images)
+	if err != nil {
+		return err
+	}
 	c, err := m.get(pr)
 	if err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	q := queued{turn: id, text: text, context: tc}
+	q := queued{turn: id, text: text, context: tc, images: kept}
 	ctx := tc
-	c.add(Event{Type: EventTurnStarted, Turn: q.turn, Text: text, Context: &ctx})
+	c.add(Event{Type: EventTurnStarted, Turn: q.turn, Text: text, Context: &ctx, Images: kept})
 	c.queue = append(c.queue, q)
 	if c.running == nil {
 		c.next()
 	}
 	return nil
+}
+
+// keepImages writes images to the PR's folder, each named by its id.
+func (m *Manager) keepImages(pr paths.PR, images []ImageData) ([]Image, error) {
+	if len(images) > maxImages {
+		return nil, fmt.Errorf("agents: a message carries at most %d images", maxImages)
+	}
+	kept := []Image{}
+	for i, img := range images {
+		ext, ok := imageTypes[img.MimeType]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("agents: image %d is %q, not PNG, JPEG, GIF or WebP", i+1, img.MimeType)
+		case len(img.Data) == 0:
+			return nil, fmt.Errorf("agents: image %d is empty", i+1)
+		case len(img.Data) > maxImageBytes:
+			return nil, fmt.Errorf("agents: image %d is over %d MB", i+1, maxImageBytes>>20)
+		}
+		sum := sha256.Sum256(img.Data)
+		id := hex.EncodeToString(sum[:]) + ext
+		if err := atomicfile.Write(filepath.Join(m.Dir(pr), "images", id), img.Data); err != nil {
+			return nil, err
+		}
+		kept = append(kept, Image{ID: id, MimeType: img.MimeType})
+	}
+	return kept, nil
+}
+
+// ImageFile is the file of the image id sent in pr's chat, when id is one.
+func (m *Manager) ImageFile(pr paths.PR, id string) (string, bool) {
+	if !imageID.MatchString(id) {
+		return "", false
+	}
+	return filepath.Join(m.Dir(pr), "images", id), true
+}
+
+// readImages reads the images a message carries from the PR's folder.
+func (m *Manager) readImages(pr paths.PR, images []Image) ([]ImageData, error) {
+	out := []ImageData{}
+	for _, img := range images {
+		file, ok := m.ImageFile(pr, img.ID)
+		if !ok {
+			return nil, fmt.Errorf("agents: no image %q", img.ID)
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("read the image %s: %w", img.ID, err)
+		}
+		out = append(out, ImageData{MimeType: img.MimeType, Data: data})
+	}
+	return out, nil
 }
 
 // Interrupt stops pr's running turn and drops the queued ones.
@@ -516,6 +592,10 @@ func (c *chat) prompt(ctx context.Context, r *running) error {
 	if ctx.Err() != nil {
 		return ErrInterrupted
 	}
+	images, err := c.m.readImages(c.pr, r.images)
+	if err != nil {
+		return err
+	}
 	c.mu.Lock()
 	text := c.promptText(r.queued, c.unprompted)
 	// A slash command carries no preamble, so the session is still
@@ -525,7 +605,7 @@ func (c *chat) prompt(ctx context.Context, r *running) error {
 		c.handover, c.unprompted = false, false
 	}
 	c.mu.Unlock()
-	err := session.Prompt(ctx, text)
+	err = session.Prompt(ctx, text, images)
 	// The session is kept for resuming once its first prompt reached it:
 	// it answered, or it was stopped while answering.
 	if first && (err == nil || errors.Is(err, ErrInterrupted)) {
