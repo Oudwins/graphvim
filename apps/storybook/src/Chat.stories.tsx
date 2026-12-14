@@ -3,7 +3,7 @@ import { Review } from "@graphvim/review";
 import type { Engine } from "@graphvim/vim";
 import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { recipesSnapshot } from "./fixtures/blocks.ts";
+import { everyBlock, recipesSnapshot, table } from "./fixtures/blocks.ts";
 import { createFixtureChat } from "./fixtures/chat.ts";
 import { createFixtureHost, type FixtureOptions } from "./fixtures/host.ts";
 import { live, noCheckout } from "./fixtures/live.ts";
@@ -136,6 +136,90 @@ export const Table = story({
 						].join("\n"),
 					},
 				],
+			},
+		],
+	},
+});
+
+// One answer holding every kind of item the agent can send: reasoning, a
+// plan, tool calls in each status, text, blocks and a citation.
+export const EveryItem = story({
+	options: { snapshot: tabbedSnapshot },
+	chat: {
+		history: [
+			{
+				text: "show me everything you can render",
+				items: [
+					{
+						id: "think",
+						kind: "reasoning",
+						text: "The user wants every item kind. Start with a plan.",
+					},
+					{
+						id: "plan",
+						kind: "plan",
+						steps: [
+							{ content: "Read the limiter", status: "completed" },
+							{ content: "Check the tests", status: "in_progress" },
+							{ content: "Summarise the risks", status: "pending" },
+						],
+					},
+					{
+						id: "read",
+						kind: "tool",
+						tool: "read",
+						title: "Read src/server/limits.ts",
+						status: "completed",
+						input: '{"path":"src/server/limits.ts"}',
+						output: "export class RateLimiter { ... }",
+					},
+					{
+						id: "grep",
+						kind: "tool",
+						tool: "mcp__github__search_code",
+						title: "",
+						status: "failed",
+						output: "rate limited",
+					},
+					{
+						id: "test",
+						kind: "tool",
+						tool: "bash",
+						title: "pnpm test limits",
+						status: "in_progress",
+					},
+					{
+						id: "text",
+						kind: "text",
+						text: "It replaces the plan quota with a **token bucket** per user; see `RateLimiter.take`.",
+					},
+					{ id: "blocks", kind: "blocks", blocks: [table] },
+					{
+						id: "cite",
+						kind: "cite",
+						refs: [
+							{ path: "src/server/upload.ts", side: "RIGHT", lines: [20, 20] },
+							{
+								path: "src/server/limits.ts",
+								side: "RIGHT",
+								lines: [3, 12],
+							},
+						],
+					},
+				],
+			},
+		],
+	},
+});
+
+// Every block type as the chat panel renders it, at its width.
+export const EveryBlock = story({
+	options: { snapshot: tabbedSnapshot },
+	chat: {
+		history: [
+			{
+				text: "show me every block",
+				items: [{ id: "blocks", kind: "blocks", blocks: everyBlock }],
 			},
 		],
 	},
