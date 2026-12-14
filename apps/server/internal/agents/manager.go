@@ -517,9 +517,13 @@ func (c *chat) prompt(ctx context.Context, r *running) error {
 		return ErrInterrupted
 	}
 	c.mu.Lock()
-	first := c.unprompted
-	text := c.promptText(r.queued, first)
-	c.handover, c.unprompted = false, false
+	text := c.promptText(r.queued, c.unprompted)
+	// A slash command carries no preamble, so the session is still
+	// unprompted: the next message has it.
+	first := c.unprompted && !isCommand(r.text)
+	if !isCommand(r.text) {
+		c.handover, c.unprompted = false, false
+	}
 	c.mu.Unlock()
 	err := session.Prompt(ctx, text)
 	// The session is kept for resuming once its first prompt reached it:
