@@ -162,6 +162,7 @@ func TestWritesQueue(t *testing.T) {
 		{"DELETE", "/comments/C1", `{"id":"w4"}`},
 		{"POST", "/comments", `{"id":"w5","body":"thanks"}`},
 		{"POST", "/review", `{"id":"w6","commitOid":"c","event":"APPROVE","body":"ok"}`},
+		{"PUT", "/closed", `{"id":"w7"}`},
 	} {
 		if code, _, body := call(t, mux, c.method, base+c.path, c.body); code != 202 {
 			t.Fatalf("%s %s: %d %s", c.method, c.path, code, body)
@@ -174,7 +175,7 @@ func TestWritesQueue(t *testing.T) {
 	for _, w := range gh.log() {
 		got = append(got, fmt.Sprintf("%s %s%s%s%v%s", w.Kind, w.Thread, w.Comment, w.Body, w.Resolved, w.Event))
 	}
-	if want := "[thread hifalse reply T1yesfalse resolve T1true delete C1false comment thanksfalse review okfalseAPPROVE]"; fmt.Sprint(got) != want {
+	if want := "[thread hifalse reply T1yesfalse resolve T1true delete C1false comment thanksfalse review okfalseAPPROVE close false]"; fmt.Sprint(got) != want {
 		t.Fatalf("sent %v\nwant %s", got, want)
 	}
 	for _, err := range gh.ctxErrs {

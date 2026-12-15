@@ -171,6 +171,15 @@ func TestSubmitReviewSubmitsThePendingReview(t *testing.T) {
 	}
 }
 
+// A close from the PR's page names the PR by number; GitHub's mutation wants
+// its node id.
+func TestNodeID(t *testing.T) {
+	fakeGH(t, "PRR_9", "")
+	if id, err := NodeID(context.Background(), pr); err != nil || id != "PR_1" {
+		t.Fatalf("NodeID = %q, %v", id, err)
+	}
+}
+
 func TestFetchSnapshotReadsBaseBranch(t *testing.T) {
 	fakeGH(t, "", "")
 	snap, err := FetchSnapshot(context.Background(), pr)

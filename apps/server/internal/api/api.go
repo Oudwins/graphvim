@@ -54,6 +54,7 @@ func Register(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/review", h.submitReview)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/comments", h.addComment)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/merge", h.merge)
+	mux.HandleFunc("PUT /api/pr/{owner}/{repo}/{number}/closed", h.closePR)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/attachments", h.attach)
 	mux.HandleFunc("DELETE /api/pr/{owner}/{repo}/{number}/outbox/{id}", h.dismissWrite)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/outbox/{id}/retry", h.retryWrite)
@@ -326,6 +327,15 @@ type MergeInput struct {
 func (h *handlers) merge(w http.ResponseWriter, r *http.Request) {
 	queue(h, w, r, func(in MergeInput) (string, outbox.Write, error) {
 		return in.ID, outbox.Write{Kind: outbox.KindMerge, CommitOid: in.CommitOid, Method: in.Method}, nil
+	})
+}
+
+// closePR closes the PR on GitHub from its page, whether or not the inbox
+// lists it (the inbox's own close is POST .../close, see setClosed). The
+// body is a CloseInput.
+func (h *handlers) closePR(w http.ResponseWriter, r *http.Request) {
+	queue(h, w, r, func(in CloseInput) (string, outbox.Write, error) {
+		return in.ID, outbox.Write{Kind: outbox.KindClose}, nil
 	})
 }
 
