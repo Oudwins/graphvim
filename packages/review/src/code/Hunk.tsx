@@ -6,6 +6,7 @@ import { engineResult } from "./async.ts";
 import { Foldable, Problem } from "./Foldable.tsx";
 import { LineRow } from "./Line.tsx";
 import { sliceOf } from "./slice.ts";
+import { Rows } from "./Window.tsx";
 
 // Highlights each side of a hunk as one text, so constructs spanning lines
 // colour right, and gives the HTML of each line by its index in the hunk.
@@ -139,21 +140,21 @@ function HunkSlice(props: {
 								</div>
 							}
 						>
-							<For each={lines()}>
+							<Rows items={lines()}>
 								{(line, i) => (
 									<LineRow
-										id={`${props.id}:${slice().from + i()}`}
+										id={`${props.id}:${slice().from + i}`}
 										t={line.t}
 										o={line.o}
 										n={line.n}
 										text={line.text}
-										html={html(slice().from + i())}
+										html={html(slice().from + i)}
 										noNewline={line.noNewline}
 										path={props.hunk.path}
 										hunk={props.hunk.id}
 									/>
 								)}
-							</For>
+							</Rows>
 						</Foldable>
 					</div>
 				);

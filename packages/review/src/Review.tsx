@@ -9,7 +9,7 @@ import {
 	Statusline,
 	Tooltip,
 } from "@graphvim/ui";
-import { createEngine, type Engine } from "@graphvim/vim";
+import { createEngine, type Engine, type Stop } from "@graphvim/vim";
 import { For, type JSX, Show } from "@solidjs/web";
 import {
 	createEffect,
@@ -21,6 +21,7 @@ import {
 } from "solid-js";
 import { blockViews } from "./blocks/index.ts";
 import { Blocks } from "./blocks/list.tsx";
+import { WINDOW_ROWS } from "./code/Window.tsx";
 import {
 	createReviewState,
 	ReviewContext,
@@ -61,8 +62,10 @@ const checkoutLabels = {
 	removed: "○ checkout removed",
 };
 
-// The most diff lines a tab may have to be rendered before it is shown.
+// The most diff lines a tab may have to be rendered before it is shown,
+// counting a windowed hunk (see Window.tsx) as the rows it renders at most.
 const PRERENDER_LINES = 5000;
+const WINDOW_SHOWN = 200;
 
 // The review surface for one PR: header, tabs, the active tab's blocks,
 // status line, command line, palette and help, driven by the vim engine.
@@ -131,13 +134,16 @@ function Surface(props: {
 	// rendered hidden, so showing one for the first time renders nothing
 	// either; but not a tab with more diff lines than PRERENDER_LINES, whose
 	// render would hold up the keys for seconds: it renders when shown.
+	// A hunk longer than WINDOW_ROWS renders only its rows near the viewport.
+	const rendered = (lines: number) =>
+		lines > WINDOW_ROWS ? WINDOW_SHOWN : lines;
 	const diffLines = (blocks: readonly Block[]): number =>
 		blocks.reduce(
 			(n, block) =>
 				n +
 				(block.type === "diff"
 					? block.hunks.reduce(
-							(m, id) => m + (review.hunk(id)?.lines.length ?? 0),
+							(m, id) => m + rendered(review.hunk(id)?.lines.length ?? 0),
 							0,
 						)
 					: block.type === "section"
@@ -290,14 +296,17 @@ function Surface(props: {
 	// has not found its row yet (`wanted`) goes there once it renders.
 	const watchCursor = () => {
 		let frame = 0;
+		// Whether a stop's row left the page or is hidden: told from the row
+		// alone, without reading every row again.
+		const gone = (stop: Stop) =>
+			!stop.el.isConnected || !stop.el.checkVisibility();
 		const check = () => {
 			frame = 0;
-			const shown = engine.stops();
 			const cursor = engine.cursor();
 			const anchor = engine.visualAnchor();
 			// A selection whose first row is no longer shown is dropped.
-			if (anchor && !shown.includes(anchor)) engine.clearVisual();
-			if (!cursor || !shown.includes(cursor)) rebuild();
+			if (anchor && gone(anchor)) engine.clearVisual();
+			if (!cursor || gone(cursor)) rebuild();
 			const key = wanted?.key;
 			if (key === undefined) return;
 			const stops = engine.stops();
@@ -311,11 +320,15 @@ function Surface(props: {
 		// A change inside what the keys ignore (a hidden tab rendering in the
 		// background, an editor) moves no row the cursor can be on, so it
 		// reads no rows again.
+		// Other changes may add, remove or hide rows (a long hunk's rows
+		// following the scroll among them): the next key reads them again.
 		const observer = new MutationObserver((records) => {
 			const outside = records.some(
 				(record) => !record.target.parentElement?.closest("[data-vim-ignore]"),
 			);
-			if (outside && !frame) frame = requestAnimationFrame(check);
+			if (!outside) return;
+			engine.invalidate();
+			if (!frame) frame = requestAnimationFrame(check);
 		});
 		observer.observe(engine.root, {
 			childList: true,
@@ -384,7 +397,9 @@ function Surface(props: {
 				untrack(() => {
 					const open = review.inspected();
 					if (open && !hasNode(tabs(), open)) review.closeInspector();
-					active()?.id === engine.scope() ? rebuild() : enterTab();
+					// The rows it changed are read again by the next key, and a
+					// cursor whose row went moves (see watchCursor).
+					active()?.id === engine.scope() ? engine.invalidate() : enterTab();
 					prerender();
 				});
 			mounted = true;

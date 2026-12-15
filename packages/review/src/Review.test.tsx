@@ -30,6 +30,11 @@ beforeAll(() => {
 			return this.closest("[hidden]") ? [] : [{}];
 		},
 	});
+	Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+		value(this: HTMLElement) {
+			return !this.closest("[hidden]");
+		},
+	});
 	HTMLElement.prototype.scrollIntoView = () => {};
 });
 
@@ -1325,49 +1330,74 @@ describe("Review", () => {
 		);
 	});
 
-	it("renders the hidden tabs once idle, but a huge one only when shown", async () => {
-		const big = hunk("big", "c.ts", 1);
-		big.lines = Array.from({ length: 5001 }, (_, i) => ({
+	// A hunk of `length` added lines, "line 0" on.
+	const longHunk = (id: string, path: string, length: number) => ({
+		...hunk(id, path, 1),
+		lines: Array.from({ length }, (_, i) => ({
 			t: "+" as const,
 			n: i + 1,
 			text: `line ${i}`,
-		}));
-		const { root } = mount(
-			{},
+		})),
+	});
+	// The snapshot with one more tab, "Huge", a diff of hunks.
+	const withTab = (hunks: Hunk[]) => () => ({
+		...snapshot,
+		hunks: [...snapshot.hunks, ...hunks],
+		tabs: [
+			...snapshot.tabs,
 			{
-				snapshot: () => ({
-					...snapshot,
-					hunks: [...snapshot.hunks, big],
-					tabs: [
-						...snapshot.tabs,
-						{
-							id: "huge",
-							title: "Huge",
-							blocks: [
-								{
-									id: "d",
-									type: "diff",
-									hunks: ["big"],
-									folded: [],
-									files: [],
-								},
-							],
-						},
-					],
-				}),
+				id: "huge",
+				title: "Huge",
+				blocks: [
+					{
+						id: "d",
+						type: "diff" as const,
+						hunks: hunks.map((h) => h.id),
+						folded: [],
+						files: [],
+					},
+				],
 			},
+		],
+	});
+
+	it("renders the hidden tabs once idle, but one of many lines only when shown", async () => {
+		const hunks = Array.from({ length: 6 }, (_, i) =>
+			longHunk(`l${i}`, `l${i}.ts`, 900),
 		);
+		const { root } = mount({}, { snapshot: withTab(hunks) });
 		await settle();
-		await new Promise((resolve) => setTimeout(resolve, 600));
+		await new Promise((resolve) => setTimeout(resolve, 800));
 		await settle();
 		expect(root.querySelectorAll(".gv-tab")).toHaveLength(snapshot.tabs.length);
 		await press("4", "g", "t");
 		expect(root.querySelectorAll(".gv-tab")).toHaveLength(
 			snapshot.tabs.length + 1,
 		);
-		expect(root.querySelector(".gv-tab:not([hidden])")?.textContent).toContain(
-			"line 5000",
+		expect(
+			root.querySelector(".gv-tab:not([hidden])")?.querySelectorAll(".gv-line"),
+		).toHaveLength(5400);
+	});
+
+	it("renders only the rows of a very long hunk near the viewport, in a box as tall as all of them", async () => {
+		const { root } = mount(
+			{ tab: "huge" },
+			{ snapshot: withTab([longHunk("big", "c.ts", 50_000)]) },
 		);
+		await settle();
+		const tab = root.querySelector(".gv-tab:not([hidden])");
+		const rows = tab?.querySelectorAll(".gv-line").length ?? 0;
+		expect(rows).toBeGreaterThan(0);
+		expect(rows).toBeLessThan(500);
+		expect(tab?.textContent).toContain("line 0");
+		expect(tab?.textContent).not.toContain("line 49999");
+		const box = tab?.querySelector<HTMLElement>(".gv-rows-window");
+		expect(Number.parseInt(box?.style.height ?? "0", 10)).toBeGreaterThan(
+			50_000 * 10,
+		);
+		// The rows are cursor stops like any other.
+		await press("j", "j");
+		expect(cursor(root)?.getAttribute("data-vim-key")).toMatch(/^huge\/d\//);
 	});
 
 	it("leaves the commands that write out of a read-only palette", async () => {

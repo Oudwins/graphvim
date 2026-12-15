@@ -13,6 +13,11 @@ beforeAll(() => {
 			return this.closest("[hidden]") ? null : document.body;
 		},
 	});
+	Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+		value(this: HTMLElement) {
+			return !this.closest("[hidden]");
+		},
+	});
 	HTMLElement.prototype.scrollIntoView = () => {};
 });
 

@@ -128,6 +128,9 @@ export type Engine = {
 		opts?: { scroll?: boolean; pushJump?: boolean },
 	): void;
 	rebuild(): void;
+	// Marks the stops as changed without reading them again: the next motion
+	// or read of the stops does, so a burst of changes costs one read.
+	invalidate(): void;
 
 	stops(): readonly Stop[];
 	findStop(

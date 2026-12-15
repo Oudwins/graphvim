@@ -11,11 +11,10 @@ const IGNORE_ATTR = "data-vim-ignore";
 
 const EMPTY_GROUPS: ReadonlySet<string> = new Set();
 
-const defaultVisible = (el: HTMLElement | SVGElement): boolean => {
-	if (el instanceof HTMLElement)
-		return el.offsetParent !== null || el.getClientRects().length > 0;
-	return el.getClientRects().length > 0;
-};
+// checkVisibility reads styles only; offsetParent and getClientRects lay
+// the page out, which a scan of thousands of stops after a change pays for.
+const defaultVisible = (el: HTMLElement | SVGElement): boolean =>
+	el.checkVisibility();
 
 function readGroups(el: Element): ReadonlySet<string> {
 	const raw = el.getAttribute(GROUP_ATTR);
