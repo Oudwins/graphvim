@@ -132,9 +132,11 @@ check("Ctrl-d and Ctrl-u move half a page; zz centres", async () => {
 	eq(await index(), 30, "Ctrl-u");
 	await js("scrollTo(0, 0)");
 	await page.keys("zz");
+	// The middle of what the sticky top bar leaves of the window.
 	const middle = await js(`(() => {
 		const r = document.querySelector(".gv-main [data-cursor]").getBoundingClientRect();
-		return Math.abs(r.top + r.height / 2 - innerHeight / 2) < 30;
+		const top = document.querySelector(".gv-top").getBoundingClientRect().bottom;
+		return Math.abs(r.top + r.height / 2 - (top + innerHeight) / 2) < 30;
 	})()`);
 	ok(middle, "zz centres the cursor row");
 });
@@ -221,23 +223,23 @@ check("V selects a range; Escape leaves visual mode", async () => {
 
 check("⌘n and Ctrl-n pick a tab; gt, gT and {n}gt cycle", async () => {
 	await page.open("review--tabs");
-	eq(await activeTab(), "Meta-1Overview", "start");
+	eq(await activeTab(), "Overview", "start");
 	await page.keys("<M-2>");
-	eq(await activeTab(), "Meta-2Review", "⌘2");
+	eq(await activeTab(), "Review", "⌘2");
 	await page.keys("<C-3>");
-	eq(await activeTab(), "Meta-3Risks", "Ctrl-3");
+	eq(await activeTab(), "Risks", "Ctrl-3");
 	await page.keys("<M-9>");
-	eq(await activeTab(), "Meta-3Risks", "⌘9 with three tabs");
+	eq(await activeTab(), "Risks", "⌘9 with three tabs");
 	await page.keys("gt");
-	eq(await activeTab(), "Meta-1Overview", "gt wraps");
+	eq(await activeTab(), "Overview", "gt wraps");
 	await page.keys("gT");
-	eq(await activeTab(), "Meta-3Risks", "gT wraps");
+	eq(await activeTab(), "Risks", "gT wraps");
 	await page.keys("2gt");
-	eq(await activeTab(), "Meta-2Review", "2gt");
+	eq(await activeTab(), "Review", "2gt");
 	await page.click(".gv-tabbar button:nth-child(1)");
-	eq(await activeTab(), "Meta-1Overview", "click");
+	eq(await activeTab(), "Overview", "click");
 	await page.keys("gt");
-	eq(await activeTab(), "Meta-2Review", "keys reach the page after a click");
+	eq(await activeTab(), "Review", "keys reach the page after a click");
 });
 
 check("each tab keeps its cursor", async () => {
@@ -261,7 +263,7 @@ check(
 		const cursor = await at();
 		const before = await folded();
 		await page.reload();
-		eq(await activeTab(), "Meta-2Review", "tab");
+		eq(await activeTab(), "Review", "tab");
 		eq(await at(), cursor, "cursor");
 		eq(await folded(), before, "folds");
 		eq(await text(".gv-statusline-right"), "1/7 reviewed", "reviewed");
@@ -1271,7 +1273,6 @@ check(
 check("read-only: every mutation key says so", async () => {
 	await page.open("review--read-only");
 	ok(await exists(".gv-readonly"), "read-only label");
-	ok(!(await exists(".gv-approve")), "no Approve button");
 	await page.keys("<M-2>]c");
 	for (const keys of [
 		"c",
@@ -1302,14 +1303,14 @@ check("stale: the bar, the stale tab mark, and only valid blocks", async () => {
 			`[...document.querySelectorAll(".gv-tabbar button")].map((b) => [b.textContent, b.classList.contains("is-stale")])`,
 		),
 		[
-			["Meta-1Description", false],
-			["Meta-2Review", false],
-			["Meta-3Overviewstale", true],
+			["Description", false],
+			["Review", false],
+			["Overview!", true],
 		],
 		"tabs",
 	);
 	await page.keys("<M-3>");
-	eq(await activeTab(), "Meta-3Overviewstale", "stale tab");
+	eq(await activeTab(), "Overview!", "stale tab");
 	eq(
 		await js(
 			`[...document.querySelectorAll(".gv-main .gv-tab:not([hidden]) .gv-block")].map((b) => b.dataset.block)`,
@@ -1329,7 +1330,7 @@ check("stale: the hidden tab cannot be reached", async () => {
 	for (const keys of ["<M-4>", "<C-4>", "4gt", "gtgtgt"]) {
 		await page.keys("<M-3>");
 		await page.keys(keys);
-		ok((await activeTab()) !== "Meta-4Risks", keys);
+		ok((await activeTab()) !== "Risks", keys);
 		eq(
 			await text(".gv-tabbar").then((t) => t.includes("Risks")),
 			false,
@@ -1392,19 +1393,7 @@ check("links and buttons still work", async () => {
 	eq((await js("window.followed")).length, 2, "header link followed");
 	await page.click(".gv-links button");
 	eq(await message(), "GitHub: download is not wired in Storybook", "Download");
-	await page.click(".gv-approve");
-	eq(
-		page.dialogs.at(-1),
-		"Approve #482? Pending comments are submitted with it.",
-		"confirm",
-	);
-	await posted();
-	eq(
-		await text('.gv-reviewers [data-state="approved"]'),
-		"+me",
-		"approved: +me",
-	);
-	ok(!(await exists(".gv-approve")), "Approve button gone");
+	ok(!(await exists(".gv-approve")), "no Approve button");
 	await page.keys("j");
 	eq(await at(), "description/description:2", "keys still reach the page");
 });
@@ -1426,7 +1415,7 @@ check(
 			"Open\n● Checks running\n⊘ Blocked: changes requested by bob",
 			"open tooltip",
 		);
-		eq(await text(".gv-reviewers"), "?meApprove+kai!bob~lee?web", "reviewers");
+		eq(await text(".gv-reviewers"), "?me+kai!bob~lee?web", "reviewers");
 		eq(
 			await tip('.gv-reviewers [data-state="approved"]'),
 			"Kai Ito (kai) approved",
@@ -1436,7 +1425,6 @@ check(
 		eq(await text(".gv-state"), "merged · 2d ago", "merged");
 		eq(await text(".gv-base"), "⇒ main (a9f3c1e)", "merged into main as");
 		ok(!(await exists(".gv-head")), "no deleted head branch");
-		ok(!(await exists(".gv-approve")), "no Approve on a merged PR");
 		ok(!(await exists(".gv-marks")), "no CI or merge marks on a merged PR");
 		eq(
 			await tip(".gv-state"),
@@ -1474,11 +1462,11 @@ check("Enter on a focused button is the button's, not the page's", async () => {
 	await page.click('[data-vim-key="review/diff/h2:head"]');
 	await page.click('[data-vim-key="review/diff/h2:head"]');
 	eq(await folded(), [], "head under the cursor, unfolded");
-	await js(`document.querySelector(".gv-approve").focus(); true`);
+	await js(`document.querySelector(".gv-links button").focus(); true`);
 	await page.keys("<Enter>");
 	eq(
-		page.dialogs.at(-1),
-		"Approve #482? Pending comments are submitted with it.",
+		await message(),
+		"GitHub: download is not wired in Storybook",
 		"Enter activates the button",
 	);
 	eq(await folded(), [], "Enter does not fold");
@@ -1519,6 +1507,46 @@ check("a tab chosen by key scrolls into view in the tab bar", async () => {
 	ok(await shown(), "after a reload on the last tab, its tab is in view");
 	await page.size(1280);
 });
+
+check(
+	"holding ⌘ shows each tab's key; edge cells count the tabs out of sight",
+	async () => {
+		await page.size(700);
+		await page.open("review--recipes");
+		const keys = () =>
+			js(
+				`[...document.querySelectorAll(".gv-tabbar button")].map((b) => b.dataset.key ?? null)`,
+			);
+		const none = (await keys()).map(() => null);
+		eq(await keys(), none, "no keys before ⌘ is held");
+		const release = await page.holdMeta();
+		await wait(250);
+		eq(
+			await keys(),
+			none.map((_, i) => (i < 9 ? String(i + 1) : null)),
+			"1–9 over the labels while ⌘ is held",
+		);
+		await release();
+		eq(await keys(), none, "gone when ⌘ is let go");
+		const edges = () =>
+			js(
+				`[...document.querySelectorAll(".gv-tabs-more")].map((b) => b.textContent)`,
+			);
+		const past = await js(`(() => {
+		const edge = document.querySelector(".gv-tabs-more.is-after").getBoundingClientRect();
+		return [...document.querySelectorAll(".gv-tabbar button")].filter((b) => b.getBoundingClientRect().right > edge.left + 1).length;
+	})()`);
+		ok(past > 0, "the tabs overflow at 700px");
+		eq(await edges(), [`${past} ›`], "the right edge counts the tabs past it");
+		await page.click(".gv-tabs-more");
+		await wait(500);
+		ok(
+			(await edges())[0]?.startsWith("‹ "),
+			"after paging, the left edge counts the tabs before",
+		);
+		await page.size(1280);
+	},
+);
 
 for (const theme of ["light", "dark"])
 	check(
@@ -2734,15 +2762,25 @@ check(
 			await js(
 				`[...document.querySelectorAll(".gv-tabbar button")].map((b) => b.textContent)`,
 			),
-			["Overview", "Alt-2Review", "Meta-3Risks"],
+			["Overview", "Review", "Risks"],
 			"tab bar",
 		);
+		const release = await page.holdMeta();
+		await wait(250);
+		eq(
+			await js(
+				`[...document.querySelectorAll(".gv-tabbar button")].map((b) => b.dataset.key ?? null)`,
+			),
+			[null, null, "3"],
+			"holding ⌘ shows only the key still held with it",
+		);
+		await release();
 		await page.keys("<M-2>");
 		eq(await activeTab(), "Overview", "⌘2 no longer picks a tab");
 		await page.keys("<A-2>");
-		eq(await activeTab(), "Alt-2Review", "Alt-2 does");
+		eq(await activeTab(), "Review", "Alt-2 does");
 		await page.keys("<M-1>");
-		eq(await activeTab(), "Alt-2Review", "tab 1 has no key");
+		eq(await activeTab(), "Review", "tab 1 has no key");
 		await page.keys("]u");
 		await page.keys("x");
 		eq(await count(".gv-hunk.is-reviewed"), 0, "x no longer marks");
@@ -2773,7 +2811,14 @@ check(
 			) && error.endsWith(". Every key is the default."),
 			`the message: ${error}`,
 		);
-		eq(await activeTab(), "Meta-1Description", "defaults in the tab bar");
+		const release = await page.holdMeta();
+		await wait(250);
+		eq(
+			await js(`document.querySelector(".gv-tabbar button").dataset.key`),
+			"1",
+			"defaults in the tab bar",
+		);
+		await release();
 		await page.keys("g?");
 		ok(await exists(".gv-help"), "g? opens the help");
 	},
@@ -3113,17 +3158,17 @@ check(
 			`document.activeElement?.classList.contains("gv-chat-input")`,
 		);
 		await js(`document.activeElement.blur()`);
-		eq(await activeTab(), "Meta-1Description", "on the first tab");
+		eq(await activeTab(), "Description", "on the first tab");
 		await page.keys("gt");
 		ok(await exists(".gv-chat[data-mode=panel]"), "gt leaves full screen");
-		eq(await activeTab(), "Meta-2Review", "and shows the next tab");
+		eq(await activeTab(), "Review", "and shows the next tab");
 		await page.keys("gC");
 		await page.waitFor(
 			`document.activeElement?.classList.contains("gv-chat-input")`,
 		);
 		await js(`document.activeElement.blur()`);
 		await page.keys("<M-1>");
-		eq(await activeTab(), "Meta-1Description", "a tab key shows that tab");
+		eq(await activeTab(), "Description", "a tab key shows that tab");
 		ok(await exists(".gv-chat[data-mode=panel]"), "out of full screen");
 		await page.keys("gC");
 		await page.click(".gv-tabbar button:nth-child(2)");
@@ -3168,7 +3213,7 @@ check("chat: ⌘K and the page's ⌘ keys work from the composer", async () => {
 		`document.activeElement?.classList.contains("gv-chat-input")`,
 	);
 	await page.keys("<M-2>");
-	eq(await activeTab(), "Meta-2Review", "⌘2 goes to the second tab");
+	eq(await activeTab(), "Review", "⌘2 goes to the second tab");
 	ok((await focused()) !== "textarea.gv-chat-input", "and leaves the composer");
 	await page.keys("gC");
 	await page.waitFor(

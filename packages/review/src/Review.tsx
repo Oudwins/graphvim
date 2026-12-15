@@ -32,7 +32,7 @@ import { errorText, lineAt, registerReviewCommands } from "./keys.ts";
 import { describeWrite } from "./outbox.ts";
 import { StackLine } from "./stack.tsx";
 import { changedBlocks, hasNode, progress } from "./state.ts";
-import { prState, Signals, StatePill, viewerReviewer } from "./status.tsx";
+import { prState, Signals, StatePill } from "./status.tsx";
 import { CommentEditor } from "./threads/Editor.tsx";
 import { pendingCount, prChanged } from "./threads/logic.ts";
 
@@ -192,17 +192,6 @@ function Surface(props: {
 		engine.restoreCursor();
 		wanted = { key: host.storage.get("cursors")?.[scope] ?? null };
 		engine.cursor()?.el.scrollIntoView({ block: "center" });
-		// The tab bar scrolls sideways: bring the shown tab's button into it.
-		const button = main
-			?.closest(".gv-review")
-			?.querySelector(".gv-tabbar .is-active");
-		const bar = button?.parentElement;
-		if (button && bar) {
-			const b = button.getBoundingClientRect();
-			const r = bar.getBoundingClientRect();
-			if (b.left < r.left) bar.scrollLeft -= r.left - b.left;
-			else if (b.right > r.right) bar.scrollLeft += b.right - r.right;
-		}
 	};
 	const showTab = (index: number) => {
 		const tab = tabs()[index];
@@ -402,45 +391,19 @@ function Surface(props: {
 			data-stale={host.snapshot().stale ? "" : undefined}
 		>
 			<div class="gv-top">
-				<Header
-					review={review}
-					onApprove={() => engine.runLine("approve")}
-					tabs={
-						<nav class="gv-tabbar">
-							<For each={tabs()}>
-								{(tab, i) => (
-									<button
-										type="button"
-										class={{
-											"is-active": i() === activeIndex(),
-											"is-stale": tab.stale,
-										}}
-										title={
-											tab.stale
-												? "Written for an earlier version of the PR"
-												: undefined
-										}
-										onClick={() => showTab(i())}
-									>
-										<Show when={keysOf(engine, `tab.${i() + 1}`)[0]}>
-											{(key) => <kbd>{key()}</kbd>}
-										</Show>
-										{tab.title}
-										<Show when={tab.stale}>
-											<span class="gv-stale-label">stale</span>
-										</Show>
-									</button>
-								)}
-							</For>
-						</nav>
-					}
-				/>
+				<Header review={review} />
 				<Show when={host.snapshot().stale}>
 					<output class="gv-stale">
 						This review was written for an earlier version of the PR. Content
 						whose code changed is hidden.
 					</output>
 				</Show>
+				<TabBar
+					engine={engine}
+					tabs={tabs()}
+					active={activeIndex()}
+					show={showTab}
+				/>
 			</div>
 			<main
 				class="gv-main"
@@ -533,12 +496,8 @@ function Surface(props: {
 }
 
 // The top bar: a strip with the PR's state, reference, branches, size,
-// author, stack and links, then the title with its reviewers beside the tabs.
-function Header(props: {
-	review: ReviewState;
-	onApprove(): void;
-	tabs: JSX.Element;
-}) {
+// author, stack and links, then the title with its reviewers beside it.
+function Header(props: { review: ReviewState }) {
 	const host = props.review.host;
 	const pr = () => host.snapshot().pr;
 	const live = () => props.review.live();
@@ -548,34 +507,6 @@ function Header(props: {
 	const done = () => state() === "merged" || state() === "closed";
 	const arrow = () =>
 		state() === "merged" ? "⇒" : state() === "closed" ? "✕" : "→";
-	// Approve waits for the viewer, and goes once their standing review is
-	// an approval, as their mark says.
-	const approved = () =>
-		viewerReviewer(props.review.reviewers(), live()?.viewer)?.state ===
-		"approved";
-	const approve = () => (
-		<Show
-			when={
-				host.mutations && live() && status().state === "OPEN" && !approved()
-			}
-		>
-			<button
-				type="button"
-				class="gv-approve"
-				onClick={(ev) => {
-					ev.currentTarget.blur();
-					if (
-						confirm(
-							`Approve #${pr().number}? Pending comments are submitted with it.`,
-						)
-					)
-						props.onApprove();
-				}}
-			>
-				Approve
-			</button>
-		</Show>
-	);
 	return (
 		<header class="gv-header" data-state={state()}>
 			<div class="gv-strip">
@@ -654,10 +585,8 @@ function Header(props: {
 						status={status()}
 						reviewers={props.review.reviewers()}
 						viewer={live()?.viewer}
-						approve={approve}
 					/>
 				</div>
-				{props.tabs}
 			</div>
 			<Show when={host.connection() === "gone"}>
 				<div class="gv-banner">
@@ -709,6 +638,173 @@ function FailedWrite(props: { review: ReviewState; entry: OutboxEntry }) {
 				</button>
 			</Show>
 		</div>
+	);
+}
+
+// The modifiers a tab's key can be held with, as KeyboardEvent.key names them.
+const MODIFIERS: Record<string, string> = {
+	Meta: "Meta",
+	Ctrl: "Control",
+	Alt: "Alt",
+};
+
+// How wide the cell at either end of the tab row is.
+const EDGE = 44;
+
+// The tabs, in a row of their own at the foot of the top bar. A tab's key
+// shows over its label while the key's modifier (Meta by default) is held on
+// its own for a moment. The row scrolls sideways; a cell at either end counts
+// the tabs out of sight there and scrolls to them.
+function TabBar(props: {
+	engine: Engine;
+	tabs: readonly Tab[];
+	active: number;
+	show(index: number): void;
+}) {
+	// Meta-1 is held with Meta and shows "1".
+	const hint = (index: number) => {
+		const [, modifier, text] =
+			keysOf(props.engine, `tab.${index + 1}`)[0]?.match(/^(\w+)-(.+)$/) ?? [];
+		const held = modifier && MODIFIERS[modifier];
+		return held ? { held, text } : undefined;
+	};
+	const [held, setHeld] = createSignal("");
+
+	let bar: HTMLDivElement | undefined;
+	const [out, setOut] = createSignal({ before: 0, after: 0 });
+	// The cells at either end lie over the row, EDGE wide, once it is
+	// scrolled away from that end; the tabs under one count as out of sight.
+	const measure = () => {
+		if (!bar) return;
+		const from = bar.scrollLeft;
+		const to = from + bar.clientWidth;
+		const start = from > 1 ? from + EDGE : from;
+		const end = to < bar.scrollWidth - 1 ? to - EDGE : to;
+		const cells = [...bar.children].filter((el) => el instanceof HTMLElement);
+		setOut({
+			before: cells.filter((el) => el.offsetLeft < start - 1).length,
+			after: cells.filter((el) => el.offsetLeft + el.offsetWidth > end + 1)
+				.length,
+		});
+	};
+	// A tab shown by key or on load is scrolled into full view, clear of the
+	// end cells; the browser stops the scroll at either end of the row.
+	createEffect(
+		() => [props.tabs, props.active],
+		() => {
+			const tab = bar?.querySelector(".is-active");
+			if (bar && tab instanceof HTMLElement) {
+				const left = tab.offsetLeft;
+				const right = left + tab.offsetWidth;
+				if (left - EDGE < bar.scrollLeft)
+					bar.scrollLeft = Math.max(0, left - EDGE);
+				else if (right + EDGE > bar.scrollLeft + bar.clientWidth)
+					bar.scrollLeft = right + EDGE - bar.clientWidth;
+			}
+			measure();
+		},
+	);
+	const page = (direction: number) =>
+		bar?.scrollBy({
+			left: direction * bar.clientWidth * 0.8,
+			behavior: "smooth",
+		});
+
+	onSettled(() => {
+		// A key pressed with the modifier before the hints show makes it a
+		// shortcut, not a look at the keys.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const release = () => {
+			clearTimeout(timer);
+			setHeld("");
+		};
+		const down = (ev: KeyboardEvent) => {
+			if (ev.repeat) return;
+			clearTimeout(timer);
+			const key = ev.key;
+			if (Object.values(MODIFIERS).includes(key))
+				timer = setTimeout(() => setHeld(key), 150);
+		};
+		const up = (ev: KeyboardEvent) => {
+			if (Object.values(MODIFIERS).includes(ev.key)) release();
+		};
+		const resize = new ResizeObserver(measure);
+		if (bar) resize.observe(bar);
+		window.addEventListener("keydown", down, true);
+		window.addEventListener("keyup", up, true);
+		window.addEventListener("blur", release);
+		return () => {
+			clearTimeout(timer);
+			resize.disconnect();
+			window.removeEventListener("keydown", down, true);
+			window.removeEventListener("keyup", up, true);
+			window.removeEventListener("blur", release);
+		};
+	});
+
+	return (
+		<nav class="gv-tabrow" data-held={held() ? "" : undefined}>
+			<Show when={out().before}>
+				{(n) => (
+					<button
+						type="button"
+						class="gv-tabs-more is-before"
+						style={{ width: `${EDGE}px` }}
+						title="Scroll the tabs left"
+						onClick={() => page(-1)}
+					>
+						‹ {n()}
+					</button>
+				)}
+			</Show>
+			<div
+				class="gv-tabbar"
+				ref={(el) => {
+					bar = el;
+				}}
+				onScroll={measure}
+			>
+				<For each={props.tabs}>
+					{(tab, i) => (
+						<button
+							type="button"
+							class={{
+								"is-active": i() === props.active,
+								"is-stale": tab.stale,
+							}}
+							title={
+								tab.stale
+									? "Written for an earlier version of the PR"
+									: undefined
+							}
+							data-key={(() => {
+								const shown = hint(i());
+								return shown && shown.held === held() ? shown.text : undefined;
+							})()}
+							onClick={() => props.show(i())}
+						>
+							<span class="gv-tab-title">{tab.title}</span>
+							<Show when={tab.stale}>
+								<span class="gv-stale-mark">!</span>
+							</Show>
+						</button>
+					)}
+				</For>
+			</div>
+			<Show when={out().after}>
+				{(n) => (
+					<button
+						type="button"
+						class="gv-tabs-more is-after"
+						style={{ width: `${EDGE}px` }}
+						title="Scroll the tabs right"
+						onClick={() => page(1)}
+					>
+						{n()} ›
+					</button>
+				)}
+			</Show>
+		</nav>
 	);
 }
 

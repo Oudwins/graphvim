@@ -241,6 +241,24 @@ const press = async (...keys: string[]) => {
 	await settle();
 };
 
+// Holds a modifier on its own past the moment the tabs' keys wait for; the
+// returned function lets go.
+const hold = async (key: string) => {
+	window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	flush();
+	return () => {
+		window.dispatchEvent(new KeyboardEvent("keyup", { key }));
+		flush();
+	};
+};
+
+// The key each tab shows over its label, null when it shows none.
+const tabKeys = (root: Element) =>
+	[...root.querySelectorAll(".gv-tabbar button")].map((el) =>
+		el.getAttribute("data-key"),
+	);
+
 const cursor = (root: Element) => root.querySelector("[data-cursor]");
 
 describe("Review", () => {
@@ -306,6 +324,26 @@ describe("Review", () => {
 		expect(keys).toContain("gi");
 		expect(keys).toContain("gg");
 		expect(home).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows the tabs' keys over their labels only while Meta is held on its own", async () => {
+		const { root } = mount();
+		await settle();
+		const none = tabKeys(root).map(() => null);
+		expect(tabKeys(root)).toEqual(none);
+		// Meta pressed and let go at once: a shortcut, not a look at the keys.
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta" }));
+		window.dispatchEvent(new KeyboardEvent("keyup", { key: "Meta" }));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		flush();
+		expect(tabKeys(root)).toEqual(none);
+		const release = await hold("Meta");
+		expect(tabKeys(root)[0]).toBe("1");
+		expect(root.querySelector(".gv-tabbar button")?.textContent).not.toContain(
+			"1",
+		);
+		release();
+		expect(tabKeys(root)).toEqual(none);
 	});
 
 	it("has no gi where there is no inbox", async () => {
@@ -594,15 +632,18 @@ describe("Review", () => {
 			{ kind: "team", login: "acme/web", state: "requested" },
 		];
 
-		it("shows an open PR's CI and merge marks, spelled out on hover, and Approve beside the viewer's mark", async () => {
+		it("shows an open PR's CI and merge marks, spelled out on hover, and no Approve button", async () => {
 			const { pill, tip, reviewers: shown } = await header({ reviewers });
 			expect(pill?.dataset.state).toBe("open");
 			expect(pill?.textContent).toBe("open✓◆");
 			expect(tip).toBe("Open\n✓ Checks passed\n◆ Ready to merge");
-			expect(shown).toEqual(["?me", "Approve", "+kai", "?web"]);
+			expect(shown).toEqual(["?me", "+kai", "?web"]);
+			expect(
+				pill?.closest(".gv-review")?.querySelector(".gv-approve"),
+			).toBeNull();
 		});
 
-		it("shows the PR's state and reviewers before the live state, with Approve only once the viewer is known", async () => {
+		it("shows the PR's state and reviewers before the live state", async () => {
 			const { root } = mount(
 				{},
 				{
@@ -634,41 +675,23 @@ describe("Review", () => {
 			expect(tip).toBe("Open\n● Checks running\n⚑ Merge conflicts with main");
 		});
 
-		it("lists the viewer first, puts Approve first when they are not a reviewer, and drops it while their standing review is an approval", async () => {
-			const shown = async (
-				over: Partial<Status>,
-				liveOver: Partial<Live> = {},
-			) => {
+		it("lists the viewer first", async () => {
+			const shown = async (over: Partial<Status>) => {
 				cleanups.splice(0).forEach((fn) => {
 					fn();
 				});
-				return (await header(over, liveOver)).reviewers;
+				return (await header(over)).reviewers;
 			};
 			expect(await shown({ reviewers: reviewers.slice(1) })).toEqual([
-				"Approve",
 				"+kai",
 				"?web",
 			]);
 			expect(
 				await shown({ reviewers: [reviewers[1], reviewers[2], reviewers[0]] }),
-			).toEqual(["?me", "Approve", "+kai", "?web"]);
-			// A comment after an approval leaves the approval standing.
-			expect(
-				await shown(
-					{ reviewers: [{ ...reviewers[0], state: "approved" }] },
-					{ viewerReview: "COMMENTED" },
-				),
-			).toEqual(["+me"]);
-			// Asked again after approving: Approve is back.
-			expect(
-				await shown(
-					{ reviewers: [reviewers[0]] },
-					{ viewerReview: "APPROVED" },
-				),
-			).toEqual(["?me", "Approve"]);
+			).toEqual(["?me", "+kai", "?web"]);
 		});
 
-		it("shows a merged PR as a record: when, into what, no marks and no Approve", async () => {
+		it("shows a merged PR as a record: when, into what, and no marks", async () => {
 			const {
 				root,
 				pill,
@@ -1552,9 +1575,15 @@ describe("the config file's keys", () => {
 		expect(root.querySelector(".gv-keys-error")).toBeNull();
 		expect(texts(root, ".gv-tabbar button")).toEqual([
 			"Review",
-			"Alt-2Notes",
-			"Meta-3More",
+			"Notes",
+			"More",
 		]);
+		let release = await hold("Alt");
+		expect(tabKeys(root)).toEqual([null, "2", null]);
+		release();
+		release = await hold("Meta");
+		expect(tabKeys(root)).toEqual([null, null, "3"]);
+		release();
 		await press("]", "u", "x");
 		expect(values.reviewed).toBeUndefined();
 		await press("X");
@@ -1599,7 +1628,7 @@ describe("the config file's keys", () => {
 		await press("Escape");
 		await press("Alt-2");
 		expect(root.querySelector(".gv-tabbar .is-active")?.textContent).toBe(
-			"Alt-2Notes",
+			"Notes",
 		);
 	});
 
@@ -1614,7 +1643,9 @@ describe("the config file's keys", () => {
 			`${path}: keys.review["ui.help"] "g": runs at once, so "gg" (vim move.first) could never be typed`,
 		);
 		expect(error).toContain(". Every key is the default.");
-		expect(texts(root, ".gv-tabbar button")[0]).toBe("Meta-1Review");
+		const release = await hold("Meta");
+		expect(tabKeys(root)[0]).toBe("1");
+		release();
 		await press("g", "?");
 		expect(root.querySelector(".gv-help")).not.toBeNull();
 	});
