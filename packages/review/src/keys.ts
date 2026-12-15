@@ -493,6 +493,18 @@ export function registerReviewCommands(
 				flash("Merging, or adding to the merge queue, in the background");
 				return sent;
 			}),
+		close: ({ args }) =>
+			mutate((mutations) => {
+				if (args.length) return void flash("Usage: :close");
+				const state = host.snapshot().pr.status.state;
+				if (state !== "OPEN")
+					return void flash(`Already ${state.toLowerCase()}`);
+				const sent = review.queue({ kind: "close" }, (id) =>
+					mutations.close({ id }),
+				);
+				flash("Closing the PR in the background");
+				return sent;
+			}),
 		download: () =>
 			host.download ? host.download() : flash("Nothing to download here"),
 	};
@@ -641,6 +653,7 @@ export function registerReviewCommands(
 			"Comments: Merge the PR, or add it to the merge queue",
 			" [merge|squash|rebase]",
 		),
+		exAction("close", "Comments: Close the PR without merging"),
 		...(host.download
 			? [
 					exAction("download", "Other: Download as one file", "", () =>
@@ -668,6 +681,7 @@ export function registerReviewCommands(
 						"ex.submit",
 						"ex.approve",
 						"ex.merge",
+						"ex.close",
 					]),
 			...TABS.filter((n) => n > controls.tabs().length).map((n) => `tab.${n}`),
 		],

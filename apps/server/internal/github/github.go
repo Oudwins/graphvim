@@ -624,6 +624,12 @@ func pending(ctx context.Context, pr PR) (prID, reviewID string, err error) {
 	return p.ID, "", nil
 }
 
+// NodeID returns pr's node id.
+func NodeID(ctx context.Context, pr PR) (string, error) {
+	id, _, err := pending(ctx, pr)
+	return id, err
+}
+
 // PendingReview returns the viewer's pending review on pr, creating one on
 // commitOid if none exists.
 func PendingReview(ctx context.Context, pr PR, commitOid string) (string, error) {

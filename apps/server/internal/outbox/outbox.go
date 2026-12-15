@@ -43,7 +43,8 @@ const (
 	// The viewer's review submitted with Event (APPROVE, REQUEST_CHANGES,
 	// COMMENT) and Body: the pending one, else a new one on CommitOid.
 	KindReview = "review"
-	// The PR, by its node id Node, closed or reopened (the inbox's).
+	// The PR, by its node id Node, closed or reopened (the inbox's); with
+	// Node empty (a close from the PR's page), looked up when sent.
 	KindClose  = "close"
 	KindReopen = "reopen"
 	// The PR merged at CommitOid, its head: into its base branch's merge
@@ -493,7 +494,14 @@ func Send(ctx context.Context, pr paths.PR, w Write) (string, error) {
 	case KindReview:
 		return "", github.SubmitReview(ctx, pr, w.CommitOid, w.Event, w.Body)
 	case KindClose, KindReopen:
-		return "", github.SetClosed(ctx, w.Node, w.Kind == KindClose)
+		node := w.Node
+		if node == "" {
+			var err error
+			if node, err = github.NodeID(ctx, pr); err != nil {
+				return "", err
+			}
+		}
+		return "", github.SetClosed(ctx, node, w.Kind == KindClose)
 	case KindMerge:
 		return "", github.Merge(ctx, pr, w.CommitOid, w.Method)
 	}

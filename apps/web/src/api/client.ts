@@ -4,6 +4,7 @@ import type {
 	AddThreadInput,
 	AgentInput,
 	Agents,
+	CloseInput,
 	Config,
 	DeleteCommentInput,
 	Health,
@@ -143,6 +144,9 @@ export const submitReview = (pr: PrRef, input: SubmitReviewInput) =>
 	writeJSON<Outbox>("POST", prRoute(pr, "review"), input);
 export const merge = (pr: PrRef, input: MergeInput) =>
 	writeJSON<Outbox>("POST", prRoute(pr, "merge"), input);
+// Closes the PR from its page, whether or not the inbox lists it.
+export const closePr = (pr: PrRef, input: CloseInput) =>
+	writeJSON<Outbox>("PUT", prRoute(pr, "closed"), input);
 // A failed write dropped from the outbox, or sent again; both answer with
 // the PR's outbox.
 export const dismissWrite = (pr: PrRef, id: string) =>

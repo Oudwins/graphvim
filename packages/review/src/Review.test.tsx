@@ -1,6 +1,7 @@
 import { GRAPH_BINDINGS } from "@graphvim/graph";
 import type {
 	AddThreadInput,
+	CloseInput,
 	Hunk,
 	Live,
 	MergeInput,
@@ -203,6 +204,7 @@ function mount(values: Partial<UiState> = {}, overrides: Partial<Host> = {}) {
 			addComment: () => Promise.resolve(),
 			submitReview: () => Promise.resolve(),
 			merge: () => Promise.resolve(),
+			close: () => Promise.resolve(),
 			attach: () => Promise.resolve(""),
 		},
 		...overrides,
@@ -780,6 +782,7 @@ describe("Review", () => {
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
 					merge: () => Promise.resolve(),
+					close: () => Promise.resolve(),
 					attach: () => Promise.reject(new Error("too big")),
 				},
 			},
@@ -823,6 +826,7 @@ describe("Review", () => {
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
 					merge: () => Promise.resolve(),
+					close: () => Promise.resolve(),
 					attach: () =>
 						new Promise<string>((_, reject) => {
 							fail = reject;
@@ -1033,6 +1037,7 @@ describe("Review", () => {
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
 					merge: () => Promise.resolve(),
+					close: () => Promise.resolve(),
 					attach: () =>
 						new Promise<string>((resolve) => {
 							finish = resolve;
@@ -1089,6 +1094,7 @@ describe("Review", () => {
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
 					merge: () => Promise.resolve(),
+					close: () => Promise.resolve(),
 					attach: () => Promise.resolve(""),
 				},
 			},
@@ -1238,6 +1244,7 @@ describe("Review", () => {
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
 					merge: () => Promise.resolve(),
+					close: () => Promise.resolve(),
 					attach: () => Promise.resolve(""),
 				},
 			},
@@ -1313,6 +1320,7 @@ describe("Review", () => {
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
 					merge: () => Promise.resolve(),
+					close: () => Promise.resolve(),
 					attach: () => Promise.resolve(""),
 				},
 			},
@@ -1566,6 +1574,7 @@ describe("Review", () => {
 			addComment: () => Promise.resolve(),
 			submitReview: () => Promise.resolve(),
 			merge,
+			close: () => Promise.resolve(),
 			attach: () => Promise.resolve(""),
 		};
 		mount({}, { live: () => ({ ...live, headOid: "rebased" }), mutations });
@@ -1583,6 +1592,52 @@ describe("Review", () => {
 			commitOid: "head",
 			method: "SQUASH",
 		});
+	});
+
+	it("closes an open PR, and says a closed one is closed already", async () => {
+		const close = vi.fn((_: CloseInput) => Promise.resolve());
+		const mutations = {
+			showVersion: async () => {},
+			dismiss: async () => {},
+			retry: async () => {},
+			addThread: () => Promise.resolve(),
+			addReply: () => Promise.resolve(),
+			resolveThread: () => Promise.resolve(),
+			deleteComment: () => Promise.resolve(),
+			addComment: () => Promise.resolve(),
+			submitReview: () => Promise.resolve(),
+			merge: () => Promise.resolve(),
+			close,
+			attach: () => Promise.resolve(""),
+		};
+		const run = async (line: string) => {
+			await press(":");
+			const prompt = document.querySelector<HTMLInputElement>(".gv-prompt");
+			if (!prompt) throw new Error("no prompt");
+			prompt.value = line;
+			prompt.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+			);
+			await settle();
+		};
+		mount({}, { mutations });
+		await settle();
+		await run(":close");
+		expect(close).toHaveBeenCalledWith({ id: expect.any(String) });
+		for (const fn of cleanups.splice(0)) fn();
+
+		close.mockClear();
+		const status = { ...snapshot.pr.status, state: "CLOSED" as const };
+		mount(
+			{},
+			{
+				snapshot: () => ({ ...snapshot, pr: { ...snapshot.pr, status } }),
+				mutations,
+			},
+		);
+		await settle();
+		await run(":close");
+		expect(close).not.toHaveBeenCalled();
 	});
 
 	it("runs no animation frame's cursor work once it is gone", async () => {
