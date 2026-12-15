@@ -17,6 +17,11 @@ beforeAll(() => {
 			return this.closest("[hidden]") ? [] : [{}];
 		},
 	});
+	Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+		value(this: HTMLElement) {
+			return !this.closest("[hidden]");
+		},
+	});
 	HTMLElement.prototype.scrollIntoView = () => {};
 });
 

@@ -1,7 +1,13 @@
+import type { Thread } from "@graphvim/protocol";
 import { For, Show } from "@solidjs/web";
+import { createMemo } from "solid-js";
 import { useReview } from "../context.ts";
 import { CommentEditor } from "../threads/Editor.tsx";
 import { ThreadView } from "../threads/Thread.tsx";
+
+const none: readonly Thread[] = [];
+const sameItems = (a: readonly Thread[], b: readonly Thread[]) =>
+	a.length === b.length && a.every((thread, i) => thread === b[i]);
 
 // One row of code: old and new line numbers, the +/- sign and the code,
 // highlighted once `html` is there, then git's marker when the line is the
@@ -25,12 +31,20 @@ export function LineRow(props: {
 	const review = useReview();
 	const side = () => (props.t === "-" ? "LEFT" : "RIGHT");
 	const num = () => (props.t === "-" ? props.o : props.n) ?? 0;
-	const threads = () =>
-		props.hunk === undefined ? [] : review.threadsAt(side(), num(), props.path);
-	const editor = () => {
+	// Memos that change only when this row's threads or editor do: a write
+	// or a new outbox remakes the threads of every line, and a page has
+	// thousands of rows.
+	const threads = createMemo(
+		() =>
+			props.hunk === undefined
+				? none
+				: review.threadsAt(side(), num(), props.path),
+		{ equals: sameItems },
+	);
+	const editor = createMemo(() => {
 		const state = review.editor();
 		return state?.at === props.id ? state : undefined;
-	};
+	});
 	return (
 		<>
 			<div

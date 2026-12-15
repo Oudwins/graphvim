@@ -413,6 +413,10 @@ export function createEngine(options: EngineOptions): Engine {
 			emit("cursor");
 		},
 
+		invalidate() {
+			stopsDirty = true;
+		},
+
 		stops() {
 			refreshStops();
 			return stopCache;

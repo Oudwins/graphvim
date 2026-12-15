@@ -687,3 +687,104 @@ func TestCloseAndReopen(t *testing.T) {
 		t.Fatalf("%d reads of GitHub", n)
 	}
 }
+
+func TestRefusedCloseAndReopen(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "inbox.json")
+	f := newFake(t, file, closable(mine(1)), closable(theirs(2)))
+	f.Queue = (&closer{}).queue
+	ctx := context.Background()
+	f.read(t, false)
+	if err := f.snooze(key(2), SnoozeInput{Kind: SnoozeActivity}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Close(ctx, key(2), "c"); err != nil {
+		t.Fatal(err)
+	}
+
+	// GitHub refused the close: the PR is back, with its snooze, and the
+	// inbox says why; the same refusal again changes nothing.
+	f.Refused(key(2), "c", outbox.KindClose, "no")
+	f.Refused(key(2), "c", outbox.KindClose, "no")
+	in, err := f.Stored()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, in, "attention: 1; requested:; author:; approved:; snoozed: 2z")
+	if fmt.Sprint(in.Refused) != fmt.Sprint([]Refusal{{ID: "c", PR: key(2), Kind: outbox.KindClose, Error: "no"}}) {
+		t.Fatalf("refused %v", in.Refused)
+	}
+
+	// Closed again, then the reopen refused: the PR leaves again and can be
+	// reopened once more.
+	if _, err := f.Close(ctx, key(2), "c2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Reopen(ctx, key(2), "r"); err != nil {
+		t.Fatal(err)
+	}
+	f.Refused(key(2), "r", outbox.KindReopen, "still no")
+	in, err = f.Stored()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, in, "attention: 1; requested:; author:; approved:; snoozed:")
+	if len(in.Refused) != 2 || in.Refused[1].ID != "r" {
+		t.Fatalf("refused %v", in.Refused)
+	}
+	in, err = f.Reopen(ctx, key(2), "r2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, in, "attention: 1; requested:; author:; approved:; snoozed: 2z")
+}
+
+// A close undone before GitHub answered, then both refused: the PR never
+// closed, so it stays.
+func TestRefusedCloseAndItsReopen(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "inbox.json")
+	f := newFake(t, file, closable(mine(1)), closable(theirs(2)))
+	f.Queue = (&closer{}).queue
+	ctx := context.Background()
+	f.read(t, false)
+	if _, err := f.Close(ctx, key(2), "c"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Reopen(ctx, key(2), "r"); err != nil {
+		t.Fatal(err)
+	}
+	f.Refused(key(2), "c", outbox.KindClose, "no")
+	f.Refused(key(2), "r", outbox.KindReopen, "not closed")
+	in, err := f.Stored()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, in, "attention: 1; requested: 2; author:; approved:; snoozed:")
+}
+
+// The close refused while its reopen is being queued: the PR never closed,
+// so the reopen's refusal leaves it in the inbox.
+func TestCloseRefusedWhileItsReopenIsQueued(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "inbox.json")
+	f := newFake(t, file, closable(mine(1)), closable(theirs(2)))
+	c := &closer{}
+	f.Queue = func(id string, pr paths.PR, w outbox.Write) error {
+		if w.Kind == outbox.KindReopen {
+			f.Refused(pr, "c", outbox.KindClose, "no")
+		}
+		return c.queue(id, pr, w)
+	}
+	ctx := context.Background()
+	f.read(t, false)
+	if _, err := f.Close(ctx, key(2), "c"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Reopen(ctx, key(2), "r"); err != nil {
+		t.Fatal(err)
+	}
+	f.Refused(key(2), "r", outbox.KindReopen, "not closed")
+	in, err := f.Stored()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, in, "attention: 1; requested: 2; author:; approved:; snoozed:")
+}

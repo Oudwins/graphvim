@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
 	wake: vi.fn(),
 	close: vi.fn(),
 	reopen: vi.fn(),
-	warm: vi.fn(),
+	doc: vi.fn(() => new Promise(() => {})),
 }));
 vi.mock("../api/client.ts", () => api);
 

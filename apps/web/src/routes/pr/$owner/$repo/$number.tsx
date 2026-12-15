@@ -10,10 +10,10 @@ import {
 	useNavigate,
 } from "@tanstack/solid-router";
 import { createEffect, createSignal, onSettled, untrack } from "solid-js";
-import * as api from "../../../../api/client.ts";
 import { Page } from "../../../../components/Page.tsx";
 import type { ExportStatus } from "../../../../export/download.ts";
 import { createLiveChatHost } from "../../../../host/chat.ts";
+import * as docs from "../../../../host/docs.ts";
 import { createLiveHost } from "../../../../host/live.ts";
 
 export const Route = createFileRoute("/pr/$owner/$repo/$number")({
@@ -37,10 +37,12 @@ const LOADING_AFTER_MS = 300;
 function PrPage() {
 	const params = Route.useParams();
 	const row = useLocation({ select: (location) => location.state.pr });
-	const [doc, setDoc] = createSignal<Snapshot>();
+	// The document the inbox warmed shows at once; else it is read now.
+	const warmed = docs.take(untrack(params));
+	const [doc, setDoc] = createSignal<Snapshot | undefined>(warmed.doc);
 	const [failure, setFailure] = createSignal<Error>();
 	const [slow, setSlow] = createSignal(false);
-	api.doc(untrack(params)).then(setDoc, setFailure);
+	if (!warmed.doc) warmed.read.then(setDoc, setFailure);
 	onSettled(() => {
 		const timer = setTimeout(() => setSlow(true), LOADING_AFTER_MS);
 		return () => clearTimeout(timer);
@@ -115,6 +117,19 @@ function PrView(props: { initial: Snapshot }) {
 			navigate({
 				to: "/pr/$owner/$repo/$number",
 				params: { owner: key.owner, repo: key.repo, number: String(number) },
+				// Its frame shows its title from the stack at once.
+				state: {
+					pr: {
+						owner: key.owner,
+						repo: key.repo,
+						number,
+						title:
+							host
+								.snapshot()
+								.pr.stack?.entries.find((entry) => entry.number === number)
+								?.title ?? "",
+					},
+				},
 			}),
 		untrack(root.useLoaderData()),
 	);

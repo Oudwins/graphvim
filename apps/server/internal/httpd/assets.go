@@ -20,6 +20,12 @@ func Assets(fsys fs.FS) http.Handler {
 		}
 		if f, err := fsys.Open(clean); err == nil {
 			f.Close()
+			// Vite names every file under assets/ by its content hash, so
+			// the browser keeps them; embedded files have no modification
+			// time to revalidate by.
+			if strings.HasPrefix(clean, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}

@@ -30,6 +30,7 @@ export type Inbox = {
   failure?: string;
   revalidating: boolean;
   configError?: string;
+  refused?: InboxRefusal[];
 };
 
 export type InboxGroup = {
@@ -89,6 +90,13 @@ export type InboxStack = {
   position: number;
   size: number;
   merged: number;
+};
+
+export type InboxRefusal = {
+  id: string;
+  pr: PrKey;
+  kind: string;
+  error: string;
 };
 
 export type SnoozeInput = {

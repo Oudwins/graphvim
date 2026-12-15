@@ -79,5 +79,5 @@ export const sections = (inbox: Inbox, filter: string, viewer: Person) =>
 
 export type Section = ReturnType<typeof sections>[number];
 
-export const prKey = (pr: InboxPR) =>
+export const prKey = (pr: Pick<InboxPR, "key">) =>
 	`pr:${pr.key.owner}/${pr.key.repo}#${pr.key.number}`;

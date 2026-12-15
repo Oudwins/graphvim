@@ -61,6 +61,9 @@ type Stores struct {
 
 	mu   sync.Mutex
 	open map[paths.PR]*entry
+	// written holds what Written found of each PR's doc, kept while the
+	// doc's file stays the same, guarded by mu.
+	written map[paths.PR]writtenDoc
 	// repos holds a lock per repository (see repoLock), guarded by mu.
 	repos map[string]*sync.Mutex
 	// status serialises each checkout status write with its announcement.
@@ -203,19 +206,46 @@ func (s *Stores) Written(pr paths.PR) (written, stale bool, err error) {
 	if !s.Has(pr) {
 		return false, false, nil
 	}
-	e, release, err := s.acquire(pr)
+	// The inbox asks this for every PR it lists at every change: the doc is
+	// read again only once its file changed, and alone, not with the base a
+	// store opens with.
+	dir := paths.PRDir(s.Root, pr)
+	info, err := doc.DocInfo(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	}
 	if err != nil {
 		return false, false, err
 	}
-	defer release()
-	d, err := e.store.Doc()
+	s.mu.Lock()
+	kept, ok := s.written[pr]
+	s.mu.Unlock()
+	if ok && kept.size == info.Size() && kept.mod.Equal(info.ModTime()) {
+		return kept.written, kept.stale, nil
+	}
+	d, err := doc.ReadDoc(dir)
 	if err != nil {
 		return false, false, err
 	}
 	for _, t := range d.Tabs {
 		stale = stale || t.Stale
 	}
-	return len(d.Tabs) > 0, stale, nil
+	written = len(d.Tabs) > 0
+	s.mu.Lock()
+	if s.written == nil {
+		s.written = map[paths.PR]writtenDoc{}
+	}
+	s.written[pr] = writtenDoc{size: info.Size(), mod: info.ModTime(), written: written, stale: stale}
+	s.mu.Unlock()
+	return written, stale, nil
+}
+
+// writtenDoc is what Written found of a PR's doc whose file had size and
+// mod.
+type writtenDoc struct {
+	size           int64
+	mod            time.Time
+	written, stale bool
 }
 
 // Prepared is one PR in the index: its pr and when its base was last

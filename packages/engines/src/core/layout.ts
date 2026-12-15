@@ -1,4 +1,3 @@
-import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import type { LayoutInput, LayoutNode, LayoutResult } from "../types";
 
@@ -93,6 +92,9 @@ export async function layout({
 				: [],
 		})),
 	};
+	// elk is most of the worker's code: loaded with the first graph, so
+	// highlighting and markdown do not wait for it.
+	const { default: ELK } = await import("elkjs/lib/elk.bundled.js");
 	const result = await new ELK().layout(graph);
 
 	const boxes = (result.children ?? []).flatMap((c) => [

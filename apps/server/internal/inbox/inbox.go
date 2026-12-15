@@ -36,6 +36,18 @@ type Inbox struct {
 	Failure      string        `json:"failure,omitempty"`
 	Revalidating bool          `json:"revalidating"`
 	ConfigError  string        `json:"configError,omitempty"`
+	// Refused are the last closes and reopens GitHub refused, oldest first,
+	// each already taken back (see Service.Refused), for the page to say.
+	Refused []Refusal `json:"refused,omitempty"`
+}
+
+// Refusal is a close or reopen GitHub refused: the outbox entry ID, the PR,
+// the write's kind ("close" or "reopen") and GitHub's message.
+type Refusal struct {
+	ID    string   `json:"id"`
+	PR    paths.PR `json:"pr"`
+	Kind  string   `json:"kind"`
+	Error string   `json:"error"`
 }
 
 // Group is one section's PRs: woken PRs first, then the most recently

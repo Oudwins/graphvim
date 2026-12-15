@@ -12,11 +12,16 @@ export function anchorThreads(
 	threads: readonly Thread[],
 	hunks: readonly Hunk[],
 ) {
-	// Each anchor a thread can name, to the anchor of the row it sits under.
-	// An unchanged line is one row for both sides, so a thread GitHub keeps
-	// on its old number (LEFT) goes under it too. GitHub's paths are real
-	// names, so a hunk whose path is escaped takes no thread: its threads are
-	// listed with those that match no line.
+	return placeThreads(threads, anchorRows(hunks));
+}
+
+// Each anchor a thread can name, to the anchor of the row it sits under.
+// An unchanged line is one row for both sides, so a thread GitHub keeps on
+// its old number (LEFT) goes under it too. GitHub's paths are real names,
+// so a hunk whose path is escaped takes no thread: its threads are listed
+// with those that match no line. It changes only with the hunks, so it is
+// built apart from the threads, which change at every write.
+export function anchorRows(hunks: readonly Hunk[]) {
 	const rows = new Map<string, string>();
 	for (const hunk of hunks.filter((hunk) => !isEscaped(hunk.path)))
 		for (const line of hunk.lines) {
@@ -25,6 +30,15 @@ export function anchorThreads(
 			if (line.t === " " && line.o !== undefined)
 				rows.set(anchorKey("LEFT", line.o, hunk.path), row);
 		}
+	return rows;
+}
+
+// The threads by the row they sit under (see anchorRows), and those that
+// match no row.
+export function placeThreads(
+	threads: readonly Thread[],
+	rows: ReadonlyMap<string, string>,
+) {
 	const byAnchor = new Map<string, Thread[]>();
 	const orphans: Thread[] = [];
 	for (const thread of threads) {

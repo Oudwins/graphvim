@@ -26,6 +26,9 @@ type Mode = "closed" | "panel" | "full";
 const errorText = (err: unknown) =>
 	err instanceof Error ? err.message : String(err);
 
+// How long a stop shows before the agent's turn ends; then it works again.
+const STOP_TIMEOUT = 10_000;
+
 // The images a message may carry, as the daemon takes them.
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 5 << 20;
@@ -359,10 +362,10 @@ export function Chat(props: {
 		// with the document's: the tab's write gives new ones.
 		const blocks = withoutIds(answer.blocks.length ? answer.blocks : [prose]);
 		const title = answer.turn.text.trim().slice(0, 40) || "From the chat";
+		engine.flash(`Pinned as the tab “${title}”`);
 		props.host
 			.pin({ id: `chat-${answer.turn.id}`, title, blocks })
-			.then(() => engine.flash(`Pinned as the tab “${title}”`))
-			.catch((err: unknown) => engine.flash(errorText(err)));
+			.catch((err: unknown) => engine.flash(`Not pinned: ${errorText(err)}`));
 	};
 
 	// Attaches the images among files, and says whether there were any.
@@ -438,8 +441,28 @@ export function Chat(props: {
 				setNote(errorText(err));
 			});
 	};
-	const stop = () =>
-		props.host.interrupt().catch((err: unknown) => setNote(errorText(err)));
+	// A stop shows at once: the agent no longer works, until its turn ends,
+	// or, refused or not ended in time, it works again (the note says why).
+	// A plain signal, not an action, so waiting on the turn holds up nothing.
+	const [stopping, setStopping] = createSignal(false);
+	const working = () => busy(view()) && !stopping();
+	createEffect(
+		() => busy(view()),
+		(on) => {
+			if (!on) setStopping(false);
+		},
+	);
+	let stopTimer: ReturnType<typeof setTimeout> | undefined;
+	const stop = () => {
+		setStopping(true);
+		clearTimeout(stopTimer);
+		stopTimer = setTimeout(() => setStopping(false), STOP_TIMEOUT);
+		props.host.interrupt().catch((err: unknown) => {
+			clearTimeout(stopTimer);
+			setStopping(false);
+			setNote(errorText(err));
+		});
+	};
 
 	// @ mentions: the PR's files, hunks and tabs.
 	const candidates = createMemo(() => {
@@ -534,7 +557,7 @@ export function Chat(props: {
 		);
 		if (!binding) return;
 		if (binding.command === "chat.stop") {
-			if (!busy(view())) return;
+			if (!working()) return;
 			ev.preventDefault();
 			return void stop();
 		}
@@ -586,7 +609,7 @@ export function Chat(props: {
 				style={mode() === "full" ? { top: `${top()}px` } : undefined}
 			>
 				<header class="gv-chat-head">
-					<Show when={busy(view())}>
+					<Show when={working()}>
 						<span class="gv-chat-working">● working</span>
 					</Show>
 					<Show when={props.host.connection() !== "live"}>
@@ -760,8 +783,12 @@ export function Chat(props: {
 								<path d="m20 12-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 1 1-2.8-2.8l8.2-8.2" />
 							</svg>
 						</button>
-						<Picker host={props.host} focusComposer={focusComposer} />
-						<Show when={busy(view())}>
+						<Picker
+							host={props.host}
+							focusComposer={focusComposer}
+							onError={setNote}
+						/>
+						<Show when={working()}>
 							<button
 								type="button"
 								class="gv-chat-stop"
