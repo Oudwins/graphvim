@@ -119,6 +119,7 @@ function mount(initial = snapshot) {
 		diffHash: "hash",
 		viewerReview: "",
 		pendingReviewId: "",
+		comments: [],
 		threads: [],
 	});
 	const host: Host = {

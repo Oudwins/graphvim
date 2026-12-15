@@ -489,7 +489,7 @@ func Send(ctx context.Context, pr paths.PR, w Write) (string, error) {
 	case KindDelete:
 		return "", github.DeleteComment(ctx, w.Comment)
 	case KindComment:
-		return "", github.AddComment(ctx, pr, w.Body)
+		return github.AddComment(ctx, pr, w.Body)
 	case KindReview:
 		return "", github.SubmitReview(ctx, pr, w.CommitOid, w.Event, w.Body)
 	case KindClose, KindReopen:

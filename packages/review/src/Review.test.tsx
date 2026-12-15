@@ -131,6 +131,7 @@ const live: Live = {
 	diffHash: "hash",
 	viewerReview: "",
 	pendingReviewId: "",
+	comments: [],
 	threads: [
 		{
 			id: "t1",

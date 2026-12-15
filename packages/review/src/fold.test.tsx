@@ -110,6 +110,7 @@ function mount() {
 		diffHash: "hash",
 		viewerReview: "",
 		pendingReviewId: "",
+		comments: [],
 		threads: [],
 	});
 	const host: Host = {

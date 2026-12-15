@@ -1073,6 +1073,15 @@
 	min-width: 0;
 }
 
+.gv-conversation .gv-comment {
+	max-width: 88ch;
+	margin: 12px 16px 0;
+	border: 1px solid var(--gv-border);
+	border-radius: 6px;
+	background: var(--gv-bg-raised);
+	font-size: 13px;
+}
+
 .gv-ladder {
 	flex: none;
 	width: 34ch;

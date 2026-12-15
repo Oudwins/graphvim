@@ -112,6 +112,18 @@ export const live: Live = {
 	viewerReview: "PENDING",
 	pendingReviewId: "PRR_1",
 	threads,
+	comments: [
+		comment(
+			"ic1",
+			"bob",
+			"<p>Thanks for splitting this out. I will review the upload path first.</p>",
+		),
+		comment(
+			"ic2",
+			"alice",
+			"<p>Rebased on <code>main</code>; CI is green again.</p>",
+		),
+	],
 };
 
 // Where the PR stands on GitHub: open, blocked by bob's change request.

@@ -1,9 +1,44 @@
-import type { Thread } from "@graphvim/protocol";
+import type { Comment, Thread } from "@graphvim/protocol";
 import { For, Show } from "@solidjs/web";
 import { Html } from "../code/Markdown.tsx";
 import { useReview } from "../context.ts";
 import { isQueued } from "../outbox.ts";
 import { CommentEditor } from "./Editor.tsx";
+
+// One comment: its meta line and each block of its body are cursor stops
+// under id.
+export function CommentView(props: { comment: Comment; id: string }) {
+	return (
+		<div
+			class={[
+				"gv-comment",
+				{
+					"is-pending": props.comment.state === "PENDING",
+					"is-sending": isQueued(props.comment.id),
+				},
+			]}
+		>
+			<div
+				class="gv-comment-meta"
+				data-vim-stop="comment-meta"
+				data-vim-key={props.id}
+			>
+				{props.comment.author?.login ?? "ghost"} ·{" "}
+				{new Date(props.comment.createdAt).toLocaleString()}
+				<Show when={props.comment.state === "PENDING"}>
+					<span class="gv-badge">
+						{isQueued(props.comment.id) ? "sending" : "pending"}
+					</span>
+				</Show>
+			</div>
+			<Html
+				class="gv-comment-body"
+				html={props.comment.bodyHTML}
+				id={`${props.id}/body`}
+			/>
+		</div>
+	);
+}
 
 // A review thread under the row it anchors to. The head, each comment's meta
 // line and each block of its body are cursor stops, so the cursor moves
@@ -42,34 +77,7 @@ export function ThreadView(props: {
 			<Show when={!collapsed()}>
 				<For each={comments()}>
 					{(comment) => (
-						<div
-							class={[
-								"gv-comment",
-								{
-									"is-pending": comment.state === "PENDING",
-									"is-sending": isQueued(comment.id),
-								},
-							]}
-						>
-							<div
-								class="gv-comment-meta"
-								data-vim-stop="comment-meta"
-								data-vim-key={`${id()}/${comment.id}`}
-							>
-								{comment.author?.login ?? "ghost"} ·{" "}
-								{new Date(comment.createdAt).toLocaleString()}
-								<Show when={comment.state === "PENDING"}>
-									<span class="gv-badge">
-										{isQueued(comment.id) ? "sending" : "pending"}
-									</span>
-								</Show>
-							</div>
-							<Html
-								class="gv-comment-body"
-								html={comment.bodyHTML}
-								id={`${id()}/${comment.id}/body`}
-							/>
-						</div>
+						<CommentView comment={comment} id={`${id()}/${comment.id}`} />
 					)}
 				</For>
 			</Show>
