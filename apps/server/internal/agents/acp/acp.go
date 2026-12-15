@@ -100,22 +100,26 @@ func (o configOption) choices() (string, []agents.Model) {
 }
 
 // models is what res offers, the current one, and the config option that
-// switches it ("" when the agent switches with session/set_model).
+// switches it ("" when the agent switches with session/set_model). The
+// agent's "default" row is left out unless the session runs it: the
+// current model is the one the agent's own config chose.
 func (res sessionResult) models() (models []agents.Model, current, option string) {
 	for _, o := range res.ConfigOptions {
 		if o.Category != "model" {
 			continue
 		}
 		current, models = o.choices()
-		return models, current, o.ID
+		option = o.ID
+		break
 	}
-	if res.Models != nil {
+	if option == "" && res.Models != nil {
 		for _, m := range res.Models.AvailableModels {
 			models = append(models, agents.Model{ID: m.ModelID, Name: m.Name})
 		}
-		return models, res.Models.CurrentModelID, ""
+		current = res.Models.CurrentModelID
 	}
-	return nil, "", ""
+	models = slices.DeleteFunc(models, func(m agents.Model) bool { return m.ID == "default" && m.ID != current })
+	return models, current, option
 }
 
 // fullAccessModes is the modes that never ask or review a tool call:
@@ -294,6 +298,7 @@ type session struct {
 func (s *session) ID() string             { return s.id }
 func (s *session) Resumed() bool          { return s.resumed }
 func (s *session) Models() []agents.Model { return s.models }
+func (s *session) Model() string          { return s.model }
 
 func (s *session) send(e agents.Event) {
 	s.emitMu.Lock()

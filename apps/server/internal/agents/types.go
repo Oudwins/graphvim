@@ -90,8 +90,8 @@ type Event struct {
 }
 
 // ChatState is the chat's agent and what it is doing. Harness is a key of
-// the config's harnesses, Model one of Models (empty: the harness's
-// default). Models is what the harness offered when its session started.
+// the config's harnesses, Model one of Models (empty until a session
+// started: then the model the harness's own config chose). Models is what the harness offered when its session started.
 // Session is the harness's own id for the conversation, used to resume it
 // after a restart; empty until a session started.
 type ChatState struct {
@@ -262,6 +262,9 @@ type Session interface {
 	Resumed() bool
 	// Models is what the agent offers; may be empty.
 	Models() []Model
+	// Model is the model the session runs: at start, the one the agent's
+	// own config chose; "" when the agent does not say.
+	Model() string
 	// Reasoning returns the active level and the choices offered by the agent.
 	Reasoning() (string, []Model)
 	SetReasoning(ctx context.Context, level string) error
