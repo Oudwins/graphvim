@@ -2,6 +2,7 @@ package agents
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -725,19 +726,6 @@ func (c *chat) warm() {
 	}
 }
 
-// pick is the model a session uses when the chat has not chosen one: the
-// config's for the harness, when the harness offers it (or lists none),
-// else the first the harness lists, else none (its own default).
-func pick(configured string, models []Model) string {
-	if configured != "" && (len(models) == 0 || slices.ContainsFunc(models, func(m Model) bool { return m.ID == configured })) {
-		return configured
-	}
-	if len(models) > 0 {
-		return models[0].ID
-	}
-	return ""
-}
-
 // start starts a session of the chat's harness, resuming the last one when
 // it can. A session that has not seen the earlier turns is unprompted until
 // its first prompt, which carries the preamble (and the handover).
@@ -782,18 +770,9 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 		c.m.dropToken(token)
 		return nil, fmt.Errorf("start %s (%s): %w", state.Harness, strings.Join(hc.Command, " "), err)
 	}
-	// With no model chosen, the session switches to the one pick gives, so
-	// the picker shows the model it runs.
-	model := state.Model
-	if model == "" {
-		if want := pick(hc.Model, session.Models()); want != "" {
-			if err := session.SetModel(startCtx, want); err != nil {
-				log.Printf("%s: use the model %q: %v", state.Harness, want, err)
-			} else {
-				model = want
-			}
-		}
-	}
+	// With no model chosen, the chat takes the one the harness's own config
+	// chose, so the picker shows the model it runs.
+	model := cmp.Or(state.Model, session.Model())
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.switches != switches {

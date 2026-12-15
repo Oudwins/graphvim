@@ -487,7 +487,7 @@ func TestFailedFirstPromptIsNotResumed(t *testing.T) {
 }
 
 func TestReasoningIsAppliedBeforeTheNextPrompt(t *testing.T) {
-	h := &fake.Harness{Models: []agents.Model{{ID: "opus"}}, Levels: []agents.Model{{ID: "high"}, {ID: "low"}}, Reasoning: "low"}
+	h := &fake.Harness{Models: []agents.Model{{ID: "opus"}}, Model: "opus", Levels: []agents.Model{{ID: "high"}, {ID: "low"}}, Reasoning: "low"}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": h})
 	e.m.Send(pr, "", "first", agents.TurnContext{})
 	e.wait(t, ended(1))
@@ -551,25 +551,19 @@ func TestWarmRefreshesReasoningBeforePrompt(t *testing.T) {
 
 func TestWarmStartsTheAgentWithAModel(t *testing.T) {
 	models := []agents.Model{{ID: "sonnet", Name: "Sonnet"}, {ID: "opus", Name: "Opus"}}
-	claude := &fake.Harness{Models: models}
-	codex := &fake.Harness{Models: models}
+	claude := &fake.Harness{Models: models, Model: "opus"}
+	codex := &fake.Harness{Models: models, Model: "sonnet"}
 	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": codex})
-	config := e.m.Config
-	e.m.Config = func() (agents.Config, error) {
-		cfg, err := config()
-		cfg.Harnesses["codex"] = agents.HarnessConfig{Command: []string{"codex-acp"}, Model: "opus"}
-		return cfg, err
-	}
-	// Opening the panel starts the agent: its models, and the first one
-	// picked, show before any message.
+	// Opening the panel starts the agent: its models, and the one its own
+	// config chose, show before any message, without switching it.
 	if err := e.m.Warm(pr); err != nil {
 		t.Fatal(err)
 	}
 	e.wait(t, func([]agents.Event) bool {
 		state, _ := e.m.State(pr)
-		return state.Model == "sonnet" && len(state.Models) == 2
+		return state.Model == "opus" && len(state.Models) == 2
 	})
-	if m := claude.SetModels(); len(m) != 1 || m[0] != "sonnet" {
+	if m := claude.SetModels(); len(m) != 0 {
 		t.Fatalf("set models %v", m)
 	}
 	// A second warm-up and the first message share the one session, which
@@ -583,13 +577,16 @@ func TestWarmStartsTheAgentWithAModel(t *testing.T) {
 	if p := claude.Prompts(); !strings.Contains(p[0], "acme/api#128") {
 		t.Fatalf("prompt %q", p[0])
 	}
-	// The config's model for a harness comes before its first.
+	// Another harness starts on the model its own config chose.
 	e.m.SetAgent(pr, "codex", "")
 	e.m.Warm(pr)
 	e.wait(t, func([]agents.Event) bool {
 		state, _ := e.m.State(pr)
-		return state.Harness == "codex" && state.Model == "opus"
+		return state.Harness == "codex" && state.Model == "sonnet"
 	})
+	if m := codex.SetModels(); len(m) != 0 {
+		t.Fatalf("codex set models %v", m)
+	}
 }
 
 // A harness switched to while the one before starts (the panel warming

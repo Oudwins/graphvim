@@ -32,6 +32,9 @@ type Harness struct {
 	Script    func(prompt string) Reply
 	Resumable bool
 	Models    []agents.Model
+	// Model is the model a session starts on, as the agent's own config
+	// would choose it.
+	Model     string
 	Levels    []agents.Model
 	Reasoning string
 	// StartErr fails every Start.
@@ -121,6 +124,7 @@ type session struct {
 func (s *session) ID() string             { return s.id }
 func (s *session) Resumed() bool          { return s.resumed }
 func (s *session) Models() []agents.Model { return s.h.Models }
+func (s *session) Model() string          { return s.h.Model }
 
 func (s *session) Reasoning() (string, []agents.Model) {
 	return s.h.Reasoning, s.h.Levels

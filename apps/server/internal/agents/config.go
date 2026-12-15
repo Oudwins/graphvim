@@ -21,15 +21,14 @@ type Config struct {
 	Harnesses map[string]HarnessConfig `json:"harnesses"`
 }
 
-// HarnessConfig is how to run one harness: an ACP agent's command line,
+// HarnessConfig is how to run one harness: an ACP agent's command line and
 // the command line to run instead when the command's program is not on
-// PATH, and the model a chat starts with (one of the harness's model ids;
-// when empty or not offered, the first the harness lists). Dir is where the
-// agent's process starts, when not in the PR's checkout; Resolve sets it.
+// PATH. A chat starts on the model the harness's own config chooses. Dir is
+// where the agent's process starts, when not in the PR's checkout; Resolve
+// sets it.
 type HarnessConfig struct {
 	Command  []string `json:"command"`
 	Fallback []string `json:"fallback,omitempty"`
-	Model    string   `json:"model,omitempty"`
 	Dir      string   `json:"-"`
 }
 
