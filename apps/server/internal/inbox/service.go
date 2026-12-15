@@ -89,6 +89,8 @@ type Service struct {
 	// closed holds the PRs Close closed, as the last read had them, with
 	// their records, for Reopen; only while the daemon runs.
 	closed map[paths.PR]closedPR
+	// refused are the last maxRefused closes and reopens GitHub refused.
+	refused []Refusal
 	// version grows at every change to what the inbox shows (see publish);
 	// subs are the channels Subscribe handed out.
 	version int64
@@ -324,6 +326,7 @@ func (s *Service) serve(sv served) (Inbox, error) {
 		return Inbox{}, err
 	}
 	out, err := s.compose(sv.gh, sv.at, sv.failure, docs)
+	out.Refused = slices.Clone(s.refused)
 	// The version of the read served, not of a change compose made: a later
 	// read may have ended meanwhile.
 	out.Version = sv.version
@@ -720,6 +723,66 @@ func (s *Service) Reopen(ctx context.Context, pr paths.PR, id string) (Inbox, er
 		return Inbox{}, err
 	}
 	return s.current(ctx)
+}
+
+// maxRefused is how many refusals the inbox keeps for its pages.
+const maxRefused = 20
+
+// Refused takes back a close or reopen (kind) of pr that GitHub refused, the
+// outbox entry id, with GitHub's message: a PR not closed comes back with
+// its record, a PR not reopened leaves the inbox again and can be reopened
+// once more. The inbox then lists the refusal (Inbox.Refused). A refusal
+// already taken is ignored.
+func (s *Service) Refused(pr paths.PR, id, kind, message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slices.ContainsFunc(s.refused, func(r Refusal) bool { return r.ID == id }) {
+		return
+	}
+	switch kind {
+	case outbox.KindClose:
+		closed, ok := s.closed[pr]
+		if !ok {
+			break
+		}
+		delete(s.closed, pr)
+		s.replace(func(prs []github.InboxPR) []github.InboxPR {
+			if slices.ContainsFunc(prs, func(p github.InboxPR) bool { return p.ID == closed.pr.ID }) {
+				return prs
+			}
+			return append(prs, closed.pr)
+		})
+		if closed.record != nil && s.load() == nil && s.record(pr, false) == nil {
+			s.store.PRs = append(s.store.PRs, closed.record)
+			if err := s.save(); err != nil {
+				log.Printf("inbox: close of %s/%s#%d refused: %v", pr.Owner, pr.Repo, pr.Number, err)
+			}
+		}
+	case outbox.KindReopen:
+		if s.last == nil {
+			break
+		}
+		i := slices.IndexFunc(s.last.PRs, func(p github.InboxPR) bool { return paths.NewPR(p.Owner, p.Repo, p.Number) == pr })
+		if i < 0 {
+			break
+		}
+		closed := closedPR{pr: s.last.PRs[i]}
+		if s.load() == nil {
+			if r := s.record(pr, false); r != nil {
+				kept := *r
+				closed.record = &kept
+			}
+		}
+		s.closed[pr] = closed
+		s.replace(func(prs []github.InboxPR) []github.InboxPR {
+			return slices.DeleteFunc(prs, func(p github.InboxPR) bool { return paths.NewPR(p.Owner, p.Repo, p.Number) == pr })
+		})
+	}
+	s.refused = append(s.refused, Refusal{ID: id, PR: pr, Kind: kind, Error: message})
+	if len(s.refused) > maxRefused {
+		s.refused = s.refused[len(s.refused)-maxRefused:]
+	}
+	s.publish()
 }
 
 // replace makes the last read one with edit's PRs, kept on disk too. The

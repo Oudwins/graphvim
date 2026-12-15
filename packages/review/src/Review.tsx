@@ -1,5 +1,5 @@
 import { registerGraphCommands } from "@graphvim/graph";
-import type { OutboxEntry, Tab } from "@graphvim/protocol";
+import type { Block, OutboxEntry, Tab } from "@graphvim/protocol";
 import {
 	Help,
 	KeysError,
@@ -60,6 +60,9 @@ const checkoutLabels = {
 	failed: "✕ no checkout",
 	removed: "○ checkout removed",
 };
+
+// The most diff lines a tab may have to be rendered before it is shown.
+const PRERENDER_LINES = 5000;
 
 // The review surface for one PR: header, tabs, the active tab's blocks,
 // status line, command line, palette and help, driven by the vim engine.
@@ -126,11 +129,36 @@ function Surface(props: {
 	});
 	// Half a second after the page settles, the tabs not shown yet are
 	// rendered hidden, so showing one for the first time renders nothing
-	// either.
+	// either; but not a tab with more diff lines than PRERENDER_LINES, whose
+	// render would hold up the keys for seconds: it renders when shown.
+	const diffLines = (blocks: readonly Block[]): number =>
+		blocks.reduce(
+			(n, block) =>
+				n +
+				(block.type === "diff"
+					? block.hunks.reduce(
+							(m, id) => m + (review.hunk(id)?.lines.length ?? 0),
+							0,
+						)
+					: block.type === "section"
+						? diffLines(block.blocks)
+						: 0),
+			0,
+		);
+	// One tab at a time, so keys pressed meanwhile wait for one tab's render
+	// at most.
 	let pending: ReturnType<typeof setTimeout> | undefined;
 	const prerender = () => {
 		clearTimeout(pending);
-		pending = setTimeout(() => setIdle(tabs()), 500);
+		const next = () => {
+			const tab = tabs().find(
+				(tab) => !shown().has(tab) && diffLines(tab.blocks) <= PRERENDER_LINES,
+			);
+			if (!tab) return;
+			setIdle((all) => [...all.filter((t) => tabs().includes(t)), tab]);
+			pending = setTimeout(next, 50);
+		};
+		pending = setTimeout(next, 500);
 	};
 	// Each tab's scroll position, kept when another is shown.
 	const scrolls = new Map<string, number>();
@@ -280,8 +308,14 @@ function Surface(props: {
 			if (stop !== engine.cursor())
 				engine.setCursor(stop, { scroll: key !== null });
 		};
-		const observer = new MutationObserver(() => {
-			if (!frame) frame = requestAnimationFrame(check);
+		// A change inside what the keys ignore (a hidden tab rendering in the
+		// background, an editor) moves no row the cursor can be on, so it
+		// reads no rows again.
+		const observer = new MutationObserver((records) => {
+			const outside = records.some(
+				(record) => !record.target.parentElement?.closest("[data-vim-ignore]"),
+			);
+			if (outside && !frame) frame = requestAnimationFrame(check);
 		});
 		observer.observe(engine.root, {
 			childList: true,
@@ -372,11 +406,16 @@ function Surface(props: {
 			engine.execute("review.fold");
 	};
 
-	// A tab is shown as it is, or as it was before its last change (gb).
+	// A tab is shown as it is, or as it was before its last change (gb). A
+	// version just put back (undo, redo) shows before the document has it.
 	const shownBlocks = (tab: Tab) => {
 		const history = review.history(tab.id);
-		if (review.comparing() !== tab.id || !history) return tab.blocks;
-		return history.versions[history.shown - 1]?.tab?.blocks ?? [];
+		if (!history) return tab.blocks;
+		if (review.comparing() === tab.id)
+			return history.versions[history.shown - 1]?.tab?.blocks ?? [];
+		if (history.shown === host.snapshot().history?.[tab.id]?.shown)
+			return tab.blocks;
+		return history.versions[history.shown]?.tab?.blocks ?? tab.blocks;
 	};
 
 	const floating = () => {
@@ -611,12 +650,17 @@ function Header(props: { review: ReviewState }) {
 // stopped), rolled back on the page: what it was, GitHub's message, and the
 // buttons to send it again or drop it.
 function FailedWrite(props: { review: ReviewState; entry: OutboxEntry }) {
-	const act = (run: (mutations: Mutations) => Promise<void>) => {
+	// The banner goes at once; refused, it comes back and the status line
+	// says why.
+	const act = (
+		to: "retry" | "dismiss",
+		run: (mutations: Mutations) => Promise<void>,
+	) => {
 		const mutations = props.review.host.mutations;
 		if (mutations)
-			run(mutations).catch((err: unknown) =>
-				props.review.engine()?.flash(errorText(err)),
-			);
+			props.review
+				.settle(props.entry.id, to, () => run(mutations))
+				.catch((err: unknown) => props.review.engine()?.flash(errorText(err)));
 	};
 	return (
 		<div class="gv-banner gv-write-failed" data-write={props.entry.id}>
@@ -626,13 +670,13 @@ function FailedWrite(props: { review: ReviewState; entry: OutboxEntry }) {
 			<Show when={props.review.host.mutations}>
 				<button
 					type="button"
-					onClick={() => act((m) => m.retry(props.entry.id))}
+					onClick={() => act("retry", (m) => m.retry(props.entry.id))}
 				>
 					Retry
 				</button>
 				<button
 					type="button"
-					onClick={() => act((m) => m.dismiss(props.entry.id))}
+					onClick={() => act("dismiss", (m) => m.dismiss(props.entry.id))}
 				>
 					Dismiss
 				</button>

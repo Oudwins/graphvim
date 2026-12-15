@@ -15,6 +15,9 @@ function Provider(props: { name: string }) {
 		</span>
 	);
 }
+// How long a choice the daemon took waits for the chat to show it, shown
+// meanwhile as chosen; then the picker shows what the chat has.
+const CONFIRM_TIMEOUT = 10_000;
 const key = "graphvim.favoriteModels";
 function favorites() {
 	try {
@@ -28,11 +31,49 @@ function favorites() {
 
 // Only the active session knows its catalog. A different provider starts
 // a new session with the conversation so far, between turns.
-export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
+export function Picker(props: {
+	host: ChatHost;
+	focusComposer: () => void;
+	// Says why a choice did not take.
+	onError: (message: string) => void;
+}) {
 	const chat = () => props.host.view().chat;
+	// The agent shown: the one just chosen until the chat has it, then the
+	// chat's; refused or not taken in time, the chat's again. A plain
+	// signal, not an action, so waiting on the chat holds up nothing.
+	type Choice = { harness: string; model?: string; reasoning?: string };
+	const [chosen, setChosen] = createSignal<Choice>();
+	const agent = (): Choice =>
+		chosen() ?? {
+			harness: chat().harness,
+			model: chat().model,
+			reasoning: chat().reasoning,
+		};
+	// No model: the harness's own config picks it.
+	const took = (want: Choice) =>
+		chat().harness === want.harness &&
+		(!want.model || chat().model === want.model) &&
+		(!want.reasoning || chat().reasoning === want.reasoning);
+	createEffect(
+		() => {
+			const want = chosen();
+			return want && took(want) ? want : undefined;
+		},
+		(taken) => {
+			if (taken) drop(taken);
+		},
+	);
+	const drop = (choice: Choice) =>
+		setChosen((current) => (current === choice ? undefined : current));
+	// The chat's models are the active harness's and its levels the active
+	// model's: none show for one just chosen until the chat has it.
+	const models = () =>
+		agent().harness === chat().harness ? (chat().models ?? []) : [];
+	const levels = () =>
+		agent().harness === chat().harness && agent().model === chat().model
+			? chat().levels
+			: undefined;
 	const [open, setOpen] = createSignal(false);
-	const [saving, setSaving] = createSignal(false);
-	const [error, setError] = createSignal("");
 	const [query, setQuery] = createSignal("");
 	const [stars, setStars] = createSignal(favorites());
 	const [onlyStars, setOnlyStars] = createSignal(false);
@@ -40,9 +81,9 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 	let root: HTMLDivElement | undefined;
 	let input: HTMLInputElement | undefined;
 	const name = () =>
-		selected(chat().models, chat().model) || chat().harness || "Choose model";
-	const effort = () => selected(chat().levels, chat().reasoning);
-	const starKey = (id: string) => JSON.stringify([chat().harness, id]);
+		selected(models(), agent().model) || agent().harness || "Choose model";
+	const effort = () => selected(levels(), agent().reasoning);
+	const starKey = (id: string) => JSON.stringify([agent().harness, id]);
 	const starred = (id: string) => stars().has(starKey(id));
 	const toggle = (id: string) => {
 		const next = new Set(stars());
@@ -57,7 +98,7 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 	};
 	const matches = createMemo(() => {
 		const q = query().trim().toLowerCase();
-		return (chat().models ?? []).filter(
+		return models().filter(
 			(m) =>
 				(!onlyStars() || starred(m.id)) &&
 				`${label(m)} ${m.id}`.toLowerCase().includes(q),
@@ -73,20 +114,22 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 		setOpen(false);
 		props.focusComposer();
 	};
-	const choose = async (harness: string, model: string, reasoning?: string) => {
-		if (saving()) return;
-		setError("");
-		setSaving(true);
-		try {
-			await props.host.setAgent(harness, model, reasoning);
-			await props.host.warm();
-			if (reasoning) close();
-			else filter("", false);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setSaving(false);
-		}
+	const choose = (harness: string, model: string, reasoning?: string) => {
+		if (reasoning) close();
+		else filter("", false);
+		const choice = { harness, model, reasoning };
+		setChosen(choice);
+		const timer = setTimeout(() => drop(choice), CONFIRM_TIMEOUT);
+		const report = (err: unknown) =>
+			props.onError(err instanceof Error ? err.message : String(err));
+		props.host.setAgent(harness, model, reasoning).then(
+			() => props.host.warm().catch(report),
+			(err: unknown) => {
+				clearTimeout(timer);
+				drop(choice);
+				report(err);
+			},
+		);
 	};
 	createEffect(open, (shown) => {
 		if (!shown) return;
@@ -114,7 +157,7 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 		if (ev.key === "Enter") {
 			ev.preventDefault();
 			const item = list[Math.max(index(), 0)];
-			if (item) void choose(chat().harness, item.id);
+			if (item) choose(agent().harness, item.id);
 		}
 		if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
 			ev.preventDefault();
@@ -142,13 +185,13 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 				class="gv-model-trigger"
 				aria-haspopup="dialog"
 				aria-expanded={open() ? "true" : "false"}
-				title={`${chat().harness} · ${name()}`}
+				title={`${agent().harness} · ${name()}`}
 				onClick={() => {
 					filter("", false);
 					setOpen(!open());
 				}}
 			>
-				<Provider name={chat().harness} />
+				<Provider name={agent().harness} />
 				<span>
 					{name()}
 					{effort() ? ` ${effort()}` : ""}
@@ -179,14 +222,11 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 									title={h}
 									aria-label={h}
 									aria-pressed={
-										!onlyStars() && chat().harness === h ? "true" : "false"
+										!onlyStars() && agent().harness === h ? "true" : "false"
 									}
-									disabled={
-										saving() ||
-										(chat().harness !== h && busy(props.host.view()))
-									}
+									disabled={agent().harness !== h && busy(props.host.view())}
 									onClick={() =>
-										chat().harness === h ? filter("", false) : choose(h, "")
+										agent().harness === h ? filter("", false) : choose(h, "")
 									}
 								>
 									<Provider name={h} />
@@ -215,9 +255,9 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 											? "No matching models"
 											: onlyStars()
 												? "No favorites for this provider"
-												: chat().harness +
+												: agent().harness +
 													" · " +
-													(chat().model || "Provider default")}
+													(agent().model || "Provider default")}
 									</p>
 								}
 							>
@@ -226,12 +266,11 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 										<button
 											type="button"
 											class="gv-model-name"
-											disabled={saving()}
 											title={m.id}
-											aria-pressed={chat().model === m.id ? "true" : "false"}
-											onClick={() => choose(chat().harness, m.id)}
+											aria-pressed={agent().model === m.id ? "true" : "false"}
+											onClick={() => choose(agent().harness, m.id)}
 										>
-											<Provider name={chat().harness} />
+											<Provider name={agent().harness} />
 											<span>{label(m)}</span>
 										</button>
 										<button
@@ -250,19 +289,18 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 							</For>
 						</div>
 					</div>
-					<Show when={chat().levels?.length}>
+					<Show when={levels()?.length}>
 						<div class="gv-levels">
 							<div>
 								Reasoning<small>{name()}</small>
 							</div>
-							<For each={chat().levels}>
+							<For each={levels()}>
 								{(l) => (
 									<button
 										type="button"
-										disabled={saving()}
-										aria-pressed={chat().reasoning === l.id ? "true" : "false"}
+										aria-pressed={agent().reasoning === l.id ? "true" : "false"}
 										onClick={() =>
-											choose(chat().harness, chat().model ?? "", l.id)
+											choose(agent().harness, agent().model ?? "", l.id)
 										}
 									>
 										{label(l)}
@@ -270,9 +308,6 @@ export function Picker(props: { host: ChatHost; focusComposer: () => void }) {
 								)}
 							</For>
 						</div>
-					</Show>
-					<Show when={error()}>
-						<output class="gv-chat-error">{error()}</output>
 					</Show>
 				</div>
 			</Show>

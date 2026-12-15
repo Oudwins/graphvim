@@ -13,6 +13,12 @@ const themes = {
 
 let highlighterPromise: ReturnType<typeof createHighlighter> | null = null;
 
+// Starts the highlighter, its themes and regex engine, ahead of the first
+// highlight; each language still loads with its first file.
+export function warmHighlighter() {
+	getHighlighter().catch(() => {});
+}
+
 function getHighlighter() {
 	highlighterPromise ??= createHighlighter({
 		themes: Object.values(themes),

@@ -26,7 +26,6 @@ export function CommentEditor(props: { state: EditorState }) {
 	const review = useReview();
 	const note = () => review.note(props.state.draft);
 	const setNote = (text: string) => review.setNote(props.state.draft, text);
-	const busy = () => review.isPosting(props.state.draft);
 	let textarea: HTMLTextAreaElement | undefined;
 	const save = (el: HTMLTextAreaElement) =>
 		review.drafts.set(props.state.draft, el.value);
@@ -54,9 +53,6 @@ export function CommentEditor(props: { state: EditorState }) {
 		if (!attach || !textarea) return false;
 		// Pasted text carries no files and goes in as usual.
 		if (!files.length) return false;
-		// A draft being posted takes no files; the browser does not open them
-		// either.
-		if (busy()) return true;
 		const images = files.filter((file) => file.type.startsWith("image/"));
 		if (images.length < files.length) setNote("Only images can be attached");
 		for (const file of images) {
@@ -119,38 +115,30 @@ export function CommentEditor(props: { state: EditorState }) {
 		return true;
 	};
 
-	// The request outlives this editor: a new document re-renders it, and it
-	// can be closed and reopened, so its outcome goes to the draft and to
-	// whichever editor of the draft is open by then.
-	const submit = async () => {
+	// The comment shows on the page at once (see ReviewState.queue), so the
+	// draft and its editor go at once too. Refused, the comment leaves the
+	// page again and the draft comes back in its editor, unless another was
+	// written meanwhile, with the reason.
+	const submit = () => {
 		const body = textarea?.value ?? "";
-		const draft = props.state.draft;
-		if (busy()) return;
+		const state = props.state;
+		const draft = state.draft;
 		if (review.uploading.get(draft)?.size) return setNote(waitMessage);
 		if (!body.trim()) return;
-		review.drafts.set(draft, body);
-		review.setPosting(draft, true);
-		setNote("");
-		try {
-			await props.state.submit(body);
-			review.setPosting(draft, false);
-			// The editor is disabled while it posts, so the draft is what was
-			// posted unless something else wrote it; only then do the draft and
-			// its editor go.
-			if (review.drafts.get(draft) !== body) return;
-			review.drafts.delete(draft);
-			if (review.editor()?.draft === draft) review.closeEditor();
-		} catch (err) {
-			review.setPosting(draft, false);
-			setNote(message(err));
+		review.drafts.delete(draft);
+		if (review.editor()?.draft === draft) review.closeEditor();
+		state.submit(body).catch((err: unknown) => {
+			if (!review.drafts.get(draft)) review.drafts.set(draft, body);
+			if (!review.editor()) review.openEditor(state);
+			review.setNote(draft, message(err));
 			flush();
-			// With no editor of the draft on screen (none open, or its tab or
-			// fold hidden), the status line says it; the note waits for the
+			// With no editor of the draft on screen (another open, or its tab
+			// or fold hidden), the status line says it; the note waits for the
 			// editor to be shown again.
 			const live = openTextarea(draft);
 			if (live && !live.closest("[hidden]")) live.focus();
 			else review.engine()?.flash(message(err));
-		}
+		});
 	};
 
 	const onKeyDown = (ev: KeyboardEvent) => {
@@ -160,7 +148,7 @@ export function CommentEditor(props: { state: EditorState }) {
 			review.closeEditor();
 		} else if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
 			ev.preventDefault();
-			void submit();
+			submit();
 		}
 	};
 
@@ -177,7 +165,6 @@ export function CommentEditor(props: { state: EditorState }) {
 				data-draft={props.state.draft}
 				rows={props.state.at === null ? 8 : 4}
 				placeholder={props.state.placeholder}
-				disabled={busy()}
 				onKeyDown={onKeyDown}
 				onInput={(ev) => save(ev.currentTarget)}
 				onPaste={(ev) => {
@@ -188,7 +175,7 @@ export function CommentEditor(props: { state: EditorState }) {
 					if (upload([...(ev.dataTransfer?.files ?? [])])) ev.preventDefault();
 				}}
 			/>
-			<div class="gv-editor-note">{busy() ? "Posting…" : note()}</div>
+			<div class="gv-editor-note">{note()}</div>
 		</div>
 	);
 }

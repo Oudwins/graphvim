@@ -1042,6 +1042,34 @@ describe("closing", () => {
 		expect(host.close).toHaveBeenCalledTimes(1);
 	});
 
+	it("a close GitHub refuses after the daemon took it comes back, says why, and u leaves it be", async () => {
+		const { host, answer, push } = await mount(base());
+		answer(inbox({ attention: a.slice(1), requested: r }));
+		await press("dd");
+		expect(keys()).not.toContain(key(a[0] as InboxPR));
+		await push({
+			...base(),
+			refused: [
+				{ id: "c1", pr: (a[0] as InboxPR).key, kind: "close", error: "no" },
+			],
+		});
+		expect(keys()).toContain(key(a[0] as InboxPR));
+		expect(message()).toBe("Not closed: acme/api#1: no");
+		await press("u");
+		expect(message()).toBe("Nothing to undo");
+		expect(host.reopen).not.toHaveBeenCalled();
+	});
+
+	it("does not say the refusals the daemon had before the page opened", async () => {
+		await mount({
+			...base(),
+			refused: [
+				{ id: "old", pr: (a[0] as InboxPR).key, kind: "close", error: "no" },
+			],
+		});
+		expect(message()).not.toContain("Not closed");
+	});
+
 	it(":close closes the PR under the cursor too", async () => {
 		const { host } = await mount(base());
 		await press(":");

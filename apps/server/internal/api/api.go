@@ -148,6 +148,16 @@ func StartOutbox(d Deps) {
 			return
 		}
 		d.Watch.Broadcast(pr, watch.Event{Name: "outbox", Data: data})
+		// The inbox moved a closed or reopened PR before GitHub answered: a
+		// refusal moves it back. Not under the outbox's lock.
+		if d.Inbox == nil {
+			return
+		}
+		for _, e := range v.Entries {
+			if (e.Kind == outbox.KindClose || e.Kind == outbox.KindReopen) && e.State == outbox.StateFailed {
+				go d.Inbox.Refused(pr, e.ID, e.Kind, e.Error)
+			}
+		}
 	}
 	d.Outbox.Refresh = func(ctx context.Context, pr github.PR) {
 		refresh, cancel := context.WithTimeout(ctx, watch.RefreshTimeout)

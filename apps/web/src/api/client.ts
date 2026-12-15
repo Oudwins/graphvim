@@ -97,11 +97,9 @@ export const inbox = (fresh = false) =>
 // The inbox's stream: "inbox" events with the whole inbox, "failure" ones
 // with why there is none to show.
 export const inboxEventsUrl = "/api/inbox/events";
-export const doc = (pr: PrRef) => get<Snapshot>(prRoute(pr, "doc"));
-// Has the daemon build the PR's document, as `doc` does, without reading it.
-export const warm = async (pr: PrRef, signal: AbortSignal) => {
-	await (await request(prRoute(pr, "doc"), { signal })).body?.cancel();
-};
+// The PR's document, which the daemon builds first when it has none.
+export const doc = async (pr: PrRef, signal?: AbortSignal): Promise<Snapshot> =>
+	(await request(prRoute(pr, "doc"), { signal })).json();
 export const eventsUrl = (pr: PrRef) => prRoute(pr, "events");
 // Writes the changed entries of the page's view state, and answers with the
 // view written, once it is on disk (a `view` event tells the other pages).

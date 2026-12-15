@@ -158,7 +158,21 @@ func (s *Store) Doc() (Doc, error) {
 }
 
 func (s *Store) readDoc() (Doc, error) {
-	raw, err := os.ReadFile(filepath.Join(s.dir, "doc.json"))
+	return ReadDoc(s.dir)
+}
+
+// DocInfo stats the doc of the store under dir, which is replaced at every
+// write: a caller may keep what it read of the doc while this stays the
+// same. A store with no doc has none (os.ErrNotExist).
+func DocInfo(dir string) (os.FileInfo, error) {
+	return os.Stat(filepath.Join(dir, "doc.json"))
+}
+
+// ReadDoc reads the doc of the store under dir without its base, which is
+// far larger: for a caller that needs only the written tabs. doc.json is
+// replaced atomically, so this needs no store open.
+func ReadDoc(dir string) (Doc, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "doc.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return Doc{Tabs: []Tab{}}, nil
 	}

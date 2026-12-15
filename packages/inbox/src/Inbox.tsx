@@ -309,12 +309,42 @@ export function Inbox(props: { host: InboxHost }) {
 	// ------------------------------------------------------------ reads
 
 	let alive = true;
+	// The closes and reopens GitHub refused that the page has said or that
+	// came before it; the daemon took each back already.
+	const told = new Set((host.last()?.refused ?? []).map((r) => r.id));
+	let first = !host.last();
+	const tell = (next: InboxData) => {
+		const fresh = (next.refused ?? []).filter((r) => !told.has(r.id));
+		for (const r of fresh) told.add(r.id);
+		if (first) {
+			first = false;
+			return;
+		}
+		if (!fresh.length) return;
+		// `u` no longer reopens a PR whose close was refused.
+		const kept = new Set(
+			fresh.filter((r) => r.kind === "close").map((r) => prKey({ key: r.pr })),
+		);
+		if (undo?.did === "close") {
+			const prs = undo.prs.filter((pr) => !kept.has(prKey(pr)));
+			undo = prs.length ? { did: "close", prs } : undefined;
+		}
+		flash(
+			fresh
+				.map(
+					(r) =>
+						`Not ${r.kind === "close" ? "closed" : "reopened"}: ${r.pr.owner}/${r.pr.repo}#${r.pr.number}: ${r.error}`,
+				)
+				.join("; "),
+		);
+	};
 	// The daemon's inbox: the first, then one at every change.
 	const take = (next: InboxData) => {
 		if (!alive) return;
 		setDaemon(next);
 		setError("");
 		rebuild();
+		tell(next);
 	};
 	// R: the new inbox comes through follow before this ends.
 	const refresh = async () => {

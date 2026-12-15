@@ -198,7 +198,9 @@ export function registerReviewCommands(
 					: "Nothing to redo on this tab",
 			);
 		review.setComparing(null);
-		mutate((mutations) => mutations.showVersion(tab.id, to));
+		mutate((mutations) =>
+			review.showVersion(tab.id, to, () => mutations.showVersion(tab.id, to)),
+		);
 	};
 
 	// The threads a row is about: the one it is in, or those under its line.
@@ -356,11 +358,12 @@ export function registerReviewCommands(
 				draft: "general",
 				title: `Comment on #${host.snapshot().pr.number}`,
 				placeholder: "Markdown; paste images. ⌘↵ posts to the PR, Esc closes.",
-				submit: async (body) => {
-					await review.queue({ kind: "comment", body }, (id) =>
+				submit: (body) => {
+					const sent = review.queue({ kind: "comment", body }, (id) =>
 						mutations.addComment({ id, body }),
 					);
 					flash("Comment queued for the PR");
+					return sent;
 				},
 			});
 			return undefined;
@@ -441,13 +444,11 @@ export function registerReviewCommands(
 			if (!name)
 				return void flash("Usage: :submit [comment|approve|changes] [body]");
 			const input = { commitOid: oid(), event: name, body: body.join(" ") };
-			return review
-				.queue({ kind: "review", ...input }, (id) =>
-					mutations.submitReview({ id, ...input }),
-				)
-				.then(() =>
-					flash("Review submitting in the background, safe to close"),
-				);
+			const sent = review.queue({ kind: "review", ...input }, (id) =>
+				mutations.submitReview({ id, ...input }),
+			);
+			flash("Review submitting in the background, safe to close");
+			return sent;
 		});
 
 	const exCommands: Record<string, Command> = {
@@ -486,13 +487,11 @@ export function registerReviewCommands(
 				if (args.length > 1 || (args[0] && !method))
 					return void flash("Usage: :merge [merge|squash|rebase]");
 				const input = { commitOid: host.snapshot().pr.headOid, method };
-				return review
-					.queue({ kind: "merge", ...input }, (id) =>
-						mutations.merge({ id, ...input }),
-					)
-					.then(() =>
-						flash("Merging, or adding to the merge queue, in the background"),
-					);
+				const sent = review.queue({ kind: "merge", ...input }, (id) =>
+					mutations.merge({ id, ...input }),
+				);
+				flash("Merging, or adding to the merge queue, in the background");
+				return sent;
 			}),
 		download: () =>
 			host.download ? host.download() : flash("Nothing to download here"),

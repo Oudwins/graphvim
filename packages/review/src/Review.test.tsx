@@ -4,6 +4,7 @@ import type {
 	Hunk,
 	Live,
 	MergeInput,
+	Outbox,
 	Snapshot,
 	StackEntry,
 	Status,
@@ -1067,7 +1068,6 @@ describe("Review", () => {
 					answer = { resolve, reject };
 				}),
 		);
-		const attach = vi.fn(() => Promise.resolve(""));
 		const { root } = mount(
 			{},
 			{
@@ -1083,7 +1083,7 @@ describe("Review", () => {
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
 					merge: () => Promise.resolve(),
-					attach,
+					attach: () => Promise.resolve(""),
 				},
 			},
 		);
@@ -1093,47 +1093,21 @@ describe("Review", () => {
 		if (!textarea) throw new Error("no editor");
 		textarea.value = "looks off";
 		textarea.dispatchEvent(new Event("input", { bubbles: true }));
-		const submit = async (el: Element | null) => {
-			el?.dispatchEvent(
-				new KeyboardEvent("keydown", {
-					key: "Enter",
-					metaKey: true,
-					bubbles: true,
-				}),
-			);
-			await settle();
-		};
-		await submit(textarea);
-		setDoc(structuredClone(snapshot));
+		textarea.dispatchEvent(
+			new KeyboardEvent("keydown", {
+				key: "Enter",
+				metaKey: true,
+				bubbles: true,
+			}),
+		);
 		await settle();
-		const next = root.querySelector("textarea");
-		expect(next).not.toBe(textarea);
-		expect(next?.disabled).toBe(true);
-		expect(root.querySelector(".gv-editor-note")?.textContent).toBe("Posting…");
-		return {
-			root,
-			next,
-			submit,
-			setDoc,
-			addThread,
-			attach,
-			answer: () => answer,
-		};
+		// The comment shows at once, and its editor and draft are gone.
+		expect(root.querySelector("textarea")).toBeNull();
+		expect(root.textContent).toContain("looks off");
+		return { root, setDoc, addThread, answer: () => answer };
 	};
 
-	it("shows a refusal in the editor a new document re-rendered while it posted", async () => {
-		const { root, next, answer } = await posting();
-		answer().reject(new Error("GitHub said no"));
-		await settle();
-		expect(root.querySelector("textarea")).toBe(next);
-		expect(next?.disabled).toBe(false);
-		expect(next?.value).toBe("looks off");
-		expect(root.querySelector(".gv-editor-note")?.textContent).toBe(
-			"GitHub said no",
-		);
-	});
-
-	it("closes the editor a new document re-rendered once its comment is posted", async () => {
+	it("closes the editor at once and keeps the comment once posted", async () => {
 		const { root, answer, addThread } = await posting();
 		answer().resolve();
 		await settle();
@@ -1143,10 +1117,31 @@ describe("Review", () => {
 		expect(addThread).toHaveBeenCalledTimes(1);
 	});
 
-	it("posts a comment once when its re-rendered editor is submitted again", async () => {
-		const { next, submit, addThread } = await posting();
-		await submit(next);
-		expect(addThread).toHaveBeenCalledTimes(1);
+	it("takes a refused comment off the page and brings its draft back in its editor", async () => {
+		const { root, answer } = await posting();
+		answer().reject(new Error("GitHub said no"));
+		await settle();
+		const textarea = root.querySelector("textarea");
+		expect(textarea?.value).toBe("looks off");
+		expect(root.querySelector(".gv-editor-note")?.textContent).toBe(
+			"GitHub said no",
+		);
+		expect(root.textContent).not.toContain("looks off");
+	});
+
+	it("keeps a new draft over a refused comment's", async () => {
+		const { root, answer } = await posting();
+		await press("c");
+		const textarea = root.querySelector("textarea");
+		if (!textarea) throw new Error("no editor");
+		textarea.value = "second thought";
+		textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		answer().reject(new Error("GitHub said no"));
+		await settle();
+		expect(root.querySelector("textarea")?.value).toBe("second thought");
+		expect(root.querySelector(".gv-editor-note")?.textContent).toBe(
+			"GitHub said no",
+		);
 	});
 
 	it("shows a refusal in the status line when an update hid the editor's tab, and in the editor once the tab is back", async () => {
@@ -1186,9 +1181,9 @@ describe("Review", () => {
 			})),
 		});
 		await settle();
-		expect(root.querySelector("textarea")?.closest("[hidden]")).not.toBeNull();
 		answer().reject(new Error("GitHub said no"));
 		await settle();
+		expect(root.querySelector("textarea")?.closest("[hidden]")).not.toBeNull();
 		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe(
 			"GitHub said no",
 		);
@@ -1202,24 +1197,177 @@ describe("Review", () => {
 		);
 	});
 
-	it("takes no image into an editor whose comment is posting", async () => {
-		const { root, next, attach, answer } = await posting();
-		const drop = Object.assign(
-			new Event("drop", { bubbles: true, cancelable: true }),
+	// A page with one failed write whose dismiss and retry are held until
+	// the test answers them.
+	const failedWrite = async () => {
+		const entry = {
+			id: "w1",
+			pr: snapshot.pr.key,
+			kind: "resolve" as const,
+			thread: "t1",
+			resolved: true,
+			at: "2026-01-01T00:00:00Z",
+		};
+		const [outbox, setOutbox] = createSignal<Outbox>({
+			seq: 1,
+			entries: [{ ...entry, state: "failed" as const, error: "nope" }],
+		});
+		let answer = { resolve: () => {}, reject: (_: Error) => {} };
+		const held = () =>
+			new Promise<void>((resolve, reject) => {
+				answer = { resolve, reject };
+			});
+		const { root } = mount(
+			{},
 			{
-				dataTransfer: {
-					files: [new File(["x"], "a.png", { type: "image/png" })],
+				outbox,
+				mutations: {
+					showVersion: async () => {},
+					dismiss: held,
+					retry: held,
+					addThread: () => Promise.resolve(),
+					addReply: () => Promise.resolve(),
+					resolveThread: () => Promise.resolve(),
+					deleteComment: () => Promise.resolve(),
+					addComment: () => Promise.resolve(),
+					submitReview: () => Promise.resolve(),
+					merge: () => Promise.resolve(),
+					attach: () => Promise.resolve(""),
 				},
 			},
 		);
-		next?.dispatchEvent(drop);
 		await settle();
-		expect(drop.defaultPrevented).toBe(true);
-		expect(attach).not.toHaveBeenCalled();
-		expect(next?.value).toBe("looks off");
+		const button = (name: string) =>
+			[...root.querySelectorAll(".gv-write-failed button")].find(
+				(el): el is HTMLButtonElement =>
+					el instanceof HTMLButtonElement && el.textContent === name,
+			);
+		return { root, entry, setOutbox, button, answer: () => answer };
+	};
+
+	it("takes a dismissed write's banner down at once, and puts it back when refused", async () => {
+		const { root, button, answer } = await failedWrite();
+		button("Dismiss")?.click();
+		await settle();
+		expect(root.querySelector(".gv-write-failed")).toBeNull();
+		answer().reject(new Error("daemon said no"));
+		await settle();
+		expect(root.querySelector(".gv-write-failed")).not.toBeNull();
+		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe(
+			"daemon said no",
+		);
+	});
+
+	it("shows a write sent again as sending at once", async () => {
+		const { root, entry, setOutbox, button, answer } = await failedWrite();
+		button("Retry")?.click();
+		await settle();
+		expect(root.querySelector(".gv-write-failed")).toBeNull();
+		expect(root.querySelector(".gv-sending")?.textContent).toBe("1 sending");
+		setOutbox({ seq: 2, entries: [{ ...entry, state: "pending" }] });
 		answer().resolve();
 		await settle();
-		expect(root.querySelector("textarea")).toBeNull();
+		expect(root.querySelector(".gv-write-failed")).toBeNull();
+		expect(root.querySelector(".gv-sending")?.textContent).toBe("1 sending");
+	});
+
+	it("shows a tab's version put back at once, and the document's when the daemon refuses", async () => {
+		const notes = snapshot.tabs[1];
+		if (!notes) throw new Error("no notes tab");
+		const history = {
+			notes: {
+				versions: [
+					{
+						tab: {
+							...notes,
+							blocks: [{ id: "p", type: "prose" as const, markdown: "older" }],
+						},
+					},
+					{ tab: notes },
+				],
+				shown: 1,
+			},
+		};
+		let fail = (_: Error) => {};
+		const { root } = mount(
+			{ tab: "notes" },
+			{
+				snapshot: () => ({ ...snapshot, history }),
+				mutations: {
+					showVersion: () =>
+						new Promise<void>((_, reject) => {
+							fail = reject;
+						}),
+					dismiss: async () => {},
+					retry: async () => {},
+					addThread: () => Promise.resolve(),
+					addReply: () => Promise.resolve(),
+					resolveThread: () => Promise.resolve(),
+					deleteComment: () => Promise.resolve(),
+					addComment: () => Promise.resolve(),
+					submitReview: () => Promise.resolve(),
+					merge: () => Promise.resolve(),
+					attach: () => Promise.resolve(""),
+				},
+			},
+		);
+		await settle();
+		const tab = () => root.querySelector(".gv-tab:not([hidden])");
+		expect(tab()?.textContent).toContain("hello");
+		await press("u");
+		expect(tab()?.textContent).toContain("older");
+		expect(tab()?.textContent).toContain("Change 0 of 1");
+		fail(new Error("daemon said no"));
+		await settle();
+		expect(tab()?.textContent).toContain("hello");
+		expect(root.querySelector(".gv-statusline-message")?.textContent).toBe(
+			"daemon said no",
+		);
+	});
+
+	it("renders the hidden tabs once idle, but a huge one only when shown", async () => {
+		const big = hunk("big", "c.ts", 1);
+		big.lines = Array.from({ length: 5001 }, (_, i) => ({
+			t: "+" as const,
+			n: i + 1,
+			text: `line ${i}`,
+		}));
+		const { root } = mount(
+			{},
+			{
+				snapshot: () => ({
+					...snapshot,
+					hunks: [...snapshot.hunks, big],
+					tabs: [
+						...snapshot.tabs,
+						{
+							id: "huge",
+							title: "Huge",
+							blocks: [
+								{
+									id: "d",
+									type: "diff",
+									hunks: ["big"],
+									folded: [],
+									files: [],
+								},
+							],
+						},
+					],
+				}),
+			},
+		);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		await settle();
+		expect(root.querySelectorAll(".gv-tab")).toHaveLength(snapshot.tabs.length);
+		await press("4", "g", "t");
+		expect(root.querySelectorAll(".gv-tab")).toHaveLength(
+			snapshot.tabs.length + 1,
+		);
+		expect(root.querySelector(".gv-tab:not([hidden])")?.textContent).toContain(
+			"line 5000",
+		);
 	});
 
 	it("leaves the commands that write out of a read-only palette", async () => {

@@ -7,9 +7,12 @@ import type {
 } from "@graphvim/protocol";
 import type { Engine } from "@graphvim/vim";
 import {
+	action,
 	type Component,
 	createContext,
+	createEffect,
 	createMemo,
+	createOptimistic,
 	createSignal,
 	onCleanup,
 	useContext,
@@ -20,7 +23,12 @@ import { fileRules } from "./files.ts";
 import type { Host } from "./host.ts";
 import { applyOutbox, applyReviews, mergeEntries } from "./outbox.ts";
 import { visibleTabs } from "./state.ts";
-import { anchorKey, anchorThreads, isCollapsed } from "./threads/logic.ts";
+import {
+	anchorKey,
+	anchorRows,
+	isCollapsed,
+	placeThreads,
+} from "./threads/logic.ts";
 
 // A comment editor: under the row whose stop key is `at`, or floating over
 // the page when `at` is null.
@@ -32,6 +40,10 @@ export type EditorState = {
 	placeholder: string;
 	submit(body: string): Promise<void>;
 };
+
+// How long a version put back shows before the page's stream has it; then
+// the page shows what the daemon has.
+const CONFIRM_TIMEOUT = 10_000;
 
 // The contract whose referenced types the inspector shows, and the type to
 // bring into view.
@@ -58,8 +70,20 @@ export function createReviewState(host: Host, views: BlockViews) {
 	// The writes this page made that the daemon has not answered yet; once
 	// it has, its outbox holds them (see Host.outbox).
 	const [local, setLocal] = createSignal<readonly OutboxEntry[]>([]);
+	// The failed writes sent again or dismissed whose answer has not come:
+	// one sent again shows as pending, one dismissed is gone, until the
+	// daemon's outbox has it or, refused, the failed write is back.
+	const [settling, setSettling] = createOptimistic<
+		Readonly<Record<string, "retry" | "dismiss">>
+	>({});
 	const entries = createMemo(() =>
-		mergeEntries(host.outbox?.()?.entries ?? [], local()),
+		mergeEntries(host.outbox?.()?.entries ?? [], local()).flatMap(
+			(entry): OutboxEntry[] => {
+				const to = entry.state === "failed" && settling()[entry.id];
+				if (!to) return [entry];
+				return to === "retry" ? [{ ...entry, state: "pending" }] : [];
+			},
+		),
 	);
 	// What the page shows: GitHub's live state with the writes not in it yet.
 	const live = createMemo(() => applyOutbox(host.live(), entries()));
@@ -72,8 +96,11 @@ export function createReviewState(host: Host, views: BlockViews) {
 			entries(),
 		),
 	);
+	// Where threads can sit, from the hunks alone; the threads go there at
+	// every change to them.
+	const rows = createMemo(() => anchorRows(docHunks()));
 	const anchored = createMemo(() =>
-		anchorThreads(live()?.threads ?? [], docHunks()),
+		placeThreads(live()?.threads ?? [], rows()),
 	);
 
 	const rules = host.files ?? fileRules([]);
@@ -91,12 +118,35 @@ export function createReviewState(host: Host, views: BlockViews) {
 	if (unsubscribe) onCleanup(unsubscribe);
 	const [toggled, setToggled] = createSignal<ReadonlySet<string>>(new Set());
 	const [editor, setEditor] = createSignal<EditorState | null>(null);
-	const [posting, setPosting] = createSignal<ReadonlySet<string>>(new Set());
 	const [notes, setNotes] = createSignal<Readonly<Record<string, string>>>({});
 	const [inspected, setInspected] = createSignal<Inspected | null>(null);
 	const [pinned, setPinned] = createSignal(false);
 	// The tab shown as it was before its last change (gb), if any.
 	const [comparing, setComparing] = createSignal<string | null>(null);
+	// The version of each tab put back (undo, redo) that the daemon's
+	// document does not show yet: each until the document shows it, the
+	// daemon refuses or the wait times out. A plain signal, not an action, so
+	// waiting on the document holds up nothing.
+	const [versions, setVersions] = createSignal<
+		Readonly<Record<string, number>>
+	>({});
+	const unset = (tab: string, to: number) =>
+		setVersions((all) => {
+			if (all[tab] !== to) return all;
+			const { [tab]: _, ...rest } = all;
+			return rest;
+		});
+	createEffect(
+		() => {
+			const history = host.snapshot().history;
+			return Object.entries(versions()).filter(
+				([tab, to]) => history?.[tab]?.shown === to,
+			);
+		},
+		(shown) => {
+			for (const [tab, to] of shown) unset(tab, to);
+		},
+	);
 	// The editor that takes focus when it mounts, and the selection it gets:
 	// one being opened, or one that had focus when an update re-rendered it.
 	// Any other editor mounting (re-rendered by a new document) leaves focus
@@ -178,6 +228,18 @@ export function createReviewState(host: Host, views: BlockViews) {
 			});
 		},
 
+		// Sends a failed write again (retry) or drops it (dismiss) with send,
+		// the host's mutation for it, showing the outcome at once; the daemon
+		// answers with its outbox. Rejects with the daemon's message.
+		settle: action(function* (
+			id: string,
+			to: "retry" | "dismiss",
+			send: () => Promise<void>,
+		) {
+			setSettling((all) => ({ ...all, [id]: to }));
+			yield send();
+		}),
+
 		// What the config file's rules make of a file: whether it starts
 		// folded, and whether its hunks count as reviewed until marked.
 		fileRule: (path: string) => rules.resolve(path),
@@ -240,13 +302,9 @@ export function createReviewState(host: Host, views: BlockViews) {
 		drafts: new Map<string, string>(),
 		// The placeholders of image uploads still running, per draft key.
 		uploading: new Map<string, Set<string>>(),
-		// The draft keys whose comment is being posted, and the note each
-		// draft's editor shows (a refusal, a file that is not an image). Kept
-		// with the drafts, so an editor re-rendered meanwhile shows them.
-		isPosting: (draft: string) => posting().has(draft),
-		setPosting(draft: string, on: boolean) {
-			setPosting((set) => toggleIn(set, draft, on));
-		},
+		// The note each draft's editor shows (a refusal, a file that is not
+		// an image). Kept with the drafts, so an editor re-rendered meanwhile
+		// shows it.
 		note: (draft: string) => notes()[draft] ?? "",
 		setNote(draft: string, text: string) {
 			setNotes((all) => ({ ...all, [draft]: text }));
@@ -278,7 +336,24 @@ export function createReviewState(host: Host, views: BlockViews) {
 		pinned,
 		setPinned,
 
-		history: (tab: string) => host.snapshot().history?.[tab],
+		// A tab's history, showing the version put back last at once.
+		history: (tab: string) => {
+			const history = host.snapshot().history?.[tab];
+			const shown = versions()[tab];
+			return history && shown !== undefined ? { ...history, shown } : history;
+		},
+		// Puts version `to` of a tab back with send, the host's mutation for
+		// it: shown at once, until the daemon's document shows it. Rejects
+		// with the daemon's message.
+		showVersion(tab: string, to: number, send: () => Promise<void>) {
+			setVersions((all) => ({ ...all, [tab]: to }));
+			const timer = setTimeout(() => unset(tab, to), CONFIRM_TIMEOUT);
+			return send().catch((err: unknown) => {
+				clearTimeout(timer);
+				unset(tab, to);
+				throw err;
+			});
+		},
 		comparing,
 		setComparing,
 	};
