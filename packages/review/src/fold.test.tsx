@@ -128,6 +128,7 @@ function mount() {
 			deleteComment: async () => {},
 			addComment: async () => {},
 			submitReview: async () => {},
+			merge: async () => {},
 			attach: async () => "",
 		},
 	};

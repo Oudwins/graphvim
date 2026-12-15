@@ -6,6 +6,7 @@ import type {
 	Checkout,
 	DeleteCommentInput,
 	Live,
+	MergeInput,
 	Outbox,
 	ResolveThreadInput,
 	Snapshot,
@@ -57,6 +58,8 @@ export type Mutations = {
 	deleteComment(commentId: string, input: DeleteCommentInput): Promise<void>;
 	addComment(input: AddCommentInput): Promise<void>;
 	submitReview(input: SubmitReviewInput): Promise<void>;
+	// Merges the PR, or adds it to its base branch's merge queue.
+	merge(input: MergeInput): Promise<void>;
 	// Drops a failed write from the outbox, or sends it again.
 	dismiss(id: string): Promise<void>;
 	retry(id: string): Promise<void>;

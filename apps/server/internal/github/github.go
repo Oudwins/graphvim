@@ -728,6 +728,45 @@ func SetClosed(ctx context.Context, id string, closed bool) error {
 		map[string]any{"id": id}, nil)
 }
 
+// Merge merges pr on GitHub, refused once its head is no longer commitOid:
+// into its base branch's merge queue when that has one, else at once with
+// method (MERGE, SQUASH, REBASE), or with "" the viewer's default for the
+// repository.
+func Merge(ctx context.Context, pr PR, commitOid, method string) error {
+	var res struct {
+		Repository struct {
+			ViewerDefaultMergeMethod string `json:"viewerDefaultMergeMethod"`
+			PullRequest              struct {
+				ID                  string `json:"id"`
+				IsMergeQueueEnabled bool   `json:"isMergeQueueEnabled"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := GraphQL(ctx, `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    viewerDefaultMergeMethod
+    pullRequest(number: $number) { id isMergeQueueEnabled }
+  }
+}`, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
+		return err
+	}
+	p := res.Repository.PullRequest
+	if err := checkNodeIDs(p.ID); err != nil {
+		return err
+	}
+	if p.IsMergeQueueEnabled {
+		return GraphQL(ctx, `mutation($id: ID!, $head: GitObjectID) {
+  enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { id } }
+}`, map[string]any{"id": p.ID, "head": commitOid}, nil)
+	}
+	if method == "" {
+		method = res.Repository.ViewerDefaultMergeMethod
+	}
+	return GraphQL(ctx, `mutation($id: ID!, $head: GitObjectID, $method: PullRequestMergeMethod) {
+  mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method}) { pullRequest { id } }
+}`, map[string]any{"id": p.ID, "head": commitOid, "method": method}, nil)
+}
+
 // Attach uploads body as a user-attachment and returns GitHub's JSON reply.
 // GitHub's uploads host only takes the gh token when pinned to github.com.
 func Attach(ctx context.Context, pr PR, name, contentType string, body io.Reader) ([]byte, error) {

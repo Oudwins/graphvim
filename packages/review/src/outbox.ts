@@ -192,4 +192,5 @@ export const describeWrite = (entry: OutboxEntry) =>
 		review: "submit the review",
 		close: "close the PR",
 		reopen: "reopen the PR",
+		merge: "merge the PR",
 	})[entry.kind];

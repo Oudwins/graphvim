@@ -83,6 +83,12 @@ export type DeleteCommentInput = {
   id: string;
 };
 
+export type MergeInput = {
+  id: string;
+  commitOid: string;
+  method?: "MERGE" | "SQUASH" | "REBASE";
+};
+
 export type Outbox = {
   seq: number;
   entries: OutboxEntry[];
@@ -91,7 +97,7 @@ export type Outbox = {
 export type OutboxEntry = {
   id: string;
   pr: PrKey;
-  kind: "thread" | "reply" | "resolve" | "delete" | "comment" | "review" | "close" | "reopen";
+  kind: "thread" | "reply" | "resolve" | "delete" | "comment" | "review" | "close" | "reopen" | "merge";
   commitOid?: string;
   path?: string;
   line?: number;
@@ -104,6 +110,7 @@ export type OutboxEntry = {
   body?: string;
   event?: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
   node?: string;
+  method?: "MERGE" | "SQUASH" | "REBASE";
   state: "pending" | "sending" | "done" | "failed";
   error?: string;
   result?: string;
@@ -112,7 +119,7 @@ export type OutboxEntry = {
 };
 
 export type OutboxWrite = {
-  kind: "thread" | "reply" | "resolve" | "delete" | "comment" | "review" | "close" | "reopen";
+  kind: "thread" | "reply" | "resolve" | "delete" | "comment" | "review" | "close" | "reopen" | "merge";
   commitOid?: string;
   path?: string;
   line?: number;
@@ -125,6 +132,7 @@ export type OutboxWrite = {
   body?: string;
   event?: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
   node?: string;
+  method?: "MERGE" | "SQUASH" | "REBASE";
 };
 
 export type Health = {
