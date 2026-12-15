@@ -3,6 +3,7 @@ import type {
 	AddThreadInput,
 	Hunk,
 	Live,
+	MergeInput,
 	Snapshot,
 	StackEntry,
 	Status,
@@ -1316,6 +1317,38 @@ describe("Review", () => {
 			resolved: true,
 		});
 		expect(cursor(root)).not.toBeNull();
+	});
+
+	it("merges the document's head, not a newer one with the same diff", async () => {
+		const merge = vi.fn((_: MergeInput) => Promise.resolve());
+		const mutations = {
+			showVersion: async () => {},
+			dismiss: async () => {},
+			retry: async () => {},
+			addThread: () => Promise.resolve(),
+			addReply: () => Promise.resolve(),
+			resolveThread: () => Promise.resolve(),
+			deleteComment: () => Promise.resolve(),
+			addComment: () => Promise.resolve(),
+			submitReview: () => Promise.resolve(),
+			merge,
+			attach: () => Promise.resolve(""),
+		};
+		mount({}, { live: () => ({ ...live, headOid: "rebased" }), mutations });
+		await settle();
+		await press(":");
+		const prompt = document.querySelector<HTMLInputElement>(".gv-prompt");
+		if (!prompt) throw new Error("no prompt");
+		prompt.value = ":merge squash";
+		prompt.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+		);
+		await settle();
+		expect(merge).toHaveBeenCalledWith({
+			id: expect.any(String),
+			commitOid: "head",
+			method: "SQUASH",
+		});
 	});
 
 	it("runs no animation frame's cursor work once it is gone", async () => {

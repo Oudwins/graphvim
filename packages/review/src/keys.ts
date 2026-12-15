@@ -478,13 +478,14 @@ export function registerReviewCommands(
 		submit: ({ args }) => submitReview(args[0], args.slice(1)),
 		approve: ({ args }) => submitReview("approve", args),
 		// Into the merge queue when the base branch has one, else merged at
-		// once; GitHub refuses it once the PR's head is not the one shown.
+		// once; GitHub refuses it once the PR's head is not the document's,
+		// even a new head with the same diff.
 		merge: ({ args }) =>
 			mutate((mutations) => {
 				const method = args[0] ? mergeMethods[args[0]] : undefined;
 				if (args.length > 1 || (args[0] && !method))
 					return void flash("Usage: :merge [merge|squash|rebase]");
-				const input = { commitOid: oid(), method };
+				const input = { commitOid: host.snapshot().pr.headOid, method };
 				return review
 					.queue({ kind: "merge", ...input }, (id) =>
 						mutations.merge({ id, ...input }),
