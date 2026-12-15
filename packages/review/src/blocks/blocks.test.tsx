@@ -1117,9 +1117,9 @@ describe("surface", () => {
 			"Content whose code changed is hidden.",
 		);
 		expect(texts(root, ".gv-tabbar button")).toEqual([
-			"Meta-1Description",
-			"Meta-2Agentstale",
-			"Meta-3Fresh",
+			"Description",
+			"Agent!",
+			"Fresh",
 		]);
 		expect(
 			root.querySelector(".gv-tabbar button.is-stale")?.getAttribute("title"),

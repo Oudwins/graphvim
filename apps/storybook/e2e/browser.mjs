@@ -333,6 +333,24 @@ export async function openPage(cdp, base) {
 			}
 			await settle();
 		},
+		// Holds Meta down on its own; the returned function lets it go.
+		async holdMeta() {
+			const event = {
+				key: "Meta",
+				code: "MetaLeft",
+				modifiers: modifierBits.Meta,
+				windowsVirtualKeyCode: 91,
+			};
+			await send("Input.dispatchKeyEvent", { ...event, type: "rawKeyDown" });
+			return async () => {
+				await send("Input.dispatchKeyEvent", {
+					...event,
+					modifiers: 0,
+					type: "keyUp",
+				});
+				await settle();
+			};
+		},
 		// ⌘V: pastes what is on the clipboard into what has focus.
 		async paste() {
 			const event = {

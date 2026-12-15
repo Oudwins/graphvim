@@ -10,7 +10,7 @@ import {
 	reviewerTip,
 } from "@graphvim/inbox";
 import type { Reviewer, SnapshotPr, Status } from "@graphvim/protocol";
-import { For, type JSX, Show } from "@solidjs/web";
+import { For, Show } from "@solidjs/web";
 
 // The PR's state as the header names it: GitHub's, with a draft apart.
 export const prState = (status: Status) => {
@@ -101,19 +101,17 @@ export const viewerReviewer = (
 // How many characters of reviewers the header shows before "+N".
 const REVIEWERS_WIDTH = 48;
 
-// Under the title: the reviewers as the inbox's reviews column shows them
+// Beside the title: the reviewers as the inbox's reviews column shows them
 // (+approved, !changes requested, ~commented, ?requested; the viewer is
-// "me", first), `approve` right after the viewer's own mark (first when they
-// are not a reviewer), then CI on a draft, whose pill has no marks.
+// "me", first), then CI on a draft, whose pill has no marks.
 export function Signals(props: {
 	status: Status;
 	reviewers: Reviewer[];
 	viewer: string | undefined;
-	approve: () => JSX.Element;
 }) {
 	const viewer = () => ({ login: props.viewer ?? "" });
 	const me = () => viewerReviewer(props.reviewers, props.viewer);
-	// The viewer first, so their mark and Approve never fall off the row.
+	// The viewer first, so their mark never falls off the row.
 	const ordered = () => {
 		const mine = me();
 		return mine
@@ -124,19 +122,12 @@ export function Signals(props: {
 	return (
 		<div class="gv-signals">
 			<span class="gv-reviewers">
-				<Show when={!me()}>{props.approve()}</Show>
 				<For each={fit().shown}>
-					{(reviewer, i) => (
-						<>
-							<span
-								data-state={reviewer.state}
-								data-tip={reviewerTip(reviewer)}
-							>
-								{REVIEW[reviewer.state].mark}
-								{reviewerShort(reviewer, viewer())}
-							</span>
-							<Show when={i() === 0 && me()}>{props.approve()}</Show>
-						</>
+					{(reviewer) => (
+						<span data-state={reviewer.state} data-tip={reviewerTip(reviewer)}>
+							{REVIEW[reviewer.state].mark}
+							{reviewerShort(reviewer, viewer())}
+						</span>
 					)}
 				</For>
 				<Show when={fit().hidden.length}>
