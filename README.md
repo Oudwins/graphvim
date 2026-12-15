@@ -312,7 +312,7 @@ Needs Go 1.24+, Node 24+ and pnpm 12, or `nix develop`.
 ```sh
 pnpm install
 pnpm build                                # writes dist/graphvim
-pnpm dev                                  # the daemon from source on :4222 and Vite on :3000, which proxies /api to it
+pnpm dev                                  # the daemon from source on :4222 and Vite on :4333, which proxies /api to it
 pnpm --filter @graphvim/storybook dev     # Storybook on :6006
 pnpm gen                                  # regenerate packages/protocol and the skill copy from Go
 pnpm test                                 # package tests, then go test
