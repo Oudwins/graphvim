@@ -3,7 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "vite dev --port 3000",
+		"dev": "vite dev --port 4333",
 		"build": "vite build && vite build --config vite.export.config.ts",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run"
