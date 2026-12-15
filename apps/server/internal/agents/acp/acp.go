@@ -27,11 +27,13 @@ import (
 
 // Harness starts the agent Command (its first element the program) with
 // Env (KEY=VALUE) added to the daemon's environment, in Dir (empty: the
-// session's working directory).
+// session's working directory). Meta, when set, is the _meta of
+// session/new and session/load.
 type Harness struct {
 	Command []string
 	Env     []string
 	Dir     string
+	Meta    map[string]any
 }
 
 // protocolVersion is the ACP version graphvim speaks.
@@ -199,7 +201,7 @@ func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(age
 	s.images = init.AgentCapabilities.PromptCapabilities.Image
 	var res sessionResult
 	if o.Resume != "" && init.AgentCapabilities.LoadSession {
-		err = c.call(ctx, "session/load", map[string]any{"sessionId": o.Resume, "cwd": o.Cwd, "mcpServers": servers}, &res)
+		err = c.call(ctx, "session/load", h.params(map[string]any{"sessionId": o.Resume, "cwd": o.Cwd, "mcpServers": servers}), &res)
 		if err == nil {
 			res.SessionID, s.resumed = o.Resume, true
 		} else if ctx.Err() != nil {
@@ -210,7 +212,7 @@ func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(age
 	}
 	if !s.resumed {
 		res = sessionResult{}
-		if err := c.call(ctx, "session/new", map[string]any{"cwd": o.Cwd, "mcpServers": servers}, &res); err != nil {
+		if err := c.call(ctx, "session/new", h.params(map[string]any{"cwd": o.Cwd, "mcpServers": servers}), &res); err != nil {
 			return fail(err)
 		}
 		if res.SessionID == "" {
@@ -233,6 +235,14 @@ func (h Harness) Start(ctx context.Context, o agents.StartOptions, emit func(age
 		}
 	}
 	return s, nil
+}
+
+// params is p with h.Meta as its _meta, when h has one.
+func (h Harness) params(p map[string]any) map[string]any {
+	if h.Meta != nil {
+		p["_meta"] = h.Meta
+	}
+	return p
 }
 
 // session is one agent process and its one ACP session.
