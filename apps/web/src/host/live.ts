@@ -181,6 +181,7 @@ export function createLiveHost(
 				if (input.event === "APPROVE") approve(pr, sent);
 				return sent;
 			},
+			merge: (input) => api.merge(pr, input).then(keepOutbox),
 			dismiss: (id) => api.dismissWrite(pr, id).then(keepOutbox),
 			retry: (id) => api.retryWrite(pr, id).then(keepOutbox),
 			attach: async (file) => {

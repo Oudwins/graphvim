@@ -194,6 +194,7 @@ function mount(values: Partial<UiState> = {}, overrides: Partial<Host> = {}) {
 			deleteComment: () => Promise.resolve(),
 			addComment: () => Promise.resolve(),
 			submitReview: () => Promise.resolve(),
+			merge: () => Promise.resolve(),
 			attach: () => Promise.resolve(""),
 		},
 		...overrides,
@@ -747,6 +748,7 @@ describe("Review", () => {
 					deleteComment: () => Promise.resolve(),
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
+					merge: () => Promise.resolve(),
 					attach: () => Promise.reject(new Error("too big")),
 				},
 			},
@@ -789,6 +791,7 @@ describe("Review", () => {
 					deleteComment: () => Promise.resolve(),
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
+					merge: () => Promise.resolve(),
 					attach: () =>
 						new Promise<string>((_, reject) => {
 							fail = reject;
@@ -998,6 +1001,7 @@ describe("Review", () => {
 					deleteComment: () => Promise.resolve(),
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
+					merge: () => Promise.resolve(),
 					attach: () =>
 						new Promise<string>((resolve) => {
 							finish = resolve;
@@ -1054,6 +1058,7 @@ describe("Review", () => {
 					deleteComment: () => Promise.resolve(),
 					addComment: () => Promise.resolve(),
 					submitReview: () => Promise.resolve(),
+					merge: () => Promise.resolve(),
 					attach,
 				},
 			},

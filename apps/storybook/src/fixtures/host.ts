@@ -229,6 +229,8 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 						),
 					addComment: ({ id, body }) =>
 						queue(id, { kind: "comment", body }, async () => {}),
+					merge: ({ id, ...input }) =>
+						queue(id, { kind: "merge", ...input }, async () => {}),
 					dismiss: async (id) => {
 						effects.delete(id);
 						changeOutbox((entries) => entries.filter((e) => e.id !== id));

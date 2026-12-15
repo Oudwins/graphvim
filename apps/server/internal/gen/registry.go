@@ -59,6 +59,10 @@ var (
 	submitReviewSchema = z.Struct(z.Shape{
 		"event": z.String().OneOf([]string{"APPROVE", "REQUEST_CHANGES", "COMMENT"}),
 	})
+	mergeMethod = z.String().OneOf([]string{"MERGE", "SQUASH", "REBASE"})
+	mergeSchema = z.Struct(z.Shape{
+		"method": mergeMethod,
+	})
 )
 
 // Schemas for the outbox's enums: a write and an entry, which holds one.
@@ -68,6 +72,7 @@ var (
 		"side":      z.String().OneOf(diffSide),
 		"startSide": z.Ptr(z.String().OneOf(diffSide)),
 		"event":     z.String().OneOf([]string{"APPROVE", "REQUEST_CHANGES", "COMMENT"}),
+		"method":    mergeMethod,
 	}
 	outboxWriteSchema = z.Struct(outboxWriteShape)
 	outboxEntrySchema = z.Struct(z.Shape{
@@ -75,6 +80,7 @@ var (
 		"side":      outboxWriteShape["side"],
 		"startSide": outboxWriteShape["startSide"],
 		"event":     outboxWriteShape["event"],
+		"method":    outboxWriteShape["method"],
 		"state":     z.String().OneOf(outbox.States),
 	})
 )
@@ -179,6 +185,7 @@ func DefaultRegistry() *Registry {
 	reg.Register("AddCommentInput", "api", reflect.TypeOf(api.AddCommentInput{}), nil)
 	reg.Register("SubmitReviewInput", "api", reflect.TypeOf(api.SubmitReviewInput{}), submitReviewSchema)
 	reg.Register("DeleteCommentInput", "api", reflect.TypeOf(api.DeleteCommentInput{}), nil)
+	reg.Register("MergeInput", "api", reflect.TypeOf(api.MergeInput{}), mergeSchema)
 
 	// The outbox: the answer of every write to GitHub and of DELETE
 	// .../outbox/{id} and POST .../outbox/{id}/retry, and the "outbox" event.

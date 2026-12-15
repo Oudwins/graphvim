@@ -53,6 +53,7 @@ func Register(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("DELETE /api/pr/{owner}/{repo}/{number}/comments/{comment}", h.deleteComment)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/review", h.submitReview)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/comments", h.addComment)
+	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/merge", h.merge)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/attachments", h.attach)
 	mux.HandleFunc("DELETE /api/pr/{owner}/{repo}/{number}/outbox/{id}", h.dismissWrite)
 	mux.HandleFunc("POST /api/pr/{owner}/{repo}/{number}/outbox/{id}/retry", h.retryWrite)
@@ -152,9 +153,12 @@ func StartOutbox(d Deps) {
 		refresh, cancel := context.WithTimeout(ctx, watch.RefreshTimeout)
 		defer cancel()
 		d.Watch.Refresh(refresh, pr)
-		// A review sent moves the PR between the inbox's sections: the inbox
-		// reads GitHub again now, so a page waiting on it hears at once.
-		reviewed := func(e outbox.Entry) bool { return e.Kind == outbox.KindReview && e.State == outbox.StateDone }
+		// A review sent moves the PR between the inbox's sections, and a merge
+		// takes it out: the inbox reads GitHub again now, so a page waiting on
+		// it hears at once.
+		reviewed := func(e outbox.Entry) bool {
+			return (e.Kind == outbox.KindReview || e.Kind == outbox.KindMerge) && e.State == outbox.StateDone
+		}
 		if d.Inbox != nil && slices.ContainsFunc(d.Outbox.View(pr).Entries, reviewed) {
 			if _, err := d.Inbox.Read(ctx, true); err != nil {
 				log.Printf("inbox after review of %s/%s#%d: %v", pr.Owner, pr.Repo, pr.Number, err)
@@ -296,6 +300,22 @@ type SubmitReviewInput struct {
 func (h *handlers) submitReview(w http.ResponseWriter, r *http.Request) {
 	queue(h, w, r, func(in SubmitReviewInput) (string, outbox.Write, error) {
 		return in.ID, outbox.Write{Kind: outbox.KindReview, CommitOid: in.CommitOid, Event: in.Event, Body: in.Body}, nil
+	})
+}
+
+// MergeInput is the body of POST .../merge: the head commit the page shows,
+// which GitHub refuses to merge once the PR has moved on, and the method
+// (empty: the viewer's default). A base branch with a merge queue takes the
+// PR into the queue, whatever the method.
+type MergeInput struct {
+	ID        string `json:"id"`
+	CommitOid string `json:"commitOid"`
+	Method    string `json:"method,omitempty"`
+}
+
+func (h *handlers) merge(w http.ResponseWriter, r *http.Request) {
+	queue(h, w, r, func(in MergeInput) (string, outbox.Write, error) {
+		return in.ID, outbox.Write{Kind: outbox.KindMerge, CommitOid: in.CommitOid, Method: in.Method}, nil
 	})
 }
 

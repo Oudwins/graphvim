@@ -8,6 +8,7 @@ import type {
 	DeleteCommentInput,
 	Health,
 	Inbox,
+	MergeInput,
 	Outbox,
 	PinInput,
 	ResolveThreadInput,
@@ -142,6 +143,8 @@ export const addComment = (pr: PrRef, input: AddCommentInput) =>
 	writeJSON<Outbox>("POST", prRoute(pr, "comments"), input);
 export const submitReview = (pr: PrRef, input: SubmitReviewInput) =>
 	writeJSON<Outbox>("POST", prRoute(pr, "review"), input);
+export const merge = (pr: PrRef, input: MergeInput) =>
+	writeJSON<Outbox>("POST", prRoute(pr, "merge"), input);
 // A failed write dropped from the outbox, or sent again; both answer with
 // the PR's outbox.
 export const dismissWrite = (pr: PrRef, id: string) =>

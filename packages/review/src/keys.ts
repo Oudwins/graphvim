@@ -1,4 +1,4 @@
-import type { SubmitReviewInput } from "@graphvim/protocol";
+import type { MergeInput, SubmitReviewInput } from "@graphvim/protocol";
 import { keysOf, type PaletteAction } from "@graphvim/ui";
 import {
 	type Binding,
@@ -54,6 +54,12 @@ const reviewEvents: Record<string, SubmitReviewInput["event"]> = {
 	comment: "COMMENT",
 	approve: "APPROVE",
 	changes: "REQUEST_CHANGES",
+};
+
+const mergeMethods: Record<string, MergeInput["method"]> = {
+	merge: "MERGE",
+	squash: "SQUASH",
+	rebase: "REBASE",
 };
 
 // The tabs with a key of their own: tab.1 to tab.9.
@@ -471,6 +477,22 @@ export function registerReviewCommands(
 			}),
 		submit: ({ args }) => submitReview(args[0], args.slice(1)),
 		approve: ({ args }) => submitReview("approve", args),
+		// Into the merge queue when the base branch has one, else merged at
+		// once; GitHub refuses it once the PR's head is not the one shown.
+		merge: ({ args }) =>
+			mutate((mutations) => {
+				const method = args[0] ? mergeMethods[args[0]] : undefined;
+				if (args.length > 1 || (args[0] && !method))
+					return void flash("Usage: :merge [merge|squash|rebase]");
+				const input = { commitOid: oid(), method };
+				return review
+					.queue({ kind: "merge", ...input }, (id) =>
+						mutations.merge({ id, ...input }),
+					)
+					.then(() =>
+						flash("Merging, or adding to the merge queue, in the background"),
+					);
+			}),
 		download: () =>
 			host.download ? host.download() : flash("Nothing to download here"),
 	};
@@ -614,6 +636,11 @@ export function registerReviewCommands(
 			"Comments: Approve the PR (with pending comments)",
 			" [body]",
 		),
+		exAction(
+			"merge",
+			"Comments: Merge the PR, or add it to the merge queue",
+			" [merge|squash|rebase]",
+		),
 		...(host.download
 			? [
 					exAction("download", "Other: Download as one file", "", () =>
@@ -640,6 +667,7 @@ export function registerReviewCommands(
 						"ex.delete",
 						"ex.submit",
 						"ex.approve",
+						"ex.merge",
 					]),
 			...TABS.filter((n) => n > controls.tabs().length).map((n) => `tab.${n}`),
 		],

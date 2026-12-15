@@ -328,7 +328,7 @@ func TestBadWrite(t *testing.T) {
 	for _, c := range []struct {
 		id string
 		w  Write
-	}{{"", comment("x")}, {"a/b", comment("x")}, {strings.Repeat("a", 101), comment("x")}, {"ok", Write{Kind: "merge"}}} {
+	}{{"", comment("x")}, {"a/b", comment("x")}, {strings.Repeat("a", 101), comment("x")}, {"ok", Write{Kind: "rebase"}}} {
 		if _, err := o.Add(c.id, widgets, c.w); !errors.Is(err, ErrBadWrite) {
 			t.Errorf("add %q %q: %v", c.id, c.w.Kind, err)
 		}

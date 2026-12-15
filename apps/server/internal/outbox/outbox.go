@@ -46,10 +46,14 @@ const (
 	// The PR, by its node id Node, closed or reopened (the inbox's).
 	KindClose  = "close"
 	KindReopen = "reopen"
+	// The PR merged at CommitOid, its head: into its base branch's merge
+	// queue when that has one, else at once with Method (MERGE, SQUASH,
+	// REBASE; empty: the viewer's default for the repository).
+	KindMerge = "merge"
 )
 
 // Kinds is every Kind.
-var Kinds = []string{KindThread, KindReply, KindResolve, KindDelete, KindComment, KindReview, KindClose, KindReopen}
+var Kinds = []string{KindThread, KindReply, KindResolve, KindDelete, KindComment, KindReview, KindClose, KindReopen, KindMerge}
 
 // The states of an entry, in the order it goes through them.
 const (
@@ -124,6 +128,7 @@ type Write struct {
 	Body      string  `json:"body,omitempty"`
 	Event     string  `json:"event,omitempty"`
 	Node      string  `json:"node,omitempty"`
+	Method    string  `json:"method,omitempty"`
 }
 
 // Entry is a write in the outbox. ID is the client's: the same id added
@@ -489,6 +494,8 @@ func Send(ctx context.Context, pr paths.PR, w Write) (string, error) {
 		return "", github.SubmitReview(ctx, pr, w.CommitOid, w.Event, w.Body)
 	case KindClose, KindReopen:
 		return "", github.SetClosed(ctx, w.Node, w.Kind == KindClose)
+	case KindMerge:
+		return "", github.Merge(ctx, pr, w.CommitOid, w.Method)
 	}
 	return "", fmt.Errorf("%w: no write is of kind %q", ErrBadWrite, w.Kind)
 }
