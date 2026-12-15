@@ -275,6 +275,40 @@ func TestFetchSnapshotPagesComments(t *testing.T) {
 	}
 }
 
+// The PR's conversation comments come with the snapshot, every page of
+// them, oldest first and submitted, read once however many pages of
+// threads there are.
+func TestFetchSnapshotReadsConversationComments(t *testing.T) {
+	answer := func(out any, body string) error { return json.Unmarshal([]byte(body), out) }
+	gql := func(_ context.Context, query string, vars map[string]any, out any) error {
+		if strings.Contains(query, "reviewThreads(") {
+			if !strings.Contains(query, "comments(first: 100) @skip(if: $paging)") {
+				t.Fatalf("query reads no conversation comments: %s", query)
+			}
+			comments, next := `{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"id":"IC1","bodyHTML":"<p>first</p>","author":{"login":"anna"}}]}`, `true,"endCursor":"t1"`
+			if vars["paging"] == true {
+				comments, next = `null`, `false`
+			}
+			return answer(out, `{"viewer":{"login":"me"},"repository":{"status":`+statusJSON+`,"pullRequest":{`+infoJSON+`,"id":"PR_1","headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","reviews":{"nodes":[]},"comments":`+comments+`,"reviewThreads":{"pageInfo":{"hasNextPage":`+next+`},"nodes":[]}}}}`)
+		}
+		if vars["id"] != "PR_1" || vars["after"] != "c1" {
+			t.Fatalf("comments fetched with %v", vars)
+		}
+		return answer(out, `{"node":{"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"IC2","bodyHTML":"<p>second</p>","author":null}]}}}`)
+	}
+	snap, err := fetchSnapshot(context.Background(), pr, gql)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Comment{
+		{ID: "IC1", BodyHTML: "<p>first</p>", State: "SUBMITTED", Author: &Author{Login: "anna"}},
+		{ID: "IC2", BodyHTML: "<p>second</p>", State: "SUBMITTED"},
+	}
+	if !reflect.DeepEqual(snap.Comments, want) {
+		t.Fatalf("comments = %+v", snap.Comments)
+	}
+}
+
 // The snapshot carries the PR's GitHub stack in its Info, by position, each entry with
 // its state, review decision and checks; an entry the viewer cannot see is
 // left out, and a PR in no stack has none.
@@ -351,6 +385,7 @@ func TestRejectsMalformedNodeIDs(t *testing.T) {
 		{"review", `[{"id":"../prepare"}]`, `[]`},
 		{"thread", `[]`, `[{"id":"T1/../../x","comments":{"pageInfo":{"hasNextPage":false},"nodes":[]}}]`},
 		{"comment", `[]`, `[{"id":"T1","comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"C1?x=1"}]}}]`},
+		{"conversation comment", `[]},"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"IC1/../x"}]`, `[]`},
 	} {
 		gql := func(_ context.Context, _ string, _ map[string]any, out any) error {
 			return json.Unmarshal([]byte(`{"repository":{"status":`+statusJSON+`,"pullRequest":{`+infoJSON+`,"headRefOid":"`+head+`","baseRefName":"main","baseRefOid":"`+base+`","reviews":{"nodes":`+c.reviews+`},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":`+c.threads+`}}}}`), out)

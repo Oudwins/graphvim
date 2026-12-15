@@ -134,7 +134,10 @@ type Snapshot struct {
 	ViewerReview    string   `json:"viewerReview"`
 	PendingReviewID string   `json:"pendingReviewId"`
 	Threads         []Thread `json:"threads"`
-	Info            Info     `json:"-"`
+	// Comments are the PR's conversation comments, outside any review,
+	// oldest first.
+	Comments []Comment `json:"comments"`
+	Info     Info      `json:"-"`
 }
 
 // Stack is the GitHub stack a PR is in (GitHub's PullRequestStack), null
@@ -336,7 +339,7 @@ type Author struct {
 	Login string `json:"login"`
 }
 
-var snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+var snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $after: String, $paging: Boolean!) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     ` + statusSelection + `
@@ -348,6 +351,10 @@ var snapshotQuery = `query($owner: String!, $repo: String!, $number: Int!, $afte
       baseRefOid
       viewerLatestReview { state }
       reviews(states: PENDING, first: 1) { nodes { id } }
+      comments(first: 100) @skip(if: $paging) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id bodyHTML createdAt url author { login } }
+      }
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -370,6 +377,18 @@ const commentsQuery = `query($id: ID!, $after: String) {
       comments(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes { id bodyHTML createdAt url state author { login } }
+      }
+    }
+  }
+}`
+
+// prCommentsQuery reads the PR's conversation comments after the first page.
+const prCommentsQuery = `query($id: ID!, $after: String) {
+  node(id: $id) {
+    ... on PullRequest {
+      comments(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id bodyHTML createdAt url author { login } }
       }
     }
   }
@@ -413,6 +432,7 @@ type snapshotPage struct {
 					ID string `json:"id"`
 				} `json:"nodes"`
 			} `json:"reviews"`
+			Comments      commentPage `json:"comments"`
 			ReviewThreads struct {
 				PageInfo pageInfo     `json:"pageInfo"`
 				Nodes    []threadNode `json:"nodes"`
@@ -429,8 +449,8 @@ func FetchSnapshot(ctx context.Context, pr PR) (Snapshot, error) {
 }
 
 func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, string, map[string]any, any) error) (Snapshot, error) {
-	snap := Snapshot{Threads: []Thread{}}
-	vars := map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}
+	snap := Snapshot{Threads: []Thread{}, Comments: []Comment{}}
+	vars := map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number, "paging": false}
 	for {
 		var page snapshotPage
 		if err := graphQL(ctx, snapshotQuery, vars, &page); err != nil {
@@ -464,6 +484,28 @@ func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, str
 			}
 			snap.PendingReviewID = p.Reviews.Nodes[0].ID
 		}
+		if !vars["paging"].(bool) {
+			comments := p.Comments
+			snap.Comments = append(snap.Comments, comments.Nodes...)
+			for comments.PageInfo.HasNextPage {
+				var res struct {
+					Node struct {
+						Comments commentPage `json:"comments"`
+					} `json:"node"`
+				}
+				if err := graphQL(ctx, prCommentsQuery, map[string]any{"id": p.ID, "after": comments.PageInfo.EndCursor}, &res); err != nil {
+					return snap, err
+				}
+				comments = res.Node.Comments
+				snap.Comments = append(snap.Comments, comments.Nodes...)
+			}
+			for i, c := range snap.Comments {
+				if err := checkNodeIDs(c.ID); err != nil {
+					return snap, err
+				}
+				snap.Comments[i].State = "SUBMITTED"
+			}
+		}
 		for _, n := range p.ReviewThreads.Nodes {
 			if err := checkNodeIDs(n.ID); err != nil {
 				return snap, err
@@ -493,6 +535,7 @@ func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, str
 			return snap, nil
 		}
 		vars["after"] = p.ReviewThreads.PageInfo.EndCursor
+		vars["paging"] = true
 	}
 }
 
@@ -676,8 +719,9 @@ func DeleteComment(ctx context.Context, commentID string) error {
 		map[string]any{"id": commentID}, nil)
 }
 
-// AddComment posts a comment on the PR conversation, outside any review.
-func AddComment(ctx context.Context, pr PR, body string) error {
+// AddComment posts a comment on the PR conversation, outside any review,
+// and returns its node id.
+func AddComment(ctx context.Context, pr PR, body string) (string, error) {
 	var res struct {
 		Repository struct {
 			PullRequest struct {
@@ -688,11 +732,21 @@ func AddComment(ctx context.Context, pr PR, body string) error {
 	if err := GraphQL(ctx, `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $number) { id } }
 }`, map[string]any{"owner": pr.Owner, "repo": pr.Repo, "number": pr.Number}, &res); err != nil {
-		return err
+		return "", err
 	}
-	return GraphQL(ctx, `mutation($subjectId: ID!, $body: String!) {
+	var added struct {
+		AddComment struct {
+			CommentEdge struct {
+				Node struct {
+					ID string `json:"id"`
+				} `json:"node"`
+			} `json:"commentEdge"`
+		} `json:"addComment"`
+	}
+	err := GraphQL(ctx, `mutation($subjectId: ID!, $body: String!) {
   addComment(input: {subjectId: $subjectId, body: $body}) { commentEdge { node { id } } }
-}`, map[string]any{"subjectId": res.Repository.PullRequest.ID, "body": body}, nil)
+}`, map[string]any{"subjectId": res.Repository.PullRequest.ID, "body": body}, &added)
+	return added.AddComment.CommentEdge.Node.ID, err
 }
 
 // SubmitReview submits the viewer's review on pr with event (APPROVE,

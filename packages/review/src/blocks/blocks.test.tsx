@@ -744,6 +744,58 @@ describe("description", () => {
 		expect(cursor(root)?.textContent).toBe("body");
 	});
 
+	it("shows the PR's conversation comments after the body", async () => {
+		const comment = (id: string, login: string, bodyHTML: string) => ({
+			id,
+			bodyHTML,
+			createdAt: "2026-03-02T09:00:00Z",
+			url: "",
+			state: "SUBMITTED" as const,
+			author: { login },
+		});
+		const { root } = mount(
+			[{ id: "d", type: "description" }],
+			"<p>body</p>",
+			{},
+			{},
+			{
+				live: () => ({
+					viewer: "me",
+					headOid: "head",
+					baseRefName: "main",
+					baseRefOid: "base",
+					diffHash: "hash",
+					viewerReview: "",
+					pendingReviewId: "",
+					threads: [],
+					comments: [
+						comment("IC1", "anna", "<p>first</p>"),
+						comment("IC2", "kai", "<p>second</p>"),
+					],
+				}),
+			},
+		);
+		await settle();
+		expect(
+			[...root.querySelectorAll(".gv-description-row [data-vim-stop]")].map(
+				(el) => el.getAttribute("data-vim-key"),
+			),
+		).toEqual([
+			"one/d:0",
+			"one/d/comments/IC1",
+			"one/d/comments/IC1/body:0",
+			"one/d/comments/IC2",
+			"one/d/comments/IC2/body:0",
+		]);
+		expect(texts(root, ".gv-conversation .gv-comment-body")).toEqual([
+			"first",
+			"second",
+		]);
+		expect(
+			root.querySelector(".gv-conversation .gv-comment-meta")?.textContent,
+		).toContain("anna");
+	});
+
 	it("says when there is none", async () => {
 		const { root } = mount([{ id: "d", type: "description" }], " ");
 		await settle();

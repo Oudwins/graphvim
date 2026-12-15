@@ -154,24 +154,29 @@ function apply(live: Live, entry: OutboxEntry): Live {
 					},
 				})),
 			};
+		case "comment":
+			return {
+				...live,
+				comments: [...live.comments, pendingComment(entry, live.viewer)],
+			};
 	}
-	// A comment on the PR's conversation, a close or a reopen: the page
-	// shows none of them.
+	// A close, a reopen or a merge: the page shows none of them.
 	return live;
 }
 
 // The live state from GitHub as it will be once the writes reach GitHub:
 // each that has not failed applied, in order. A failed one is not: it is
-// rolled back, and the page says why. A thread or reply done whose comment
-// the snapshot shows already is not applied twice.
+// rolled back, and the page says why. A thread, reply or comment done whose
+// comment the snapshot shows already is not applied twice.
 export const applyOutbox = (
 	live: Live | undefined,
 	entries: readonly OutboxEntry[],
 ) => {
 	if (!live) return live;
-	const shown = new Set(
-		live.threads.flatMap((thread) => thread.comments.nodes.map((c) => c.id)),
-	);
+	const shown = new Set([
+		...live.threads.flatMap((thread) => thread.comments.nodes.map((c) => c.id)),
+		...live.comments.map((c) => c.id),
+	]);
 	return entries.reduce(
 		(next, entry) =>
 			entry.state === "failed" || (entry.result && shown.has(entry.result))

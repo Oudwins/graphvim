@@ -13,6 +13,7 @@ export type Live = {
   viewerReview: "" | "PENDING" | "COMMENTED" | "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED";
   pendingReviewId: string;
   threads: Thread[];
+  comments: Comment[];
 };
 
 export type Thread = {

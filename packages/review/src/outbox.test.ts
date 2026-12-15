@@ -39,6 +39,7 @@ const live: Live = {
 	diffHash: "h",
 	viewerReview: "PENDING",
 	pendingReviewId: "PRR_1",
+	comments: [],
 	threads: [
 		thread("T1", [
 			comment("C1", "kai", "SUBMITTED"),
@@ -100,6 +101,33 @@ describe("applyOutbox", () => {
 		});
 		expect(isQueued(added?.id ?? "")).toBe(true);
 		expect(isQueued("T1")).toBe(false);
+	});
+
+	it("shows a comment on the PR's conversation at once, and once GitHub has it only GitHub's", () => {
+		const write = entry("w1", { kind: "comment", body: "ship it" });
+		const next = applyOutbox(
+			{ ...live, comments: [comment("IC1", "kai", "SUBMITTED")] },
+			[write],
+		);
+		expect(next?.comments.map((c) => `${c.id} ${c.state}`)).toEqual([
+			"IC1 SUBMITTED",
+			"outbox:w1 PENDING",
+		]);
+		const done = { ...write, state: "done" as const, result: "IC2" };
+		const fetched = {
+			...live,
+			comments: [
+				comment("IC1", "kai", "SUBMITTED"),
+				comment("IC2", "rin", "SUBMITTED"),
+			],
+		};
+		expect(applyOutbox(fetched, [done])?.comments.map((c) => c.id)).toEqual([
+			"IC1",
+			"IC2",
+		]);
+		expect(
+			applyOutbox(live, [{ ...write, state: "failed" }])?.comments,
+		).toEqual([]);
 	});
 
 	it("submits the viewer's pending comments with the review, not later ones", () => {
@@ -186,7 +214,7 @@ describe("applyOutbox", () => {
 
 	it("changes nothing for writes the page does not show, or before live", () => {
 		const writes = [
-			entry("w1", { kind: "comment", body: "thanks" }),
+			entry("w1", { kind: "merge", method: "SQUASH" }),
 			entry("w2", { kind: "close", node: "PR_7" }),
 		];
 		expect(applyOutbox(live, writes)).toBe(live);
