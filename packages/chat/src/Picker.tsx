@@ -1,4 +1,4 @@
-import type { ChatModel } from "@graphvim/protocol";
+import type { ChatModel, ChatState } from "@graphvim/protocol";
 import { For, Show } from "@solidjs/web";
 import { createEffect, createMemo, createSignal } from "solid-js";
 import type { ChatHost } from "./host.ts";
@@ -41,7 +41,14 @@ export function Picker(props: {
 	// The agent shown: the one just chosen until the chat has it, then the
 	// chat's; refused or not taken in time, the chat's again. A plain
 	// signal, not an action, so waiting on the chat holds up nothing.
-	type Choice = { harness: string; model?: string; reasoning?: string };
+	// A choice keeps the chat as it was when made: only a later chat confirms
+	// it (one chosen back before the first came is the chat's already).
+	type Choice = {
+		harness: string;
+		model?: string;
+		reasoning?: string;
+		from?: ChatState;
+	};
 	const [chosen, setChosen] = createSignal<Choice>();
 	const agent = (): Choice =>
 		chosen() ?? {
@@ -51,6 +58,7 @@ export function Picker(props: {
 		};
 	// No model: the harness's own config picks it.
 	const took = (want: Choice) =>
+		chat() !== want.from &&
 		chat().harness === want.harness &&
 		(!want.model || chat().model === want.model) &&
 		(!want.reasoning || chat().reasoning === want.reasoning);
@@ -117,7 +125,7 @@ export function Picker(props: {
 	const choose = (harness: string, model: string, reasoning?: string) => {
 		if (reasoning) close();
 		else filter("", false);
-		const choice = { harness, model, reasoning };
+		const choice = { harness, model, reasoning, from: chat() };
 		setChosen(choice);
 		const timer = setTimeout(() => drop(choice), CONFIRM_TIMEOUT);
 		const report = (err: unknown) =>

@@ -1400,6 +1400,38 @@ describe("Review", () => {
 		expect(cursor(root)?.getAttribute("data-vim-key")).toMatch(/^huge\/d\//);
 	});
 
+	it("keeps a tab redone before its undo's document came on the version redone", async () => {
+		const notes = snapshot.tabs[1];
+		if (!notes) throw new Error("no notes tab");
+		const older = {
+			...notes,
+			blocks: [{ id: "p", type: "prose" as const, markdown: "older" }],
+		};
+		// The document with version `shown` of the tab put back.
+		const at = (shown: number) => ({
+			...snapshot,
+			tabs: snapshot.tabs.map((t) =>
+				t.id === "notes" ? (shown ? notes : older) : t,
+			),
+			history: { notes: { versions: [{ tab: older }, { tab: notes }], shown } },
+		});
+		const [doc, setDoc] = createSignal<Snapshot>(at(1));
+		const { root } = mount({ tab: "notes" }, { snapshot: doc });
+		await settle();
+		const tab = () => root.querySelector(".gv-tab:not([hidden])");
+		await press("u");
+		expect(tab()?.textContent).toContain("older");
+		await press("Ctrl-r");
+		expect(tab()?.textContent).toContain("hello");
+		// The undo's document comes after the redo was asked.
+		setDoc(at(0));
+		await settle();
+		expect(tab()?.textContent).toContain("hello");
+		setDoc(at(1));
+		await settle();
+		expect(tab()?.textContent).toContain("hello");
+	});
+
 	it("leaves the commands that write out of a read-only palette", async () => {
 		mount({}, { mutations: undefined, download: () => {} });
 		await settle();

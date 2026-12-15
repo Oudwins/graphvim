@@ -3,6 +3,7 @@ import type {
 	Hunk,
 	OutboxEntry,
 	OutboxWrite,
+	TabHistory,
 	Thread,
 } from "@graphvim/protocol";
 import type { Engine } from "@graphvim/vim";
@@ -123,16 +124,19 @@ export function createReviewState(host: Host, views: BlockViews) {
 	const [pinned, setPinned] = createSignal(false);
 	// The tab shown as it was before its last change (gb), if any.
 	const [comparing, setComparing] = createSignal<string | null>(null);
-	// The version of each tab put back (undo, redo) that the daemon's
-	// document does not show yet: each until the document shows it, the
-	// daemon refuses or the wait times out. A plain signal, not an action, so
-	// waiting on the document holds up nothing.
-	const [versions, setVersions] = createSignal<
-		Readonly<Record<string, number>>
-	>({});
-	const unset = (tab: string, to: number) =>
+	// The version of each tab put back last (undo, redo) that the daemon's
+	// document does not show yet, with the tab's history when it was asked:
+	// each until a later document shows it (one undone and redone may show
+	// it still, with the undo yet to come), the daemon refuses or the wait
+	// times out. A plain signal, not an action, so waiting on the document
+	// holds up nothing.
+	type Asked = { to: number; from: TabHistory | undefined };
+	const [versions, setVersions] = createSignal<Readonly<Record<string, Asked>>>(
+		{},
+	);
+	const unset = (tab: string, asked: Asked) =>
 		setVersions((all) => {
-			if (all[tab] !== to) return all;
+			if (all[tab] !== asked) return all;
 			const { [tab]: _, ...rest } = all;
 			return rest;
 		});
@@ -140,11 +144,12 @@ export function createReviewState(host: Host, views: BlockViews) {
 		() => {
 			const history = host.snapshot().history;
 			return Object.entries(versions()).filter(
-				([tab, to]) => history?.[tab]?.shown === to,
+				([tab, asked]) =>
+					history?.[tab] !== asked.from && history?.[tab]?.shown === asked.to,
 			);
 		},
 		(shown) => {
-			for (const [tab, to] of shown) unset(tab, to);
+			for (const [tab, asked] of shown) unset(tab, asked);
 		},
 	);
 	// The editor that takes focus when it mounts, and the selection it gets:
@@ -339,18 +344,19 @@ export function createReviewState(host: Host, views: BlockViews) {
 		// A tab's history, showing the version put back last at once.
 		history: (tab: string) => {
 			const history = host.snapshot().history?.[tab];
-			const shown = versions()[tab];
-			return history && shown !== undefined ? { ...history, shown } : history;
+			const asked = versions()[tab];
+			return history && asked ? { ...history, shown: asked.to } : history;
 		},
 		// Puts version `to` of a tab back with send, the host's mutation for
 		// it: shown at once, until the daemon's document shows it. Rejects
 		// with the daemon's message.
 		showVersion(tab: string, to: number, send: () => Promise<void>) {
-			setVersions((all) => ({ ...all, [tab]: to }));
-			const timer = setTimeout(() => unset(tab, to), CONFIRM_TIMEOUT);
+			const asked = { to, from: host.snapshot().history?.[tab] };
+			setVersions((all) => ({ ...all, [tab]: asked }));
+			const timer = setTimeout(() => unset(tab, asked), CONFIRM_TIMEOUT);
 			return send().catch((err: unknown) => {
 				clearTimeout(timer);
-				unset(tab, to);
+				unset(tab, asked);
 				throw err;
 			});
 		},

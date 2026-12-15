@@ -96,6 +96,25 @@ describe("Picker", () => {
 		expect(label()).toBe("Sonnet");
 	});
 
+	it("keeps a model chosen back before the first choice reached the chat", async () => {
+		const { view, setView, label, choose } = mount();
+		await settle();
+		await choose("Sonnet");
+		// The menu is still open: Opus is picked from it.
+		[...document.querySelectorAll<HTMLButtonElement>(".gv-model-name")]
+			.find((el) => el.textContent?.includes("Opus"))
+			?.click();
+		await settle();
+		expect(label()).toBe("Opus");
+		// The chat takes Sonnet, then Opus.
+		setView({ ...view(), chat: { ...view().chat, model: "sonnet" } });
+		await settle();
+		expect(label()).toBe("Opus");
+		setView({ ...view(), chat: { ...view().chat, model: "opus" } });
+		await settle();
+		expect(label()).toBe("Opus");
+	});
+
 	it("goes back to the chat's model and says why when the daemon refuses", async () => {
 		const { label, choose, onError, answer } = mount();
 		await settle();
