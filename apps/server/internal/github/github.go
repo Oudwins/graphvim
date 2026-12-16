@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -843,11 +844,24 @@ func Attach(ctx context.Context, pr PR, name, contentType string, body io.Reader
 		"content_type":  {contentType},
 		"repository_id": {string(bytes.TrimSpace(repoID))},
 	}
+	// gh sends a file's size as Content-Length but streams stdin chunked,
+	// which the uploads host refuses ("Bad Content-Length").
+	file, err := os.CreateTemp("", "graphvim-attach-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	_, err = io.Copy(file, body)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, err
+	}
 	stderr.Reset()
 	up := exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", "-X", "POST",
 		"https://uploads.github.com/user-attachments/assets?"+query.Encode(),
-		"-H", "Content-Type: "+contentType, "--input", "-")
-	up.Stdin = body
+		"-H", "Content-Type: "+contentType, "--input", file.Name())
 	up.Stderr = &stderr
 	out, err := up.Output()
 	if err != nil {
