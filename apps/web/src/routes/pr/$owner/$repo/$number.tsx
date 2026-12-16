@@ -1,20 +1,19 @@
 import { Chat } from "@graphvim/chat";
-import type { Snapshot } from "@graphvim/protocol";
+import type { PrKey, Snapshot } from "@graphvim/protocol";
 import { Review } from "@graphvim/review";
 import type { Engine } from "@graphvim/vim";
 import { Show } from "@solidjs/web";
 import {
 	createFileRoute,
 	getRouteApi,
-	useLocation,
 	useNavigate,
 } from "@tanstack/solid-router";
 import { createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { Page } from "../../../../components/Page.tsx";
 import type { ExportStatus } from "../../../../export/download.ts";
 import { createLiveChatHost } from "../../../../host/chat.ts";
-import * as docs from "../../../../host/docs.ts";
 import { createLiveHost } from "../../../../host/live.ts";
+import * as store from "../../../../host/store.ts";
 
 export const Route = createFileRoute("/pr/$owner/$repo/$number")({
 	// The page builds its host from a document it reads once per visit and
@@ -32,28 +31,33 @@ const root = getRouteApi("__root__");
 // well within it, so its page never shows the loading state.
 const LOADING_AFTER_MS = 300;
 
-// The PR's frame, from the inbox row it was opened from when there is one,
-// until the document is in; then its page.
+// The PR's frame, from what the store knows of the PR (its meta, or its
+// entry in a kept PR's stack), until its document is in the store; then
+// its page.
 function PrPage() {
 	const params = Route.useParams();
-	const row = useLocation({ select: (location) => location.state.pr });
-	// The document the inbox warmed shows at once; else it is read now.
-	const warmed = docs.take(untrack(params));
-	const [doc, setDoc] = createSignal<Snapshot | undefined>(warmed.doc);
+	const key = untrack(() => {
+		const { owner, repo, number } = params();
+		return { owner, repo, number: Number(number) };
+	});
+	// The document the store keeps, or the one being read (a warm-up the
+	// inbox started), shows as soon as it is in; else it is read now.
+	const doc = () => store.doc(key);
 	const [failure, setFailure] = createSignal<Error>();
 	const [slow, setSlow] = createSignal(false);
-	if (!warmed.doc) warmed.read.then(setDoc, setFailure);
+	store.ensureDoc(key).catch(setFailure);
 	onSettled(() => {
 		const timer = setTimeout(() => setSlow(true), LOADING_AFTER_MS);
 		return () => clearTimeout(timer);
 	});
 	const name = () => {
-		const pr = row() ?? params();
+		const pr = store.meta(key) ?? key;
 		return `${pr.owner}/${pr.repo}#${pr.number}`;
 	};
+	const title = () => store.meta(key)?.title ?? store.stackTitle(key);
 	document.title = untrack(() => {
-		const title = row()?.title;
-		return title ? `${title} · ${name()}` : name();
+		const known = title();
+		return known ? `${known} · ${name()}` : name();
 	});
 	return (
 		<Show
@@ -70,7 +74,7 @@ function PrPage() {
 									</div>
 									<div class="gv-header-main">
 										<div class="gv-lead">
-											<h1 class="gv-title">{row()?.title}</h1>
+											<h1 class="gv-title">{title()}</h1>
 										</div>
 									</div>
 								</header>
@@ -91,12 +95,12 @@ function PrPage() {
 				</Show>
 			}
 		>
-			{(initial) => <PrView initial={initial()} />}
+			{(initial) => <PrView initial={initial()} stored={key} />}
 		</Show>
 	);
 }
 
-function PrView(props: { initial: Snapshot }) {
+function PrView(props: { initial: Snapshot; stored: PrKey }) {
 	// The export's message: a brief one goes after a few seconds, any can be
 	// closed with its button or Escape.
 	const [exporting, setExporting] = createSignal("");
@@ -117,21 +121,11 @@ function PrView(props: { initial: Snapshot }) {
 			navigate({
 				to: "/pr/$owner/$repo/$number",
 				params: { owner: key.owner, repo: key.repo, number: String(number) },
-				// Its frame shows its title from the stack at once.
-				state: {
-					pr: {
-						owner: key.owner,
-						repo: key.repo,
-						number,
-						title:
-							host
-								.snapshot()
-								.pr.stack?.entries.find((entry) => entry.number === number)
-								?.title ?? "",
-					},
-				},
+				// Its frame shows its title from this PR's stack at once (see
+				// store.stackTitle).
 			}),
 		untrack(root.useLoaderData()),
+		props.stored,
 	);
 	onSettled(connect);
 	onSettled(() => {

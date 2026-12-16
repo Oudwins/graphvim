@@ -40,25 +40,33 @@ type statusNode struct {
 	} `json:"mergeCommit"`
 }
 
-// status returns n as a Status, rejecting a missing one and a merge commit
-// that is not an object id.
-func (n *statusNode) status() (Status, error) {
+// status returns n as a Status, and as the inbox's row of the PR (with no
+// ID nor ReviewRequested, which only the inbox's search tells), rejecting a
+// missing one and a merge commit that is not an object id.
+func (n *statusNode) status() (Status, InboxPR, error) {
 	if n == nil {
-		return Status{}, errors.New("GitHub sent no status for the pull request")
+		return Status{}, InboxPR{}, errors.New("GitHub sent no status for the pull request")
 	}
 	p, err := n.pr()
 	if err != nil {
-		return Status{}, err
+		return Status{}, InboxPR{}, err
 	}
-	s := Status{State: n.State, IsDraft: n.IsDraft, MergedAt: n.MergedAt, ClosedAt: n.ClosedAt, Reviewers: p.Reviewers(), CI: CI(p.Checks)}
+	s := p.Status()
+	s.State, s.MergedAt, s.ClosedAt = n.State, n.MergedAt, n.ClosedAt
 	if n.MergeCommit != nil {
 		if err := checkOids(n.MergeCommit.Oid); err != nil {
-			return Status{}, err
+			return Status{}, InboxPR{}, err
 		}
 		s.MergeCommit = &n.MergeCommit.Oid
 	}
+	return s, p, nil
+}
+
+// Status is p's Status as an open PR: the inbox lists only open PRs.
+func (p InboxPR) Status() Status {
+	s := Status{State: "OPEN", IsDraft: p.IsDraft, Reviewers: p.Reviewers(), CI: CI(p.Checks)}
 	s.Merge, s.Blocked = p.Merge(s.CI)
-	return s, nil
+	return s
 }
 
 // Reviewer is a person (Kind "user") or team (Kind "team", Login org/slug,

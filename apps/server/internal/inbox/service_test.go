@@ -27,6 +27,8 @@ func (d fakeDocs) Written(pr paths.PR) (bool, bool, error) {
 // Prefetch prepares nothing (see prefetch_test.go).
 func (fakeDocs) Prefetch(context.Context, paths.PR, string, string) error { return nil }
 
+func (fakeDocs) Observe(paths.PR, github.InboxPR, func() bool) error { return nil }
+
 // fake is a Service over a fake GitHub that answers gh (or err), counting
 // its reads, on a clock the test moves. With gate set, a read waits for it
 // to close and then takes a second.
@@ -787,4 +789,109 @@ func TestCloseRefusedWhileItsReopenIsQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, in, "attention: 1; requested: 2; author:; approved:; snoozed:")
+}
+
+// A PR's page reads the PR with the inbox's fields: the inbox takes that
+// read at once, a closed PR leaving it, and a read of GitHub that started
+// before does not bring the old row back.
+func TestSawTakesAPagesReadOfAPR(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "inbox.json")
+	f := newFake(t, file, closable(mine(1)), closable(theirs(2)), closable(theirs(3)))
+	f.read(t, false)
+
+	// An open PR takes the page's row, keeping what only the search tells.
+	edited := theirs(2)
+	edited.Title = "Retitled on GitHub"
+	f.Saw(key(2), edited, "OPEN")
+	saved, _ := os.ReadFile(savedFile(file))
+	if !strings.Contains(string(saved), "Retitled on GitHub") || !strings.Contains(string(saved), `"PR_2"`) {
+		t.Fatalf("the page's row is not in the read kept on disk: %s", saved)
+	}
+	// A PR the inbox does not list is not added.
+	f.Saw(key(9), theirs(9), "OPEN")
+	in, err := f.Stored()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, in, "attention: 1; requested: 3 2; author:; approved:; snoozed:")
+
+	// A read of GitHub starts and still has #3 open (it read it before the
+	// close); the page then reads #3 closed.
+	f.gate = make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.read(t, true)
+	}()
+	for f.reads.Load() < 2 {
+		time.Sleep(time.Millisecond)
+	}
+	f.Saw(key(3), theirs(3), "CLOSED")
+	if in, err = f.Stored(); err != nil {
+		t.Fatal(err)
+	}
+	want(t, in, "attention: 1; requested: 2; author:; approved:; snoozed:")
+	close(f.gate)
+	<-done
+	if in, err = f.Stored(); err != nil {
+		t.Fatal(err)
+	}
+	want(t, in, "attention: 1; requested: 2; author:; approved:; snoozed:")
+
+	// A read that started after the page's read is GitHub's word again
+	// (#3's record left with it, so it is new).
+	f.gate = nil
+	f.tick(time.Minute)
+	want(t, f.read(t, true), "attention: 1; requested: 3n 2; author:; approved:; snoozed:")
+}
+
+// observing records each read of a PR the inbox gives its page's data, and
+// skipped for one current refuses; before, when set, runs first.
+type observing struct {
+	fakeDocs
+	mu     sync.Mutex
+	got    []string
+	before func(paths.PR)
+}
+
+func (d *observing) Observe(pr paths.PR, row github.InboxPR, current func() bool) error {
+	if d.before != nil {
+		d.before(pr)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !current() {
+		d.got = append(d.got, fmt.Sprintf("%d:skipped", pr.Number))
+		return nil
+	}
+	d.got = append(d.got, fmt.Sprintf("%d:%s", pr.Number, row.Title))
+	return nil
+}
+
+// Each read of GitHub goes to the PRs' pages too, with what Saw took since
+// it started; a PR its page reads again meanwhile is left to that read.
+func TestReadIsObserved(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "inbox.json")
+	docs := &observing{fakeDocs: fakeDocs{}}
+	s := New(t.Context(), file, savedFile(file), configFile(file), func(context.Context) (github.Inbox, error) {
+		return github.Inbox{Viewer: rin, PRs: []github.InboxPR{mine(1), theirs(2), theirs(3)}}, nil
+	}, docs)
+	s.Now = func() time.Time { return t0 }
+	edited := theirs(2)
+	edited.Title = "Seen on its page"
+	s.Saw(key(2), edited, "OPEN")
+	// #3 closes, its page reading it, while the pages take this read.
+	docs.before = func(pr paths.PR) {
+		if pr == key(3) {
+			s.Saw(key(3), theirs(3), "CLOSED")
+		}
+	}
+	out, err := s.Read(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(docs.got); got != "[1:Add retry budget 2:skipped 3:skipped]" {
+		t.Fatalf("observed %s", got)
+	}
+	want(t, out, "attention: 1; requested: 2; author:; approved:; snoozed:")
 }

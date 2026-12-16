@@ -3,42 +3,17 @@ import type { Inbox, InboxPR, PrKey } from "@graphvim/protocol";
 import type { Keymap } from "@graphvim/vim";
 import { createSignal } from "solid-js";
 import * as api from "../api/client.ts";
-import * as docs from "./docs.ts";
+import * as store from "./store.ts";
 
 const VIEW_KEY = "graphvim:inbox";
 const MAX_DELAY = 30_000;
 
-// The newest inbox the daemon gave, kept while the app runs, so coming back
-// from a PR's page shows the list at once while the stream opens again.
-let last: Inbox | undefined;
-// The newest inbox this browser was given, kept across loads, so a new page
-// shows the list at once too until the daemon's comes. Its version is of
-// another page, maybe another daemon run, so it is never compared.
-const LAST_KEY = "graphvim:inbox-last";
-const stored = (() => {
-	try {
-		const inbox: Inbox | null = JSON.parse(
-			localStorage.getItem(LAST_KEY) ?? "null",
-		);
-		return inbox ?? undefined;
-	} catch {
-		return undefined;
-	}
-})();
-// Who follows the inbox: each newer inbox goes to all of them.
-const followers = new Set<(inbox: Inbox) => void>();
-
-// The stream's pushes and the writes' answers arrive in any order: only one
-// at least as new as the last is kept and given to the followers.
+// An inbox from the daemon goes to the store (see store.takeInbox), which
+// tells the followers.
 const take = (next: Inbox) => {
-	if (last && next.version < last.version) return;
-	last = next;
-	try {
-		localStorage.setItem(LAST_KEY, JSON.stringify(next));
-	} catch {}
+	if (!store.takeInbox(next)) return;
 	// An approval the inbox shows is no longer the page's to show.
 	setApproving((keys) => keys.filter((key) => !hasApproval(next, key)));
-	for (const follower of followers) follower(next);
 };
 
 // How long an approval waits for the daemon's inbox to show it once the
@@ -63,8 +38,8 @@ export const approve = (pr: PrKey, sent: Promise<unknown>) => {
 	});
 };
 
-// The inbox's host: the daemon's inbox stream and routes, and the view kept
-// in this browser tab's session, so the cursor, folds and filter are back
+// The inbox's host: the daemon's inbox stream and routes into the store,
+// whose inbox it shows, and the view kept in this browser tab's session, so the cursor, folds and filter are back
 // after a PR's page. `open` is where a PR's page opens; `keys` are the
 // config file's.
 export const createInboxHost = (
@@ -76,7 +51,10 @@ export const createInboxHost = (
 	// per host, so a hidden page lets its stream go and opens a new one when
 	// shown, whose first event is the daemon's inbox then.
 	follow: (on) => {
-		followers.add(on.inbox);
+		const unlisten = store.onInbox(() => {
+			const shown = store.inbox();
+			if (shown) on.inbox(shown);
+		});
 		let source: EventSource | undefined;
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		let delay = 1000;
@@ -112,7 +90,7 @@ export const createInboxHost = (
 		document.addEventListener("visibilitychange", visibility);
 		if (!document.hidden) connect();
 		return () => {
-			followers.delete(on.inbox);
+			unlisten();
 			document.removeEventListener("visibilitychange", visibility);
 			disconnect();
 		};
@@ -123,10 +101,12 @@ export const createInboxHost = (
 	close: async (pr) => take(await api.close(pr.key)),
 	reopen: async (pr) => take(await api.reopen(pr.key)),
 	open,
-	// The document is kept for the page (see docs.ts); a failed or
-	// cancelled warm-up is the page's to find out when opened.
-	warm: (pr, signal) => docs.warm(pr.key, signal),
-	last: () => last ?? stored,
+	// The document is kept in the store for the page; a failed or cancelled
+	// warm-up is the page's to find out when opened.
+	warm: (pr, signal) => {
+		store.ensureDoc(pr.key, signal).catch(() => {});
+	},
+	last: store.inbox,
 	approving,
 	keys,
 	view: {

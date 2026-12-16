@@ -139,6 +139,9 @@ type Snapshot struct {
 	// oldest first.
 	Comments []Comment `json:"comments"`
 	Info     Info      `json:"-"`
+	// Row is the PR as the inbox lists it, from the same read (see
+	// statusNode.status).
+	Row InboxPR `json:"-"`
 }
 
 // Stack is the GitHub stack a PR is in (GitHub's PullRequestStack), null
@@ -468,7 +471,7 @@ func fetchSnapshot(ctx context.Context, pr PR, graphQL func(context.Context, str
 		if err != nil {
 			return snap, err
 		}
-		if info.Status, err = page.Repository.Status.status(); err != nil {
+		if info.Status, snap.Row, err = page.Repository.Status.status(); err != nil {
 			return snap, err
 		}
 		snap.Info = info
@@ -879,9 +882,11 @@ func DiffMayDiffer(head, baseName, baseOid, head2, baseName2, baseOid2 string) b
 	return head != head2 || baseName != baseName2 || baseOid != baseOid2
 }
 
-// Metadata is the PR data a base is built from.
+// Metadata is the PR data a base is built from, and Row the PR as the
+// inbox lists it, from the same read (see statusNode.status).
 type Metadata struct {
 	Info
+	Row         InboxPR
 	BaseRefName string
 	BaseRefOid  string
 	HeadRefOid  string
@@ -925,11 +930,13 @@ func FetchMetadata(ctx context.Context, pr PR) (Metadata, error) {
 	if err != nil {
 		return Metadata{}, err
 	}
-	if info.Status, err = res.Repository.Status.status(); err != nil {
+	var row InboxPR
+	if info.Status, row, err = res.Repository.Status.status(); err != nil {
 		return Metadata{}, err
 	}
 	return Metadata{
 		Info:        info,
+		Row:         row,
 		BaseRefName: p.BaseRefName, BaseRefOid: p.BaseRefOid, HeadRefOid: p.HeadRefOid,
 		Additions: p.Additions, Deletions: p.Deletions,
 	}, nil

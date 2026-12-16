@@ -6,6 +6,7 @@ import {
 	RouterProvider,
 } from "@tanstack/solid-router";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import * as store from "../host/store.ts";
 import { routeTree } from "../routeTree.gen";
 
 // A PR of a renamed repository: its key is the name it was first opened
@@ -64,7 +65,7 @@ const api = vi.hoisted(() => ({
 	close: vi.fn(async () => answer),
 	reopen: vi.fn(async () => answer),
 	// A daemon that never answers the document: the PR's frame shows anyway.
-	doc: vi.fn(() => new Promise(() => {})),
+	doc: vi.fn((_pr: unknown, _signal?: AbortSignal) => new Promise(() => {})),
 	warm: vi.fn(async () => {}),
 }));
 // The chat has its own stream and tests (packages/chat, host/chat.ts).
@@ -115,6 +116,7 @@ beforeAll(() => {
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
+	store.clear();
 	dispose?.();
 	document.body.innerHTML = "";
 	sessionStorage.clear();
@@ -161,10 +163,10 @@ it("shows the daemon's inbox and opens a PR by its key in the same tab, with the
 	expect(root.querySelector("[data-pr-frame]")?.textContent).toContain(
 		"Acme/api#12",
 	);
-	expect(api.doc).toHaveBeenCalledWith({
+	expect(api.doc.mock.calls.at(-1)?.[0]).toEqual({
 		owner: "acme",
 		repo: "old-api",
-		number: "12",
+		number: 12,
 	});
 });
 
@@ -177,7 +179,7 @@ it("snoozes and wakes a PR under its key, and keeps the view in the session", as
 	expect(api.wake).toHaveBeenCalledWith(renamed.key);
 	await host.refresh();
 	expect(api.inbox).toHaveBeenLastCalledWith(true);
-	expect(createInboxHost(() => {}).last()).toBe(answer);
+	expect(createInboxHost(() => {}).last()).toEqual(answer);
 	host.view.set({
 		cursor: "sec:author",
 		folds: { snoozed: false },

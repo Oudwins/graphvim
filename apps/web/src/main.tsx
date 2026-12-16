@@ -1,4 +1,3 @@
-import type { InboxPR } from "@graphvim/protocol";
 import { render } from "@solidjs/web";
 import { createRouter, RouterProvider } from "@tanstack/solid-router";
 import { liveEngines } from "./host/engines.ts";
@@ -16,12 +15,6 @@ const router = createRouter({ routeTree });
 declare module "@tanstack/solid-router" {
 	interface Register {
 		router: typeof router;
-	}
-	// What is known of the PR a page was opened for (its inbox row, or its
-	// entry in the stack of the PR before), for its frame until the document
-	// is in.
-	interface HistoryState {
-		pr?: Pick<InboxPR, "owner" | "repo" | "number" | "title">;
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -46,11 +47,13 @@ var (
 	ErrNoRead = errors.New("GitHub not read yet")
 )
 
-// Docs tells the review doc state of a PR and prepares a PR ahead of its
-// page (see prefetcher). prs.Stores satisfies it.
+// Docs tells the review doc state of a PR, prepares a PR ahead of its page
+// (see prefetcher), and takes each read of GitHub's of a PR into its page's
+// stored data (Observe). prs.Stores satisfies it.
 type Docs interface {
 	Written(pr paths.PR) (written, stale bool, err error)
 	Prefetch(ctx context.Context, pr paths.PR, head, baseRefName string) error
+	Observe(pr paths.PR, row github.InboxPR, current func() bool) error
 }
 
 // Service keeps the last read of GitHub and the inbox's store, and composes
@@ -92,6 +95,9 @@ type Service struct {
 	// reopening holds the reopens queued, for a refusal to tell what the PR
 	// is on GitHub.
 	reopening map[paths.PR]reopening
+	// seen holds the reads of single PRs Saw took, until a read of GitHub
+	// that started after them.
+	seen map[paths.PR]seen
 	// refused are the last maxRefused closes and reopens GitHub refused.
 	refused []Refusal
 	// version grows at every change to what the inbox shows (see publish);
@@ -167,7 +173,7 @@ type reopening struct {
 // background, and the preparing of the PRs of each good read (see prefetcher),
 // end with ctx.
 func New(ctx context.Context, file, saved, config string, fetch func(context.Context) (github.Inbox, error), docs Docs) *Service {
-	s := &Service{file: file, saved: saved, config: config, fetch: fetch, docs: docs, Now: time.Now, ctx: ctx, closed: map[paths.PR]closedPR{}, reopening: map[paths.PR]reopening{},
+	s := &Service{file: file, saved: saved, config: config, fetch: fetch, docs: docs, Now: time.Now, ctx: ctx, closed: map[paths.PR]closedPR{}, reopening: map[paths.PR]reopening{}, seen: map[paths.PR]seen{},
 		// From the clock, so that an inbox from a daemon started later is later.
 		version: time.Now().UnixMicro(), subs: map[chan struct{}]struct{}{}}
 	s.prefetch = &prefetcher{ctx: ctx, docs: docs, parallel: PrefetchParallel, running: map[paths.PR]bool{}}
@@ -400,6 +406,7 @@ func (s *Service) read(ctx context.Context, asked time.Time) (served, error) {
 		defer s.mu.Unlock()
 		return s.snap(), nil
 	}
+	started := s.Now()
 	s.mu.Unlock()
 	fetchCtx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
@@ -420,6 +427,27 @@ func (s *Service) read(ctx context.Context, asked time.Time) (served, error) {
 		}
 		return s.snap(), nil
 	}
+	// A PR read on its own meanwhile may be newer than this read has it.
+	s.withSeen(&res, started)
+	s.mu.Unlock()
+	// A PR's page shows this read too, before the inbox does, so a page
+	// opened from the new inbox never shows an older read.
+	for _, p := range res.PRs {
+		pr := paths.NewPR(p.Owner, p.Repo, p.Number)
+		// Not over a read Saw took since this one started: it is newer.
+		current := func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			v, ok := s.seen[pr]
+			return !ok || v.at.Before(started)
+		}
+		if err := s.docs.Observe(pr, p, current); err != nil {
+			log.Printf("inbox: %s/%s#%d: %v", p.Owner, p.Repo, p.Number, err)
+		}
+	}
+	s.mu.Lock()
+	// And one Saw took while the pages took this read.
+	s.withSeen(&res, started)
 	s.last, s.lastAt, s.failure = &res, now, ""
 	s.publish()
 	sv := s.snap()
@@ -807,6 +835,66 @@ func (s *Service) Refused(pr paths.PR, id, kind, message string) {
 		s.refused = s.refused[len(s.refused)-maxRefused:]
 	}
 	s.publish()
+}
+
+// seen is a read of one PR from GitHub, as the inbox lists it, at at; open
+// is false for a PR closed or merged.
+type seen struct {
+	row  github.InboxPR
+	open bool
+	at   time.Time
+}
+
+// Saw takes a read of pr from GitHub outside the inbox's own (its page's,
+// see prs.Stores.Saw), whose state is OPEN, CLOSED or MERGED, into the last
+// read: a PR no longer open leaves it, an open one it lists takes the new
+// row. A PR the last read does not list is not added, as only the inbox's
+// search tells which PRs it lists. A read of GitHub that started before
+// gets it too when it ends.
+func (s *Service) Saw(pr paths.PR, row github.InboxPR, state string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := seen{row: row, open: state == "OPEN", at: s.Now()}
+	s.seen[pr] = v
+	if s.last == nil {
+		return
+	}
+	if next, changed := v.apply(pr, s.last.PRs); changed {
+		s.replace(func([]github.InboxPR) []github.InboxPR { return next })
+	}
+}
+
+// withSeen applies to res, a read of GitHub that started at started, each
+// read Saw took since, and forgets those from before. The caller holds s.mu.
+func (s *Service) withSeen(res *github.Inbox, started time.Time) {
+	for pr, v := range s.seen {
+		if v.at.Before(started) {
+			delete(s.seen, pr)
+			continue
+		}
+		res.PRs, _ = v.apply(pr, res.PRs)
+	}
+}
+
+// apply returns prs with v's read of pr in it, and whether that changed
+// them. The row keeps the ID and ReviewRequested of the one it replaces,
+// which only the inbox's search tells.
+func (v seen) apply(pr paths.PR, prs []github.InboxPR) ([]github.InboxPR, bool) {
+	i := slices.IndexFunc(prs, func(p github.InboxPR) bool { return paths.NewPR(p.Owner, p.Repo, p.Number) == pr })
+	if i < 0 {
+		return prs, false
+	}
+	if !v.open {
+		return slices.Delete(slices.Clone(prs), i, i+1), true
+	}
+	row := v.row
+	row.ID, row.ReviewRequested = prs[i].ID, prs[i].ReviewRequested
+	if reflect.DeepEqual(row, prs[i]) {
+		return prs, false
+	}
+	out := slices.Clone(prs)
+	out[i] = row
+	return out, true
 }
 
 // replace makes the last read one with edit's PRs, kept on disk too. The
