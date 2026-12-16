@@ -58,6 +58,9 @@ type Stores struct {
 	// AnnounceCheckout, when set, is told every change to a PR's checkout
 	// status (see Checkout), in order; it must not block.
 	AnnounceCheckout func(pr paths.PR, c Checkout)
+	// Saw, when set, is given every read of a PR from GitHub, as the inbox
+	// lists it, and its state (OPEN, CLOSED or MERGED); it must not block.
+	Saw func(pr paths.PR, row github.InboxPR, state string)
 
 	mu   sync.Mutex
 	open map[paths.PR]*entry
@@ -379,7 +382,7 @@ func (s *Stores) ensureBase(ctx context.Context, pr paths.PR) error {
 		if prev.Pr.Status.State != "" {
 			return nil
 		}
-		meta, err := s.GitHub.Metadata(ctx, pr)
+		meta, err := s.metadata(ctx, pr)
 		if err != nil {
 			return err
 		}
@@ -432,6 +435,42 @@ func (s *Stores) prefetch(ctx context.Context, pr paths.PR, head, baseRefName st
 	return err
 }
 
+// Observe brings the stored base's title and status to row, the inbox's
+// read of the PR from GitHub, when they differ, announced like an unchanged
+// diff; so a PR's page and the inbox show the same read of it, whichever
+// read it last. A PR with no base is left alone, as is one being prepared,
+// which reads GitHub itself, and one current says has a newer read: current
+// runs under the PR's prepare lock, which a newer read's save waits for.
+func (s *Stores) Observe(pr paths.PR, row github.InboxPR, current func() bool) error {
+	if !s.Has(pr) {
+		return nil
+	}
+	e, release, err := s.acquire(pr)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if !e.prepare.TryLock() {
+		return nil
+	}
+	defer e.prepare.Unlock()
+	if !current() {
+		return nil
+	}
+	prev, err := e.store.Base()
+	if err != nil {
+		return nil
+	}
+	status := row.Status()
+	if prev.Pr.Title == row.Title && reflect.DeepEqual(prev.Pr.Status, status) {
+		return nil
+	}
+	prev.Pr.Title, prev.Pr.Status = row.Title, status
+	e.events.Lock()
+	defer e.events.Unlock()
+	return s.save(e, pr, prev, DiffUnchanged)
+}
+
 // prepareFromGitHub keeps repoDir in the base, with no merge base: the
 // checkout did not have this head, and Refresh tries it again.
 func (s *Stores) prepareFromGitHub(ctx context.Context, e *entry, pr paths.PR, repoDir string) (doc.Base, Diff, error) {
@@ -458,7 +497,7 @@ const attempts = 3
 // changed in between, so a diff hash is never stored with another head's
 // hunks.
 func (s *Stores) consistent(ctx context.Context, pr paths.PR, build func(github.Metadata) (doc.Base, bool, error)) (doc.Base, error) {
-	meta, err := s.GitHub.Metadata(ctx, pr)
+	meta, err := s.metadata(ctx, pr)
 	if err != nil {
 		return doc.Base{}, fmt.Errorf("read PR: %w", err)
 	}
@@ -467,7 +506,7 @@ func (s *Stores) consistent(ctx context.Context, pr paths.PR, build func(github.
 		if err != nil || !fetched {
 			return base, err
 		}
-		now, err := s.GitHub.Metadata(ctx, pr)
+		now, err := s.metadata(ctx, pr)
 		if err != nil {
 			return doc.Base{}, fmt.Errorf("read PR: %w", err)
 		}
@@ -478,6 +517,21 @@ func (s *Stores) consistent(ctx context.Context, pr paths.PR, build func(github.
 			return doc.Base{}, fmt.Errorf("the PR kept moving while it was read (now head %s on %s at %s)", now.HeadRefOid, now.BaseRefName, now.BaseRefOid)
 		}
 		meta = now
+	}
+}
+
+// metadata reads the PR's metadata from GitHub, and gives the read to Saw.
+func (s *Stores) metadata(ctx context.Context, pr paths.PR) (github.Metadata, error) {
+	meta, err := s.GitHub.Metadata(ctx, pr)
+	if err == nil {
+		s.saw(pr, meta.Row, meta.Status.State)
+	}
+	return meta, err
+}
+
+func (s *Stores) saw(pr paths.PR, row github.InboxPR, state string) {
+	if s.Saw != nil && row.Number != 0 {
+		s.Saw(pr, row, state)
 	}
 }
 
@@ -504,6 +558,7 @@ const checkoutRetry = 5 * time.Minute
 // worktree to a new head and builds the base through the checkout if this
 // could not.
 func (s *Stores) Refresh(ctx context.Context, pr paths.PR, live github.Snapshot) (diff Diff, ok bool, err error) {
+	s.saw(pr, live.Row, live.Info.Status.State)
 	diff, ok, err = s.refresh(ctx, pr, live)
 	// A page follows a refreshed PR.
 	if ok {

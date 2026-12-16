@@ -321,3 +321,75 @@ func TestPrepareFetchesFromRenamedRepositoryRemote(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Every read of the PR from GitHub, the prepare's and the page's, goes to
+// Saw with the PR's state.
+func TestSaw(t *testing.T) {
+	f := prstest.NewFixture(t)
+	f.GitHub.Meta.Row = github.InboxPR{Number: prstest.PR.Number, Title: "prepared"}
+	f.GitHub.Meta.Status.State = "OPEN"
+	s := prs.New(t.TempDir(), f.GitHub.Reader())
+	var saw []string
+	s.Saw = func(pr paths.PR, row github.InboxPR, state string) {
+		if pr != prstest.PR {
+			t.Errorf("saw %v", pr)
+		}
+		saw = append(saw, row.Title+":"+state)
+	}
+	ctx := context.Background()
+	if _, _, err := s.Prepare(ctx, prstest.PR, f.Repo.Dir); err != nil {
+		t.Fatal(err)
+	}
+	l := live(f.Head, "main", f.Base)
+	l.Row = github.InboxPR{Number: prstest.PR.Number, Title: "page"}
+	l.Info.Status.State = "CLOSED"
+	if _, _, err := s.Refresh(ctx, prstest.PR, l); err != nil {
+		t.Fatal(err)
+	}
+	// A read with no row (a fake's, or a base's own metadata) is not one.
+	if _, _, err := s.Refresh(ctx, prstest.PR, live(f.Head, "main", f.Base)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(saw, ",") != "prepared:OPEN,prepared:OPEN,page:CLOSED" {
+		t.Fatalf("saw %v", saw)
+	}
+}
+
+// The inbox's read of a PR brings the stored base's title and status to it,
+// announced like an unchanged diff; the same read again changes nothing.
+func TestObserve(t *testing.T) {
+	f := prstest.NewFixture(t)
+	s := prs.New(t.TempDir(), f.GitHub.Reader())
+	row := github.InboxPR{Number: prstest.PR.Number, Title: "Read by the inbox", Checks: "SUCCESS"}
+	current := func() bool { return true }
+	if err := s.Observe(prstest.PR, row, current); err != nil || s.Has(prstest.PR) {
+		t.Fatalf("no base: err %v, has %v", err, s.Has(prstest.PR))
+	}
+	ctx := context.Background()
+	if _, _, err := s.Prepare(ctx, prstest.PR, f.Repo.Dir); err != nil {
+		t.Fatal(err)
+	}
+	var announced []string
+	s.Announce = func(_ paths.PR, snap doc.Snapshot, diff prs.Diff, err error) {
+		announced = append(announced, diff+":"+snap.Pr.Title+":"+snap.Pr.Status.CI)
+	}
+	// A newer read of the PR is not overwritten.
+	stale := row
+	stale.Title = "Older than the page's read"
+	if err := s.Observe(prstest.PR, stale, func() bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.Observe(prstest.PR, row, current); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, _ := s.TestStore(t, prstest.PR)
+	b, _ := store.Base()
+	if b.Pr.Title != "Read by the inbox" || b.Pr.Status.State != "OPEN" || b.Pr.Status.CI != github.CIPassed || b.Pr.HeadOid != f.Head {
+		t.Fatalf("base = %+v", b.Pr)
+	}
+	if strings.Join(announced, ",") != "unchanged:Read by the inbox:passed" {
+		t.Fatalf("announced %v", announced)
+	}
+}

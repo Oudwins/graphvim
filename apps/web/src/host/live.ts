@@ -1,4 +1,4 @@
-import type { Checkout, Live, Outbox, Snapshot } from "@graphvim/protocol";
+import type { Outbox, Snapshot } from "@graphvim/protocol";
 import type { ConnectionState, Host } from "@graphvim/review";
 import { createSignal } from "solid-js";
 import * as api from "../api/client.ts";
@@ -8,15 +8,17 @@ import { liveEngines } from "./engines.ts";
 import { connectEvents } from "./events.ts";
 import { approve } from "./inbox.ts";
 import { imageMarkdown } from "./markdown.ts";
-import { applyDoc, keepSame } from "./snapshot.ts";
+import { keepSame } from "./snapshot.ts";
 import { createPrStorage } from "./storage.ts";
+import * as store from "./store.ts";
 
 // The view state the document comes with is the storage's (see
 // createPrStorage), which keeps it current; the snapshot holds the rest.
 const withoutView = ({ view: _, ...snapshot }: Snapshot) => snapshot;
 
-// The host for one PR against the daemon: the snapshot fetched by the route,
-// kept current by the events stream. Every route is built from the PR's key,
+// The host for one PR against the daemon: the PR's detail and meta in the
+// store (see store.ts), which the document fetched by the route started and
+// the events stream keeps current. Every route is built from the PR's key,
 // the coordinates the daemon stores it under, not from GitHub's spelling,
 // which differs from it once the repository was renamed or transferred. The stream does not replay what was
 // written before it opened, so every open refetches the document, and the
@@ -29,19 +31,25 @@ export function createLiveHost(
 	home: () => void,
 	openPr: (number: number) => void,
 	config?: Config,
+	// Where the store keeps the PR: the key the route read it under.
+	stored = initial.pr.key,
 ) {
 	const pr = initial.pr.key;
-	const [snapshot, setSnapshot] = createSignal(withoutView(initial));
-	const [live, setLive] = createSignal<Live>();
-	const [checkout, setCheckout] = createSignal<Checkout>();
-	// The PR's outbox, from the stream and from each write's answer: the
-	// newest by seq, whichever way it came.
-	const [outbox, setOutbox] = createSignal<Outbox>();
-	const keepOutbox = (next: Outbox) => {
-		setOutbox((current) =>
-			current && current.seq > next.seq ? current : next,
-		);
+	store.seedDoc(stored, initial);
+	// The store's document, without its view, the same object while the
+	// store's is, so views keep their elements; the last one once the store
+	// let it go, which it does not while the page holds it.
+	let kept: Snapshot | undefined;
+	let last = withoutView(initial);
+	const snapshot = () => {
+		const next = store.doc(stored);
+		if (next && next !== kept) {
+			kept = next;
+			last = keepSame(last, withoutView(next));
+		}
+		return last;
 	};
+	const keepOutbox = (next: Outbox) => store.takeOutbox(stored, next);
 	const [connection, setConnection] =
 		createSignal<ConnectionState>("connecting");
 	const failures = new Set<Parameters<NonNullable<Host["onFailure"]>>[0]>();
@@ -50,10 +58,10 @@ export function createLiveHost(
 		[...failures].map((listener) => listener(message));
 	const view = createPrStorage(initial, fail);
 
-	// Counts every change to the document: a refetch, a `doc` event, the
-	// close. A fetched document is applied only if nothing came after the
-	// request for it, so an older answer never replaces a newer state.
-	let changes = 0;
+	// Counts this page's refetches and its close, so only the answer to its
+	// last refetch while open moves the page; the store keeps a document
+	// only if nothing came after the request for it (see store.readDoc).
+	let asked = 0;
 	let fetching = false;
 	// Whether a stream is open, so a fetched document makes the page live.
 	let open = false;
@@ -72,20 +80,20 @@ export function createLiveHost(
 	let disconnect: (() => void) | undefined;
 	const refetch = () => {
 		stopRetry();
-		const at = ++changes;
+		const at = ++asked;
 		fetching = true;
-		api.doc(pr).then(
-			(next) => {
-				if (at !== changes) return;
+		store.readDoc(stored).then(
+			(kept) => {
+				if (at !== asked || !kept) return;
 				fetching = false;
 				failed = 0;
 				for (const take of withdraw.splice(0)) take?.();
-				setSnapshot((current) => keepSame(current, withoutView(next)));
-				view.follow(next);
+				const next = store.doc(stored);
+				if (next) view.follow(next);
 				if (open) setConnection("live");
 			},
 			(err: Error) => {
-				if (at !== changes) return;
+				if (at !== asked) return;
 				fetching = false;
 				// The document route builds a PR the daemon has no files for, so
 				// a 404 means GitHub says the pull request or its repository does
@@ -111,13 +119,12 @@ export function createLiveHost(
 
 	const connect = () => {
 		const close = connectEvents(api.eventsUrl(pr), {
-			snapshot: (next) => setLive(next),
+			snapshot: (next) => store.setLive(stored, next),
 			outbox: keepOutbox,
 			doc: (event) => {
-				changes++;
 				// A doc event never brings another generation: a PR built again
 				// from nothing is a base event, and the document refetched.
-				setSnapshot((current) => applyDoc(current, event));
+				store.applyDocEvent(stored, event);
 				// The refetch in flight was asked before this event and is now
 				// dropped; asked again, it still brings the files and hunks it
 				// was for, with this event in them.
@@ -126,7 +133,7 @@ export function createLiveHost(
 			base: refetch,
 			view: view.receive,
 			failure: fail,
-			checkout: setCheckout,
+			checkout: (next) => store.setCheckout(stored, next),
 			connection: (state) => {
 				open = false;
 				stopRetry();
@@ -143,21 +150,25 @@ export function createLiveHost(
 			closed: refetch,
 		});
 		const unlisten = view.listen();
+		const release = store.hold(stored);
 		disconnect = () => {
 			disconnect = undefined;
-			changes++;
+			asked++;
+			fetching = false;
 			stopRetry();
 			close();
 			unlisten();
+			store.leaveView(stored, view.current());
+			release();
 		};
 		return disconnect;
 	};
 
 	const host: Host = {
 		snapshot,
-		live,
-		checkout,
-		outbox,
+		live: () => store.live(stored),
+		checkout: () => store.checkout(stored),
+		outbox: () => store.outbox(stored),
 		connection,
 		engines: liveEngines(),
 		storage: view.storage,

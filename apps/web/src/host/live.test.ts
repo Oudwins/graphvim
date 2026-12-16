@@ -54,6 +54,7 @@ vi.mock("./engines.ts", () => ({ liveEngines: () => ({}) }));
 vi.mock("../export/download.ts", () => ({ exportReview: () => {} }));
 
 const { createLiveHost } = await import("./live.ts");
+const store = await import("./store.ts");
 const { ApiError } = await import("../api/client.ts");
 
 const titled = (title: string) => ({
@@ -93,6 +94,7 @@ const setup = () => {
 
 afterEach(() => {
 	for (const close of opened.splice(0)) close();
+	store.clear();
 	requests.length = 0;
 	asked.length = 0;
 	views.length = 0;
@@ -230,17 +232,18 @@ describe("the live host's refetch", () => {
 		expect(requests).toHaveLength(0);
 	});
 
-	it("writes nothing once closed", async () => {
-		const { title, close, failures } = setup();
+	it("reports nothing once closed, the store keeping the last answer", async () => {
+		const { host, title, close, failures } = setup();
 		handlers.base({ diff: "new" });
 		handlers.base({ diff: "new" });
 		close();
 		expect(closed).toHaveBeenCalled();
-		requests[0]?.resolve(titled("late"));
+		requests[0]?.resolve(titled("dropped: asked before the second"));
 		requests[1]?.reject(new Error("late failure"));
 		await settle();
 		expect(title()).toBe(snapshot.pr.title);
 		expect(failures).toEqual([]);
+		expect(host.connection()).toBe("connecting");
 	});
 });
 

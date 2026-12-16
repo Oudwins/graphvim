@@ -7,6 +7,7 @@ import {
 	RouterProvider,
 } from "@tanstack/solid-router";
 import { afterEach, expect, it, vi } from "vitest";
+import * as store from "../host/store.ts";
 import { routeTree } from "../routeTree.gen";
 import { snapshot } from "./fixtures.ts";
 
@@ -68,6 +69,7 @@ vi.mock("@graphvim/review", () => ({
 		receive: () => {},
 		follow: () => {},
 		flush: () => {},
+		current: () => ({ generation: "g1", rev: 0 }),
 	}),
 	REVIEW_BINDINGS: [],
 	Review: (props: { host: Host }) => (
@@ -83,6 +85,7 @@ vi.mock("@graphvim/review", () => ({
 let dispose: (() => void) | undefined;
 afterEach(() => {
 	dispose?.();
+	store.clear();
 	document.body.innerHTML = "";
 	pending.length = 0;
 });
@@ -98,13 +101,21 @@ const mount = (path: string) => {
 	return { router, root };
 };
 
-it("paints the PR's frame from its inbox row before the document answers", async () => {
+it("paints the PR's frame from its inbox row in the store before the document answers", async () => {
+	store.takeInbox({
+		version: 1,
+		viewer: { login: "rin" },
+		groups: [{ id: "attention", name: "Needs your attention", prs: [row] }],
+		snoozed: [],
+		fetchedAt: "2026-12-03T12:00:00Z",
+		truncated: false,
+		revalidating: false,
+	});
 	const { router, root } = mount("/");
 	const start = performance.now();
 	await router.navigate({
 		to: "/pr/$owner/$repo/$number",
 		params: { owner: "acme", repo: "old-api", number: "12" },
-		state: { pr: row },
 	});
 	await vi.waitFor(() =>
 		expect(root.querySelector("[data-pr-frame]")).not.toBeNull(),

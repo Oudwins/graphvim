@@ -12,7 +12,7 @@ export const Route = createFileRoute("/")({ component: Home });
 const root = getRouteApi("__root__");
 
 // The inbox of the viewer's open PRs. A PR opens on its own page, addressed
-// by its key, in this tab, with its row for the page's frame.
+// by its key, in this tab; its frame shows what the store knows of it.
 function Home() {
 	const navigate = useNavigate();
 	document.title = "graphvim";
@@ -25,7 +25,6 @@ function Home() {
 					repo: pr.key.repo,
 					number: String(pr.key.number),
 				},
-				state: { pr },
 			}),
 		untrack(root.useLoaderData()).keys,
 	);

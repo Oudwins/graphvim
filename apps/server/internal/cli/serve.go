@@ -59,6 +59,8 @@ func setupServe(fs *flag.FlagSet) func(*app, []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		in := inbox.New(ctx, paths.Inbox(root), paths.InboxRead(root), paths.Config(), github.FetchInbox, stores)
+		// A PR's page and the inbox show one read of the PR.
+		stores.Saw = in.Saw
 		ob, err := outbox.Open(ctx, paths.Outbox(root))
 		if err != nil {
 			return err

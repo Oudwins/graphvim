@@ -60,6 +60,7 @@ const isEmpty = (patch: Patch) =>
 // going away. `follow` is given each document the page loads: one of another
 // generation brings the view of that generation, and what was written for
 // the old one is dropped, since it names the old generation's hunks.
+// `current` is the view shown.
 export function createViewStorage(
 	initial: Pick<Snapshot, "pr" | "view">,
 	send: SendView,
@@ -162,7 +163,15 @@ export function createViewStorage(
 		recompute();
 	};
 
-	return { storage, receive, follow, flush };
+	// The view shown, under the newest rev received: what the page leaves
+	// for its next visit, which the daemon's newer view replaces.
+	const current = (): View => ({
+		...state,
+		generation: base.generation,
+		rev: base.rev,
+	});
+
+	return { storage, receive, follow, flush, current };
 }
 
 // View state that lives as long as the page: an exported file's, or one

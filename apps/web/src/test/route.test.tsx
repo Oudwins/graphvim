@@ -7,6 +7,7 @@ import {
 } from "@tanstack/solid-router";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ExportStatus } from "../export/download.ts";
+import * as store from "../host/store.ts";
 import { routeTree } from "../routeTree.gen";
 import { snapshot } from "./fixtures.ts";
 
@@ -36,8 +37,15 @@ vi.mock("../api/client.ts", () => ({
 		};
 	},
 }));
-// No stream opens, so whatever the page shows came from the route's loader.
-vi.mock("../host/events.ts", () => ({ connectEvents: () => () => {} }));
+// A stream opens only when the test says, so whatever the page shows until
+// then came from the route.
+let opened = () => {};
+vi.mock("../host/events.ts", () => ({
+	connectEvents: (_url: string, on: { opened(): void }) => {
+		opened = on.opened;
+		return () => {};
+	},
+}));
 // The inbox's stream, between the visits, sends nothing.
 vi.stubGlobal(
 	"EventSource",
@@ -60,6 +68,7 @@ vi.mock("@graphvim/review", () => ({
 		receive: () => {},
 		follow: () => {},
 		flush: () => {},
+		current: () => ({ generation: "g1", rev: 0 }),
 	}),
 	REVIEW_BINDINGS: [],
 	Review: (props: { host: Host }) => (
@@ -73,11 +82,14 @@ vi.mock("@graphvim/review", () => ({
 }));
 
 let dispose: (() => void) | undefined;
-afterEach(() => dispose?.());
+afterEach(() => {
+	dispose?.();
+	store.clear();
+});
 
 const title = () => document.querySelector("[data-testid=title]")?.textContent;
 
-it("builds the page from the document as it is at each visit, not from an earlier visit's", async () => {
+it("shows the document the store keeps at once on a visit again, and the daemon's once its stream opens", async () => {
 	const router = createRouter({
 		routeTree,
 		history: createMemoryHistory({ initialEntries: ["/pr/o/r/7"] }),
@@ -93,6 +105,9 @@ it("builds the page from the document as it is at each visit, not from an earlie
 		to: "/pr/$owner/$repo/$number",
 		params: { owner: "o", repo: "r", number: "7" },
 	});
+	await vi.waitFor(() => expect(title()).toBe("v1"));
+	expect(version).toBe(1);
+	opened();
 	await vi.waitFor(() => expect(title()).toBe("v2"));
 
 	// Following a link to the page being shown reloads nothing whose result
