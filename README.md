@@ -258,12 +258,12 @@ On a PR's page, test files start folded: `foo.test.ts`, `foo_test.go`, `test_foo
 
 ## Inbox sections
 
-The config file's `inbox` setting chooses the repositories the inbox lists and its sections. This one lists three sections, of the repositories of `acme` and of `oudwins/graphvim`:
+The config file's `inbox` setting chooses the repositories the inbox lists and its sections. This one lists three sections, of the repositories of `acme` but `acme/legacy`, and of `oudwins/graphvim`:
 
 ```json
 {
   "inbox": {
-    "repos": ["acme/*", "oudwins/graphvim"],
+    "repos": ["acme/*", "!acme/legacy", "oudwins/graphvim"],
     "sections": [
       { "id": "attention", "name": "Needs your attention", "author": ["me"], "reviewers": ["none", "approved", "changes_requested", "commented"] },
       { "id": "review", "name": "To review", "description": "Asked of you, and not reviewed since.", "author": ["others"], "myReview": ["requested"] },
@@ -273,7 +273,7 @@ The config file's `inbox` setting chooses the repositories the inbox lists and i
 }
 ```
 
-- `repos` lists `owner/repo` and `owner/*`, in any letter case. A PR of any other repository is in no section, snoozed or not. Left out: every repository.
+- `repos` lists `owner/repo` and `owner/*`, in any letter case; one with a leading `!` leaves those repositories out, whatever the order. A PR of a repository left out, or of none listed, is in no section, snoozed or not. With only `!` entries, every other repository is listed. Left out: every repository.
 - `sections` is the sections in order. A PR is in the first one it matches, and is not listed when it matches none: above, PRs you approved. Left out: the four sections above. Snoozed always comes last.
 - A section has an `id` (lower-case letters, digits and dashes, not `snoozed`), a `name`, an optional `description` (shown by `K` and the help), and up to four conditions. A PR matches when every condition the section has holds, each by any one of its values. A section with no conditions takes every PR left.
   - `author`: `me` (you wrote the PR) or `others`.
