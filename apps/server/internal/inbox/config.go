@@ -273,9 +273,12 @@ func repoMatches(pattern, owner, repo string) bool {
 
 // myReview is where the viewer's review of p stands: requested when a review
 // is asked of them, directly or through a team; else their standing review,
-// or ReviewNone.
+// or ReviewNone. The search's ReviewRequested counts only while p still has a
+// team request: it lags behind a review, and a page read keeps it.
 func myReview(p github.InboxPR, viewer string) string {
-	if p.ReviewRequested || slices.ContainsFunc(p.Requests, func(r github.ReviewRequest) bool { return !r.Team && r.Login == viewer }) {
+	if slices.ContainsFunc(p.Requests, func(r github.ReviewRequest) bool {
+		return r.Team && p.ReviewRequested || !r.Team && r.Login == viewer
+	}) {
 		return github.ReviewRequested
 	}
 	if s := p.Standing(viewer); s != "" {
