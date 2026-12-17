@@ -52,7 +52,15 @@
 	scroll-margin: 32px 0 48px;
 }
 
-/* The cursor, as in the review surface: an accent bar on a tinted row. */
+.gv-inbox .ln:is(.head, .pr, .stack) {
+	border-radius: 6px;
+}
+
+.gv-inbox .ln.pr:not([data-cursor], [data-visual]):hover {
+	background: var(--gv-bg-raised);
+}
+
+/* The cursor spans the buffer, including the line number. */
 .gv-inbox .ln[data-cursor] {
 	box-shadow:
 		inset 2px 0 var(--gv-accent),
@@ -78,6 +86,16 @@
 /* A long repository name gives way; the number stays. */
 .gv-inbox .ln .rf {
 	display: flex;
+	color: light-dark(#505050, #bdbdbd);
+}
+
+.gv-inbox .ln[data-cursor] .rf {
+	color: var(--gv-fg);
+}
+
+.gv-inbox .rf .rp,
+.gv-inbox .pr .au {
+	color: var(--gv-secondary);
 }
 
 .gv-inbox .rf .rp {
@@ -105,6 +123,15 @@
 .gv-inbox .ln.blank,
 .gv-inbox .ln.legend {
 	grid-template-columns: 4ch 2ch minmax(0, 1fr);
+}
+
+.gv-inbox .ln.head {
+	background: var(--gv-bg-raised);
+	color: var(--gv-muted);
+}
+
+.gv-inbox :where(.head:not(.closed)) .h > span {
+	color: var(--gv-fg);
 }
 
 .gv-inbox .ln.head .h {
@@ -186,11 +213,6 @@
 	color: var(--gv-accent);
 }
 
-.gv-inbox .ln.closed {
-	color: var(--gv-muted);
-	background: color-mix(in srgb, var(--gv-border) 35%, transparent);
-}
-
 .gv-inbox .ln.note > span:last-child {
 	color: var(--gv-muted);
 }
@@ -255,7 +277,7 @@
 .gv-inbox .tag.woke {
 	flex: none;
 	padding: 0 5px;
-	border-radius: 3px;
+	border-radius: 8px;
 	background: color-mix(in srgb, var(--gv-pending) 20%, transparent);
 	/* The theme's amber misses 4.5:1 on this tint in the light theme. */
 	color: light-dark(#744e00, var(--gv-pending));
@@ -447,10 +469,14 @@
 	color: var(--gv-muted);
 }
 
-.gv-inbox-wild .opt.is-active,
+.gv-inbox-wild .opt.is-active {
+	border-radius: 6px;
+	background: var(--gv-highlight);
+	color: var(--gv-fg);
+}
+
 .gv-inbox-wild .opt.is-active .at {
-	background: var(--gv-accent);
-	color: var(--gv-bg);
+	color: var(--gv-accent);
 }
 
 .gv-inbox-wild .hint {

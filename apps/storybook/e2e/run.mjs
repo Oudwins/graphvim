@@ -159,6 +159,34 @@ check("the cursor row is marked and the gutter counts from it", async () => {
 });
 
 check(
+	"the cursor highlights a nested comment across the whole row",
+	async () => {
+		await diffTab();
+		await page.click('[data-thread="t3"] li:last-child');
+		const { data } = await page.send("Page.captureScreenshot", {
+			format: "png",
+		});
+		const [gutter, middle, end, above] = await js(`(async () => {
+			const row = document.querySelector(".gv-comment-body li[data-cursor]").getBoundingClientRect();
+			const image = new Image();
+			image.src = "data:image/png;base64,${data}";
+			await image.decode();
+			const ctx = new OffscreenCanvas(innerWidth, innerHeight).getContext("2d");
+			ctx.drawImage(image, 0, 0, innerWidth, innerHeight);
+			const pixel = (x, y = row.top + row.height / 2) => [...ctx.getImageData(x, y, 1, 1).data];
+			const right = document.documentElement.clientWidth;
+			return [pixel(2), pixel(right / 2), pixel(right - 2), pixel(2, row.top - 4)];
+		})()`);
+		// Chrome dithers fractional colour channels by one level.
+		const highlighted = (pixel) =>
+			pixel.every((channel, i) => Math.abs(channel - middle[i]) <= 1);
+		ok(highlighted(gutter), "highlight through the line numbers");
+		ok(highlighted(end), "highlight to the right edge");
+		ok(!highlighted(above), "gutter changes on the cursor row");
+	},
+);
+
+check(
 	"]u [u ]c [c } { ]] [[ jump between hunks, threads, blocks and files",
 	async () => {
 		await diffTab();
@@ -2860,12 +2888,12 @@ check(
 		eq(light.parent, "blocked", "parent.document");
 		eq(light.storage, "blocked", "localStorage");
 		eq(light.scheme, "light", "light scheme");
-		eq(light.background, "rgb(59, 91, 219)", "--gv-accent in light");
+		eq(light.background, "rgb(34, 91, 206)", "--gv-accent in light");
 		await js(`document.documentElement.dataset.theme = "dark"`);
 		await wait(100);
 		const dark = await probe();
 		eq(dark.scheme, "dark", "dark scheme after the switch");
-		eq(dark.background, "rgb(122, 162, 247)", "--gv-accent in dark");
+		eq(dark.background, "rgb(82, 168, 255)", "--gv-accent in dark");
 	},
 );
 
