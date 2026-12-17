@@ -21,15 +21,8 @@ html.gv-chat-open .gv-prompt {
 	flex-direction: column;
 	width: var(--gv-chat-width);
 	border-left: 1px solid var(--gv-border);
-	--gv-bg: light-dark(#fff, #000);
-	--gv-bg-raised: light-dark(#f6f6f6, #141414);
-	--gv-border: light-dark(#dedede, #262626);
-	--gv-muted: light-dark(#626262, #a4a4a4);
-	--gv-fg: light-dark(#191919, #ededed);
-	--gv-accent: light-dark(#225bce, #52a8ff);
 	background: var(--gv-bg);
 	box-sizing: border-box;
-	-webkit-font-smoothing: antialiased;
 	line-height: 1.62;
 	color: var(--gv-fg);
 	font-family: var(--gv-sans);
@@ -100,7 +93,7 @@ html.gv-chat-open .gv-prompt {
 	box-sizing: border-box;
 	padding: 11px 13px;
 	border-radius: 16px;
-	background: light-dark(#efefef, #1f1f1f);
+	background: var(--gv-highlight);
 	margin-bottom: 16px;
 	overflow-wrap: anywhere;
 	white-space: pre-wrap;
@@ -256,7 +249,6 @@ html.gv-chat-open .gv-prompt {
 	margin-top: 8px;
 }
 .gv-chat-text.gv-md :not(pre) > code {
-	background: light-dark(#f0f0f0, #262626);
 	display: inline-block;
 	max-width: 100%;
 	line-height: 1.45;
@@ -295,7 +287,7 @@ html.gv-chat-open .gv-prompt {
 	position: relative;
 	margin: 8px 16px 14px;
 	border: 1px solid var(--gv-border);
-	background: light-dark(#fafafa, #0e0e0e);
+	background: var(--gv-surface);
 	border-radius: 16px;
 	padding: 14px 9px 8px;
 	box-sizing: border-box;

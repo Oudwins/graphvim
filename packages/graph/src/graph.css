@@ -1,12 +1,12 @@
 /* Card sizes are estimated from these fonts by the layout engine. */
 .gv-graph {
-	--gv-graph-node-bg: var(--gv-bg-raised, #161a21);
+	--gv-graph-node-bg: var(--gv-surface, #0e0e0e);
 	--gv-graph-node-border: var(--gv-border, #272c36);
-	--gv-graph-edge: var(--gv-muted, #8a92a0);
+	--gv-graph-edge: light-dark(#727272, #8d8d8d);
 	--gv-graph-group: var(--gv-border, #272c36);
 	--gv-graph-text: var(--gv-fg, #d7dbe2);
 	--gv-graph-muted: var(--gv-muted, #8a92a0);
-	--gv-graph-badge-bg: var(--gv-border, #272c36);
+	--gv-graph-badge-bg: var(--gv-highlight, #1f1f1f);
 	--gv-graph-added: var(--gv-live, #73c991);
 	--gv-graph-modified: var(--gv-pending, #e0af68);
 	--gv-graph-removed: var(--gv-danger, #f7768e);
@@ -83,7 +83,7 @@
 .gv-graph-badge {
 	flex: none;
 	padding: 1px 6px;
-	border-radius: 3px;
+	border-radius: 8px;
 	background: var(--gv-graph-badge-bg);
 	color: var(--gv-graph-text);
 	font: 11px / 1.4 var(--gv-mono, monospace);

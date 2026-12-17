@@ -1,23 +1,30 @@
 :root {
 	/* Light or dark follows the OS; [data-theme] on the root forces one. */
 	color-scheme: light dark;
-	--gv-bg: light-dark(#ffffff, #0f1115);
-	--gv-bg-raised: light-dark(#f5f6f8, #161a21);
-	--gv-fg: light-dark(#1f2328, #d7dbe2);
-	--gv-muted: light-dark(#656d76, #8a92a0);
-	--gv-border: light-dark(#d8dee4, #272c36);
-	--gv-accent: light-dark(#3b5bdb, #7aa2f7);
-	--gv-cursor: light-dark(rgb(59 91 219 / 0.09), rgb(122 162 247 / 0.13));
-	--gv-selected: light-dark(rgb(59 91 219 / 0.2), rgb(122 162 247 / 0.28));
-	--gv-add: light-dark(rgb(46 160 67 / 0.13), rgb(46 160 67 / 0.16));
-	--gv-del: light-dark(rgb(248 81 73 / 0.12), rgb(248 81 73 / 0.16));
-	--gv-pending: light-dark(#9a6700, #e0af68);
+	-webkit-font-smoothing: antialiased;
+	--gv-bg: light-dark(#fff, #000);
+	--gv-surface: light-dark(#fafafa, #0e0e0e);
+	--gv-bg-raised: light-dark(#f6f6f6, #141414);
+	--gv-highlight: light-dark(#efefef, #1f1f1f);
+	--gv-code-bg: light-dark(#f0f0f0, #262626);
+	--gv-fg: light-dark(#191919, #ededed);
+	--gv-secondary: light-dark(#424242, #cacaca);
+	--gv-muted: light-dark(#626262, #a4a4a4);
+	--gv-border: light-dark(#dedede, #262626);
+	--gv-border-strong: light-dark(#ccc, #303030);
+	--gv-accent: light-dark(#225bce, #52a8ff);
+	--gv-cursor: light-dark(#00000010, #ffffff10);
+	--gv-selected: light-dark(#225bce33, #52a8ff33);
+	--gv-add: light-dark(#e4f3e7, #0b1f14);
+	--gv-del: light-dark(#feeae9, #241010);
+	--gv-pending: light-dark(#9a6700, #e8b665);
 	--gv-live: light-dark(#1a7f37, #73c991);
-	--gv-danger: light-dark(#cf222e, #f7768e);
+	--gv-danger: light-dark(#cf222e, #ff8a89);
 	/* A merged PR, as GitHub colours it. */
 	--gv-merged: light-dark(#8250df, #bb9af7);
 	--gv-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 	--gv-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+	--gv-shadow: 0 12px 35px #0003;
 }
 
 :root[data-theme="light"] {
@@ -37,7 +44,7 @@
 	align-items: baseline;
 	height: 26px;
 	padding: 0 8px 0 0;
-	background: var(--gv-bg-raised);
+	background: light-dark(#fcfcfc, #090909);
 	border-top: 1px solid var(--gv-border);
 	color: var(--gv-muted);
 	font: 12px / 26px var(--gv-mono);
@@ -53,6 +60,12 @@
 	background: var(--gv-accent);
 	color: var(--gv-bg);
 	font-weight: 700;
+}
+
+.gv-statusline-mode[data-mode="NORMAL"] {
+	border-radius: 8px;
+	background: var(--gv-highlight);
+	color: var(--gv-accent);
 }
 
 .gv-statusline-mode[data-mode="VISUAL"] {
@@ -128,8 +141,8 @@
 	overflow: hidden;
 	background: var(--gv-bg-raised);
 	border: 1px solid var(--gv-border);
-	border-radius: 8px;
-	box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
+	border-radius: 12px;
+	box-shadow: var(--gv-shadow);
 }
 
 .gv-palette-input {
@@ -156,12 +169,12 @@
 	gap: 16px;
 	justify-content: space-between;
 	padding: 4px 10px;
-	border-radius: 4px;
+	border-radius: 6px;
 	cursor: pointer;
 }
 
 .gv-palette-item.is-active {
-	background: var(--gv-cursor);
+	background: var(--gv-highlight);
 }
 
 .gv-palette-keys {
@@ -179,8 +192,8 @@
 	padding: 12px 20px;
 	background: var(--gv-bg-raised);
 	border: 1px solid var(--gv-border);
-	border-radius: 8px;
-	box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
+	border-radius: 12px;
+	box-shadow: var(--gv-shadow);
 }
 
 .gv-help-head {
@@ -224,15 +237,15 @@
 
 .gv-help-row dd {
 	margin: 0;
-	color: var(--gv-muted);
 }
 
 kbd {
 	font: 11px var(--gv-mono);
 	padding: 0 4px;
-	border: 1px solid var(--gv-border);
-	border-radius: 3px;
-	color: var(--gv-muted);
+	border: 1px solid var(--gv-border-strong);
+	border-radius: 6px;
+	background: light-dark(#f0f0f0, #1c1c1c);
+	color: var(--gv-secondary);
 }
 
 .gv-tip {
@@ -240,8 +253,8 @@ kbd {
 	z-index: 20;
 	max-width: min(340px, calc(100vw - 16px));
 	padding: 4px 8px;
-	background: light-dark(#ffffff, #232834);
-	border: 1px solid light-dark(#d0d7de, #3a4150);
+	background: var(--gv-bg-raised);
+	border: 1px solid var(--gv-border);
 	border-radius: 5px;
 	box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
 	color: var(--gv-fg);
