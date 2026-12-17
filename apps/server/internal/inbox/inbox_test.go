@@ -69,6 +69,10 @@ func TestGroups(t *testing.T) {
 	botReviewed := reviewed(asked(pr(1, rin), "kai"), bot)
 	botAsked := pr(1, rin)
 	botAsked.Requests = []github.ReviewRequest{{Login: "claude", Bot: true}}
+	// Approved, but the search still says asked: it lags, and a page read
+	// keeps its flag. No request is pending.
+	staleSearch := reviewed(pr(1, kai), review(rin, "APPROVED", 1))
+	staleSearch.ReviewRequested = true
 	for _, c := range []struct {
 		name string
 		pr   github.InboxPR
@@ -92,6 +96,7 @@ func TestGroups(t *testing.T) {
 		{"theirs, approval dismissed", dismissed, "author"},
 		{"theirs, approved", reviewed(pr(1, kai), review(rin, "APPROVED", 1)), "approved"},
 		{"theirs, approved then commented", approvedThenCommented, "approved"},
+		{"theirs, approved, search still says asked", staleSearch, "approved"},
 		{"theirs, someone else asked", asked(pr(1, kai), "mira"), ""},
 	} {
 		if got := build(c.pr, me, DocNone, DefaultConfig).pr.Group; got != c.want {

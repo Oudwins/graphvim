@@ -43,6 +43,7 @@ func widgets() github.InboxPR {
 		BaseRefName: "main", UpdatedAt: time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC),
 		Author:          github.Person{Login: "kai"},
 		ReviewRequested: true,
+		Requests:        []github.ReviewRequest{{Login: "rin"}},
 		Mergeable:       "MERGEABLE", MergeStateStatus: "CLEAN",
 	}
 }
