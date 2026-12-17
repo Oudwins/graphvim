@@ -37,6 +37,8 @@ func TestLoadConfig(t *testing.T) {
 		{"empty repos", `{"repos": []}`, "repos: empty"},
 		{"bad repo", `{"repos": ["acme", "*/api", "acme/a*"]}`, `repos[0]: "acme" is not owner/repo`},
 		{"bad repo pattern", `{"repos": ["*/api"]}`, `repos[0]: "*/api" is not owner/repo`},
+		{"bad excluded repo", `{"repos": ["!acme"]}`, `repos[0]: "!acme" is not owner/repo`},
+		{"double !", `{"repos": ["!!acme/web"]}`, `repos[0]: "!!acme/web" is not owner/repo`},
 		{"empty sections", `{"sections": []}`, "sections: empty"},
 		{"no id", `{"sections": [{"name": "A"}]}`, `sections[0]: id ""`},
 		{"snoozed id", `{"sections": [{"id": "snoozed", "name": "A"}]}`, `id "snoozed"`},
@@ -68,7 +70,7 @@ func TestLoadConfig(t *testing.T) {
 // repositories; approvals are in no section.
 func TestConfigSections(t *testing.T) {
 	c, err := LoadConfig(writeConfig(t, `{"inbox": {
-		"repos": ["acme/*", "Other/Tool"],
+		"repos": ["acme/*", "Other/Tool", "!ACME/legacy"],
 		"sections": [
 			{"id": "mine", "name": "Mine", "author": ["me"], "reviewers": ["none", "approved", "changes_requested", "commented"]},
 			{"id": "optional", "name": "Optional review", "author": ["others"], "myReview": ["requested"], "approval": ["approved"]},
@@ -122,6 +124,7 @@ func TestConfigSections(t *testing.T) {
 		{"mine, of a listed repo", in(answered, "other", "tool"), "mine"},
 		{"mine, of an unlisted repo of a listed owner", in(answered, "other", "lib"), ""},
 		{"mine, of an unlisted owner", in(answered, "zed", "api"), ""},
+		{"mine, of an excluded repo of a listed owner", in(answered, "acme", "Legacy"), ""},
 		{"theirs, asked", asked, "review"},
 		{"theirs, asked, approved by others", approvedByOthers, "optional"},
 		{"theirs, asked, short of approvals", halfApproved, "review"},
@@ -157,6 +160,14 @@ func TestServiceConfig(t *testing.T) {
 	write(`{"inbox": {"repos": ["zed/*"]}}`)
 	if in := f.read(t, false); len(in.Groups) != len(DefaultSections) || len(in.Groups[0].PRs) != 0 {
 		t.Fatalf("a repo left out: %+v", in.Groups)
+	}
+	write(`{"inbox": {"repos": ["!` + mine.Owner + `/` + mine.Repo + `"]}}`)
+	if in := f.read(t, false); len(in.Groups[0].PRs) != 0 || in.ConfigError != "" {
+		t.Fatalf("a repo excluded: %+v, %q", in.Groups, in.ConfigError)
+	}
+	write(`{"inbox": {"repos": ["!zed/*"]}}`)
+	if in := f.read(t, false); len(in.Groups[0].PRs) != 1 || in.ConfigError != "" {
+		t.Fatalf("only another repo excluded: %+v, %q", in.Groups, in.ConfigError)
 	}
 	write(`{"inbox": {"sections": []}}`)
 	in = f.read(t, false)

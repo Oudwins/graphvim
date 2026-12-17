@@ -19,8 +19,10 @@ import (
 // repositories the inbox lists PRs of, and its sections. The page reads the
 // file's other settings.
 type Config struct {
-	// Repos are "owner/repo" or "owner/*", in any letter case; a PR of any
-	// other repository is in no section. Left out: every repository.
+	// Repos are "owner/repo" or "owner/*", in any letter case, and the same
+	// with a leading "!" to leave a repository out. A PR is in a section
+	// when its repository matches no "!" entry and, if any entry has no
+	// "!", one of those. Left out: every repository.
 	Repos []string `json:"repos"`
 	// Sections in the order the inbox shows them; a PR is in the first
 	// whose rule it matches, and in none when it matches none. Left out:
@@ -148,9 +150,9 @@ func (c Config) check() error {
 		errs = append(errs, errors.New("repos: empty; leave it out for every repository"))
 	}
 	for i, r := range c.Repos {
-		owner, repo, ok := strings.Cut(r, "/")
-		if !ok || owner == "" || repo == "" || strings.Contains(owner, "*") || strings.Contains(repo, "/") || (strings.Contains(repo, "*") && repo != "*") {
-			errs = append(errs, fmt.Errorf("repos[%d]: %q is not owner/repo or owner/*", i, r))
+		owner, repo, ok := strings.Cut(strings.TrimPrefix(r, "!"), "/")
+		if !ok || owner == "" || repo == "" || strings.ContainsAny(owner, "*!") || strings.Contains(repo, "/") || (strings.Contains(repo, "*") && repo != "*") {
+			errs = append(errs, fmt.Errorf("repos[%d]: %q is not owner/repo or owner/*, with or without a leading !", i, r))
 		}
 	}
 	if c.Sections != nil && len(c.Sections) == 0 {
@@ -217,7 +219,7 @@ func values(at string, got, allowed []string) error {
 // group is the id of the first section p matches, read by viewer, or "" for
 // none, as for a PR of a repository Repos leaves out.
 func (c Config) group(p github.InboxPR, viewer string, reviewers []github.Reviewer) string {
-	if c.Repos != nil && !slices.ContainsFunc(c.Repos, func(r string) bool { return repoMatches(r, p.Owner, p.Repo) }) {
+	if !c.listsRepo(p.Owner, p.Repo) {
 		return ""
 	}
 	author := AuthorOthers
@@ -245,6 +247,23 @@ func (c Config) group(p github.InboxPR, viewer string, reviewers []github.Review
 
 func anyOf(allowed []string, v string) bool {
 	return allowed == nil || slices.Contains(allowed, v)
+}
+
+// listsRepo is whether Repos lets the inbox list a PR of owner/repo: no
+// "!" entry matches it, and an entry without "!" does, or there is none.
+func (c Config) listsRepo(owner, repo string) bool {
+	included, anyInclude := false, false
+	for _, r := range c.Repos {
+		if pattern, ok := strings.CutPrefix(r, "!"); ok {
+			if repoMatches(pattern, owner, repo) {
+				return false
+			}
+			continue
+		}
+		anyInclude = true
+		included = included || repoMatches(r, owner, repo)
+	}
+	return included || !anyInclude
 }
 
 func repoMatches(pattern, owner, repo string) bool {
