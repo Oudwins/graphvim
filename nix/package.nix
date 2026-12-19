@@ -74,7 +74,7 @@ let
       pname = finalAttrs.name;
       inherit pnpm;
       fetcherVersion = 5;
-      hash = "sha256-QAuGHC6LrXt27+9K/nPrv9Z+kFcyR/b9H4juyYlINZs=";
+      hash = "sha256-k6wkLxJFnT4bHvfXksWiKwUnHOUPd+KZbZLcKKwd4T0=";
     };
 
     nativeBuildInputs = [
