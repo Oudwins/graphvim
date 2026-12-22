@@ -340,13 +340,26 @@ func (s *session) Prompt(ctx context.Context, text string, images []agents.Image
 	s.done = map[string]bool{}
 	s.mu.Unlock()
 
-	stop := context.AfterFunc(ctx, s.Cancel)
+	stopped := make(chan struct{})
+	stop := func() bool { return true }
 	var res promptResult
 	err := s.conn.call(context.Background(), "session/prompt", map[string]any{
 		"sessionId": s.id,
 		"prompt":    prompt,
-	}, &res)
-	stop()
+	}, &res, func() {
+		// Only now: an agent ignores a cancel it reads before the prompt.
+		stop = context.AfterFunc(ctx, func() {
+			defer close(stopped)
+			s.mu.Lock()
+			s.cancelled = true
+			s.mu.Unlock()
+			s.conn.notify("session/cancel", map[string]string{"sessionId": s.id})
+		})
+	})
+	// A cancel under way is waited for, so it never reaches the next turn.
+	if !stop() {
+		<-stopped
+	}
 
 	s.mu.Lock()
 	cancelled := s.cancelled
@@ -476,19 +489,6 @@ func (s *session) SetModel(ctx context.Context, model string) error {
 		s.readReasoning(nil)
 	}
 	return nil
-}
-
-// Cancel asks the agent to stop the running turn.
-func (s *session) Cancel() {
-	s.mu.Lock()
-	active := s.active
-	if active {
-		s.cancelled = true
-	}
-	s.mu.Unlock()
-	if active {
-		s.conn.notify("session/cancel", map[string]string{"sessionId": s.id})
-	}
 }
 
 // Close stops the agent and waits for it to exit.

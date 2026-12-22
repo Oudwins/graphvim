@@ -299,6 +299,14 @@ func TestChatEndToEnd(t *testing.T) {
 	if code, _ := c.page("POST", "/api/pr/acme/widgets/7/chat/interrupt", `{}`); code != http.StatusNoContent {
 		t.Fatalf("interrupt: %d", code)
 	}
+	// A message that does not wait for its turn cannot be taken back or
+	// hurried.
+	if code, _ := c.page("DELETE", "/api/pr/acme/widgets/7/chat/turns/nope", `{}`); code != http.StatusConflict {
+		t.Fatalf("unqueue: %d", code)
+	}
+	if code, _ := c.page("POST", "/api/pr/acme/widgets/7/chat/turns/nope/now", `{}`); code != http.StatusConflict {
+		t.Fatalf("send now: %d", code)
+	}
 	if code, _ := c.page("POST", "/api/pr/acme/widgets/7/chat/turns", `{"text":"  ","context":{}}`); code != http.StatusBadRequest {
 		t.Fatalf("empty message: %d", code)
 	}

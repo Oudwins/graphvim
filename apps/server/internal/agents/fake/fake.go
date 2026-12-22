@@ -13,9 +13,9 @@ import (
 )
 
 // Reply is what a session does with one prompt: emit Events in order, then
-// end the turn with Err. With Hold set it waits for Cancel (or the
-// context) after the events, and ends interrupted; with Deaf too it waits
-// for Close alone, as an agent that does not answer a cancel. Before, when
+// end the turn with Err. With Hold set it waits for the context to end
+// after the events, and ends interrupted; with Deaf too it waits for Close
+// alone, as an agent that does not answer a cancel. Before, when
 // set, runs first, with the session, as a tool call would run during the
 // turn.
 type Reply struct {
@@ -72,7 +72,7 @@ func (h *Harness) Start(ctx context.Context, o agents.StartOptions, emit func(ag
 			return nil, ctx.Err()
 		}
 	}
-	return &session{h: h, id: id, resumed: resumed, emit: emit, cancel: make(chan struct{}, 1), done: make(chan struct{})}, nil
+	return &session{h: h, id: id, resumed: resumed, emit: emit, done: make(chan struct{})}, nil
 }
 
 // Starts is every StartOptions a session was started with.
@@ -115,7 +115,6 @@ type session struct {
 	id      string
 	resumed bool
 	emit    func(agents.Event)
-	cancel  chan struct{}
 	done    chan struct{}
 
 	mu     sync.Mutex
@@ -161,10 +160,7 @@ func (s *session) Prompt(ctx context.Context, text string, images []agents.Image
 		<-s.done
 		return errors.New("fake: the agent was stopped")
 	}
-	select {
-	case <-s.cancel:
-	case <-ctx.Done():
-	}
+	<-ctx.Done()
 	return agents.ErrInterrupted
 }
 
@@ -173,13 +169,6 @@ func (s *session) SetModel(_ context.Context, model string) error {
 	defer s.h.mu.Unlock()
 	s.h.models = append(s.h.models, model)
 	return nil
-}
-
-func (s *session) Cancel() {
-	select {
-	case s.cancel <- struct{}{}:
-	default:
-	}
 }
 
 func (s *session) Close() error {

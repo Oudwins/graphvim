@@ -38,7 +38,7 @@ const MAX_IMAGES = 10;
 // base64, and both as a data URL to preview it.
 type Attachment = { mimeType: string; data: string; url: string };
 
-const readImage = (file: File) =>
+const readImage = (file: Blob) =>
 	new Promise<Attachment>((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onload = () => {
@@ -83,13 +83,15 @@ export function Chat(props: {
 		return checkout?.state === "failed" ? checkout : undefined;
 	};
 	// Messages sent that the chat's events have not brought yet, shown at
-	// once as waiting turns: the daemon's turn.started for one carries its
+	// once as waiting or queued turns: the daemon's event for one carries its
 	// id, and replaces it.
 	const [sending, setSending] = createSignal<readonly Turn[]>([]);
 	const turns = createMemo(() => {
 		const ids = new Set(view().turns.map((turn) => turn.id));
 		const own = sending().filter((turn) => !ids.has(turn.id));
-		return own.length ? [...view().turns, ...own] : view().turns;
+		return [...view().turns, ...own].filter(
+			(turn) => turn.status !== "removed",
+		);
 	});
 
 	const focusComposer = () => requestAnimationFrame(() => composer?.focus());
@@ -424,7 +426,7 @@ export function Chat(props: {
 				images: [],
 				previews: images.map((image) => image.url),
 				items: [],
-				status: "waiting",
+				status: busy(view()) ? "queued" : "waiting",
 				streaming: new Set(),
 			},
 		]);
@@ -441,6 +443,22 @@ export function Chat(props: {
 				setAttached((all) => [...images, ...all]);
 				setNote(errorText(err));
 			});
+	};
+	const refused = (err: unknown) => setNote(errorText(err));
+	// Takes a queued message back into the composer, above what is typed
+	// there. Its images are read first, so a failure leaves it queued.
+	const edit = async (turn: Turn) => {
+		const images = await Promise.all(
+			turn.images.map(async (image) => {
+				const res = await fetch(props.host.image(image.id));
+				if (!res.ok) throw new Error("The message's images could not be read");
+				return readImage(await res.blob());
+			}),
+		);
+		await props.host.unqueue(turn.id);
+		setDraft((text) => [turn.text, text].filter(Boolean).join("\n\n"));
+		setAttached((all) => [...images, ...all]);
+		focusComposer();
 	};
 	// A stop shows at once: the agent no longer works, until its turn ends,
 	// or, refused or not ended in time, it works again (the note says why).
@@ -698,6 +716,13 @@ export function Chat(props: {
 											turn={turn}
 											image={props.host.image}
 											onCite={(c) => props.engine && jump(props.engine, c)}
+											onSendNow={() =>
+												props.host.sendNow(turn.id).catch(refused)
+											}
+											onEdit={() => edit(turn).catch(refused)}
+											onRemove={() =>
+												props.host.unqueue(turn.id).catch(refused)
+											}
 										/>
 									)}
 								</For>
@@ -860,6 +885,9 @@ function TurnView(props: {
 	turn: Turn;
 	image: (id: string) => string;
 	onCite: (cite: Cite) => void;
+	onSendNow: () => void;
+	onEdit: () => void;
+	onRemove: () => void;
 }) {
 	const images = () =>
 		props.turn.previews ??
@@ -880,6 +908,47 @@ function TurnView(props: {
 				</Show>
 				{props.turn.text}
 			</div>
+			<Show when={props.turn.status === "queued" && props.turn.sent}>
+				<div class="gv-chat-queued">
+					<time>
+						{new Date(props.turn.sent ?? 0).toLocaleTimeString([], {
+							hour: "2-digit",
+							minute: "2-digit",
+							hourCycle: "h23",
+						})}
+					</time>
+					<button
+						type="button"
+						title="Stop the running turn and send this now"
+						onClick={() => props.onSendNow()}
+					>
+						<svg aria-hidden="true" viewBox="0 0 24 24">
+							<path d="M12 20V4m-7 7 7-7 7 7" />
+						</svg>
+						Send now
+					</button>
+					<button
+						type="button"
+						aria-label="Edit"
+						title="Edit in the composer"
+						onClick={() => props.onEdit()}
+					>
+						<svg aria-hidden="true" viewBox="0 0 24 24">
+							<path d="m4 20 1-4.5L16.3 4.2a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19zM14 6.5l3.5 3.5" />
+						</svg>
+					</button>
+					<button
+						type="button"
+						aria-label="Remove"
+						title="Remove"
+						onClick={() => props.onRemove()}
+					>
+						<svg aria-hidden="true" viewBox="0 0 24 24">
+							<path d="m5 5 14 14M19 5 5 19" />
+						</svg>
+					</button>
+				</div>
+			</Show>
 			<Show when={props.turn.duration}>
 				{(seconds) => (
 					<div class="gv-chat-duration">

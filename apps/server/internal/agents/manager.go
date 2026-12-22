@@ -26,6 +26,10 @@ import (
 // ErrBusy is the error of a harness change while a turn runs.
 var ErrBusy = errors.New("agents: a turn is running")
 
+// ErrNotQueued is the error of taking back or hurrying a message that does
+// not wait: its turn came, or it was taken back.
+var ErrNotQueued = errors.New("agents: the message is not queued")
+
 // ErrNoTurn is the error of a show or cite with no turn running: the agent
 // can only answer in a turn.
 var ErrNoTurn = errors.New("agents: no turn is running")
@@ -158,7 +162,7 @@ func (c *chat) load() error {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 64<<20)
-	// The turns started and not ended, in order: a crash can leave the one
+	// The turns sent and not ended, in order: a crash can leave the one
 	// running and the ones queued after it.
 	open := []string{}
 	for sc.Scan() {
@@ -174,9 +178,11 @@ func (c *chat) load() error {
 		switch e.Type {
 		case EventChat:
 			c.state = *e.Chat
-		case EventTurnStarted:
-			open = append(open, e.Turn)
-		case EventTurnEnded:
+		case EventTurnQueued, EventTurnStarted:
+			if !slices.Contains(open, e.Turn) {
+				open = append(open, e.Turn)
+			}
+		case EventTurnEnded, EventTurnRemoved:
 			open = slices.DeleteFunc(open, func(t string) bool { return t == e.Turn })
 		}
 	}
@@ -352,12 +358,61 @@ func (m *Manager) Send(pr paths.PR, id, text string, tc TurnContext, images ...I
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	q := queued{turn: id, text: text, context: tc, images: kept}
-	ctx := tc
-	c.add(Event{Type: EventTurnStarted, Turn: q.turn, Text: text, Context: &ctx, Images: kept})
 	c.queue = append(c.queue, q)
 	if c.running == nil {
 		c.next()
+	} else {
+		c.add(q.event(EventTurnQueued))
 	}
+	return nil
+}
+
+// event is the event of type typ that carries the message.
+func (q queued) event(typ string) Event {
+	return Event{Type: typ, Turn: q.turn, Text: q.text, Context: &q.context, Images: q.images}
+}
+
+// take takes turn off the queue. The caller holds c.mu.
+func (c *chat) take(turn string) (queued, error) {
+	i := slices.IndexFunc(c.queue, func(q queued) bool { return q.turn == turn })
+	if i < 0 {
+		return queued{}, ErrNotQueued
+	}
+	q := c.queue[i]
+	c.queue = slices.Delete(c.queue, i, i+1)
+	return q, nil
+}
+
+// Unqueue takes back a queued message of pr's chat: the agent never sees it.
+func (m *Manager) Unqueue(pr paths.PR, turn string) error {
+	c, err := m.get(pr)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, err := c.take(turn); err != nil {
+		return err
+	}
+	c.add(Event{Type: EventTurnRemoved, Turn: turn})
+	return nil
+}
+
+// SendNow stops pr's running turn and runs the queued one named next, ahead
+// of the others, which stay queued.
+func (m *Manager) SendNow(pr paths.PR, turn string) error {
+	c, err := m.get(pr)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	q, err := c.take(turn)
+	if err != nil {
+		return err
+	}
+	c.queue = slices.Insert(c.queue, 0, q)
+	c.stopRunning()
 	return nil
 }
 
@@ -419,36 +474,38 @@ func (m *Manager) Interrupt(pr paths.PR) error {
 		return err
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, q := range c.queue {
 		c.add(Event{Type: EventTurnEnded, Turn: q.turn, Status: TurnInterrupted})
 	}
 	c.queue = nil
-	var session Session
-	if r := c.running; r != nil {
-		r.interrupted = true
-		session = c.session
-		r.cancel()
-		// An agent that does not end the turn when asked is stopped, so
-		// the chat is never left busy; the next turn starts it again.
-		grace := c.m.StopGrace
-		if grace == 0 {
-			grace = 10 * time.Second
-		}
-		time.AfterFunc(grace, func() {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.running == r && c.session == session {
-				c.closeSession()
-			}
-		})
-	}
-	c.mu.Unlock()
-	// Not under c.mu: the session takes its own lock to cancel, which it
-	// holds while it emits, and emit takes c.mu.
-	if session != nil {
-		session.Cancel()
-	}
+	c.stopRunning()
 	return nil
+}
+
+// stopRunning ends the running turn, if any, as interrupted. The caller
+// holds c.mu.
+func (c *chat) stopRunning() {
+	r := c.running
+	if r == nil {
+		return
+	}
+	r.interrupted = true
+	session := c.session
+	r.cancel()
+	// An agent that does not end the turn when asked is stopped, so the
+	// chat is never left busy; the next turn starts it again.
+	grace := c.m.StopGrace
+	if grace == 0 {
+		grace = 10 * time.Second
+	}
+	time.AfterFunc(grace, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.running == r && c.session == session {
+			c.closeSession()
+		}
+	})
 }
 
 // SetReasoning selects a level for the next prompt of the displayed model.
@@ -548,6 +605,7 @@ func (c *chat) next() {
 	c.queue = c.queue[1:]
 	ctx, cancel := context.WithCancel(context.Background())
 	c.running = &running{queued: q, cancel: cancel}
+	c.add(q.event(EventTurnStarted))
 	if c.idle != nil {
 		c.idle.Stop()
 	}

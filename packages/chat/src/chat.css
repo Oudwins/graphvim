@@ -102,6 +102,43 @@ html.gv-chat-open .gv-prompt {
 	max-width: 80%;
 	margin-bottom: 30px;
 }
+/* A message that waits for the running turn to end. */
+.gv-chat-turn[data-status="queued"] {
+	margin-bottom: 16px;
+}
+.gv-chat-turn[data-status="queued"] .gv-chat-you {
+	margin-bottom: 0;
+	border: 1px dashed color-mix(in srgb, var(--gv-muted) 55%, transparent);
+	background: none;
+	color: var(--gv-muted);
+}
+.gv-chat-queued {
+	display: flex;
+	align-items: center;
+	align-self: flex-end;
+	gap: 6px;
+	padding-right: 5px;
+	color: var(--gv-muted);
+	font-size: 12px;
+}
+.gv-chat-queued time {
+	margin-right: 8px;
+}
+.gv-chat-queued button {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 24px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: 6px;
+	background: none;
+	color: inherit;
+	font: 500 12px var(--gv-sans);
+}
+.gv-chat-queued button:hover {
+	color: var(--gv-fg);
+}
 .gv-chat-duration {
 	color: var(--gv-muted);
 	padding: 0 0 7px;
@@ -351,9 +388,16 @@ html.gv-chat-open .gv-prompt {
 	border-radius: 50%;
 	color: var(--gv-muted);
 }
+.gv-chat-queued svg {
+	width: 14px;
+	height: 14px;
+}
 .gv-chat-actions svg {
 	width: 17px;
 	height: 17px;
+}
+.gv-chat-actions svg,
+.gv-chat-queued svg {
 	fill: none;
 	stroke: currentColor;
 	stroke-width: 1.7;

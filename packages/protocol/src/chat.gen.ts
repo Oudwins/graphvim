@@ -6,7 +6,7 @@ import type { Block } from "./blocks.gen";
 export type ChatEvent = {
   seq: number;
   at: string;
-  type: "chat.updated" | "turn.started" | "item.started" | "item.delta" | "item.updated" | "item.completed" | "turn.ended";
+  type: "chat.updated" | "turn.queued" | "turn.removed" | "turn.started" | "item.started" | "item.delta" | "item.updated" | "item.completed" | "turn.ended";
   chat?: ChatState;
   turn?: string;
   text?: string;

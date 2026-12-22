@@ -192,6 +192,12 @@ export const chatImageUrl = (pr: PrRef, id: string) =>
 	prRoute(pr, "chat", "images", id);
 export const sendTurn = (pr: PrRef, input: TurnInput) =>
 	write("POST", prRoute(pr, "chat", "turns"), input);
+// A message that waits for its turn: taken back, or run now in place of the
+// running turn.
+export const unqueueTurn = (pr: PrRef, turn: string) =>
+	write("DELETE", prRoute(pr, "chat", "turns", turn), {});
+export const sendTurnNow = (pr: PrRef, turn: string) =>
+	write("POST", prRoute(pr, "chat", "turns", turn, "now"), {});
 export const interrupt = (pr: PrRef) =>
 	write("POST", prRoute(pr, "chat", "interrupt"), {});
 // Starts the agent ahead of the first message, so its models show.

@@ -6,8 +6,9 @@ import type {
 	TurnContext,
 } from "@graphvim/protocol";
 
-// One message and what the agent did with it. "waiting": sent, nothing
-// back yet (queued behind another turn, or the agent starting).
+// One message and what the agent did with it. "queued": it waits for the
+// running turn to end. "removed": taken back while queued, so not shown.
+// "waiting": its turn began, nothing back yet (the agent starting).
 export type Turn = {
 	readonly id: string;
 	readonly text: string;
@@ -17,8 +18,15 @@ export type Turn = {
 	readonly images: readonly ChatImage[];
 	readonly previews?: readonly string[];
 	readonly items: readonly ChatItem[];
-	readonly status: "waiting" | "running" | NonNullable<ChatEvent["status"]>;
+	readonly status:
+		| "queued"
+		| "removed"
+		| "waiting"
+		| "running"
+		| NonNullable<ChatEvent["status"]>;
 	readonly error?: string;
+	// When the daemon queued it; until it says so, nothing can be done to it.
+	readonly sent?: number;
 	readonly started?: number;
 	readonly duration?: number;
 	// The ids of its items whose text is still arriving.
@@ -68,6 +76,16 @@ const putItem = (turn: Turn, item: ChatItem): Turn => {
 const running = (turn: Turn) =>
 	turn.status === "waiting" ? "running" : turn.status;
 
+// The message a turn.queued or turn.started carries.
+const sentTurn = (e: ChatEvent) => ({
+	id: e.turn ?? "",
+	text: e.text ?? "",
+	context: e.context ?? {},
+	images: e.images ?? [],
+	items: [],
+	streaming: new Set<string>(),
+});
+
 // Folds one event into the view. Events come in seq order; one already
 // folded (sent again after a reconnect) changes nothing.
 export function reduce(view: ChatView, e: ChatEvent): ChatView {
@@ -76,22 +94,31 @@ export function reduce(view: ChatView, e: ChatEvent): ChatView {
 	switch (e.type) {
 		case "chat.updated":
 			return e.chat ? { ...next, chat: e.chat } : next;
-		case "turn.started":
+		case "turn.queued":
 			return {
 				...next,
 				turns: [
 					...view.turns,
-					{
-						id: e.turn ?? "",
-						text: e.text ?? "",
-						context: e.context ?? {},
-						images: e.images ?? [],
-						items: [],
-						status: "waiting",
-						streaming: new Set(),
-					},
+					{ ...sentTurn(e), status: "queued", sent: Date.parse(e.at) },
 				],
 			};
+		case "turn.removed":
+			return changeTurn(next, e.turn, (turn) => ({
+				...turn,
+				status: "removed",
+			}));
+		case "turn.started": {
+			// The queued ones stay last, in case it was sent ahead of them.
+			const others = view.turns.filter((turn) => turn.id !== e.turn);
+			return {
+				...next,
+				turns: [
+					...others.filter((turn) => turn.status !== "queued"),
+					{ ...sentTurn(e), status: "waiting" },
+					...others.filter((turn) => turn.status === "queued"),
+				],
+			};
+		}
 		case "turn.ended":
 			return changeTurn(next, e.turn, (turn) => ({
 				...turn,
@@ -106,7 +133,7 @@ export function reduce(view: ChatView, e: ChatEvent): ChatView {
 			const item = e.item;
 			if (!item) return next;
 			return changeTurn(next, e.turn, (turn) => {
-				// A queued turn can wait a long time before its first activity.
+				// The agent can take a while to start before its first activity.
 				const put = putItem(
 					{ ...turn, started: turn.started ?? Date.parse(e.at) },
 					item,
@@ -167,5 +194,8 @@ export function newest(view: ChatView) {
 // Whether the agent is answering: a turn not ended yet.
 export const busy = (view: ChatView) =>
 	view.turns.some(
-		(turn) => turn.status === "waiting" || turn.status === "running",
+		(turn) =>
+			turn.status === "queued" ||
+			turn.status === "waiting" ||
+			turn.status === "running",
 	);

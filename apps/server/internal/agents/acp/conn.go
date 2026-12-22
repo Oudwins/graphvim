@@ -201,8 +201,9 @@ func (c *conn) notify(method string, params any) error {
 
 // call sends a request and decodes its result into out (when non-nil). It
 // gives up when ctx ends; a process that exits fails it with the end of
-// what the process wrote to stderr.
-func (c *conn) call(ctx context.Context, method string, params, out any) error {
+// what the process wrote to stderr. written, when given, runs once the
+// request is written, so what it sends comes after it.
+func (c *conn) call(ctx context.Context, method string, params, out any, written ...func()) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -229,6 +230,9 @@ func (c *conn) call(ctx context.Context, method string, params, out any) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+	}
+	for _, f := range written {
+		f()
 	}
 	select {
 	case <-ctx.Done():

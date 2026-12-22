@@ -20,8 +20,13 @@ import (
 const (
 	// The harness, model or status changed. Chat is set.
 	EventChat = "chat.updated"
-	// A message was sent: Turn, Text and Context are set, and Images when
-	// it carries any.
+	// A message was sent while another turn runs, and waits for it: the
+	// fields of EventTurnStarted, which follows when its turn comes.
+	EventTurnQueued = "turn.queued"
+	// A queued message was taken back before its turn came: Turn.
+	EventTurnRemoved = "turn.removed"
+	// A message's turn began: Turn, Text and Context are set, and Images
+	// when it carries any.
 	EventTurnStarted = "turn.started"
 	// An item began. Turn and Item are set.
 	EventItemStarted = "item.started"
@@ -283,17 +288,15 @@ type Session interface {
 	// after Start, then StartOptions.OptionsChanged is called.
 	Commands() []Command
 	// Prompt sends one message, its text and images, and returns when the
-	// agent's turn ends: nil when it completed, ErrInterrupted after
-	// Cancel.
+	// agent's turn ends: nil when it completed, ErrInterrupted when ctx
+	// ended, which stops the turn.
 	Prompt(ctx context.Context, text string, images []ImageData) error
 	// SetModel switches the model for the next turns.
 	SetModel(ctx context.Context, model string) error
-	// Cancel stops the running turn, if any.
-	Cancel()
 	// Close stops the agent.
 	Close() error
 }
 
-// ErrInterrupted is what Session.Prompt returns for a turn stopped by
-// Cancel.
+// ErrInterrupted is what Session.Prompt returns for a turn stopped by its
+// context.
 var ErrInterrupted = errors.New("agents: turn interrupted")

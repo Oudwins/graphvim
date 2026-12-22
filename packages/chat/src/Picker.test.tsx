@@ -43,6 +43,8 @@ const mount = () => {
 		harnesses: () => ["claude"],
 		connection: () => "live",
 		send: async () => {},
+		unqueue: async () => {},
+		sendNow: async () => {},
 		image: () => "",
 		interrupt: async () => {},
 		warm: async () => {},

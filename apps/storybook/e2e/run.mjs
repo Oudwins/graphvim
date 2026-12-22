@@ -3125,6 +3125,54 @@ check(
 );
 
 check(
+	"chat: a message sent while the agent works is queued: it can be sent now, edited or removed",
+	async () => {
+		await page.open("chat--default");
+		await page.keys("gc");
+		await page.waitFor(
+			`document.activeElement?.classList.contains("gv-chat-input")`,
+		);
+		const queued = () =>
+			js(
+				`[...document.querySelectorAll(".gv-chat-turn[data-status=queued] .gv-chat-you")].map((el) => el.textContent)`,
+			);
+		for (const text of ["slow one", "second", "third", "fourth"]) {
+			await page.type(text);
+			await page.keys("<Enter>");
+		}
+		eq(await queued(), ["second", "third", "fourth"], "in the order sent");
+		ok(
+			/^\d\d:\d\d$/.test(await text(".gv-chat-queued time")),
+			"says when it was sent",
+		);
+		ok(
+			!(await exists(".gv-chat-wait")),
+			"only a running turn shows as working",
+		);
+		await page.click(".gv-chat-queued [aria-label=Remove]");
+		eq(await queued(), ["third", "fourth"], "removed");
+		await page.type("and more");
+		await page.click(".gv-chat-queued [aria-label=Edit]");
+		await page.waitFor(
+			`document.querySelector(".gv-chat-input").value === "third\\n\\nand more"`,
+		);
+		eq(await queued(), ["fourth"], "the edited one left the queue");
+		await page.click(".gv-chat-queued button");
+		await chatAnswered(2);
+		eq(
+			await js(
+				`[...document.querySelectorAll(".gv-chat-turn")].map((el) => [el.querySelector(".gv-chat-you").textContent, el.dataset.status])`,
+			),
+			[
+				["slow one", "interrupted"],
+				["fourth", "completed"],
+			],
+			"sent now, in place of the running turn",
+		);
+	},
+);
+
+check(
 	"chat: search, favorite and pick a model and reasoning level without losing the draft",
 	async () => {
 		await page.open("chat--default");
