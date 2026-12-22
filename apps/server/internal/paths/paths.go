@@ -53,6 +53,11 @@ func Snapshot(root string, pr PR) string {
 	return filepath.Join(PRDir(root, pr), "snapshot.json")
 }
 
+// Media is the folder of the images and videos the PR's tabs and chat show.
+func Media(root string, pr PR) string {
+	return filepath.Join(PRDir(root, pr), "media")
+}
+
 // DaemonLog is where a daemon started in the background by the CLI writes
 // its output.
 func DaemonLog(root string) string {

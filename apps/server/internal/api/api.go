@@ -63,6 +63,7 @@ func Register(mux *http.ServeMux, d Deps) {
 	registerConfig(mux, h)
 	registerChat(mux, h)
 	registerView(mux, h)
+	registerMedia(mux, h)
 }
 
 type handlers struct {

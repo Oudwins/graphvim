@@ -35,6 +35,7 @@ Blocks point at code with `{ "hunk": "h3", "lines": [12, 20] }`. `lines` are new
 ## Writing content
 
 - Markdown fields render as GitHub-flavoured markdown. Put paths, symbols, routes and flags in backticks.
+- To show an image or video file (a screenshot, a recording), run `graphvim media put <pr> <file>` and put the markdown it prints in any markdown field.
 - Write for a reviewer who has not seen the PR: concrete, plain, present tense, no filler.
 - Every claim must come from the PR, its code or its linked issues. Say so when something is inferred.
 - Only report problems you can point to in the code. A short accurate tab beats a long speculative one.

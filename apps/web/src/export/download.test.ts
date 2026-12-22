@@ -4,8 +4,10 @@ import { snapshot } from "../test/fixtures.ts";
 
 // The tabs that did not finish rendering in the next export.
 let late: string[] = [];
+// The markdown its tabs rendered.
+let markdown: Record<string, string> = {};
 vi.mock("./prerender.tsx", () => ({
-	prerender: async () => ({ table: {}, late }),
+	prerender: async () => ({ table: { markdown }, late }),
 }));
 
 const { exportReview } = await import("./download.ts");
@@ -45,4 +47,22 @@ it("says a clean save briefly, and a save with tabs left out until closed", asyn
 	const [text, brief] = (await run()) ?? [];
 	expect(text).toContain('"Review" did not finish rendering');
 	expect(brief).toBeUndefined();
+});
+
+it("holds the daemon's media, and leaves other URLs and missing media", async () => {
+	const kept = "/api/pr/o/r/7/media/a.mp4";
+	const gone = "/api/pr/o/r/7/media/b.png";
+	markdown = {
+		a: `<video controls src="${kept}#t=1"></video><code>${kept}</code><img src="${gone}" alt="b"><img src="https://x/y.png" alt="y">`,
+	};
+	vi.stubGlobal("fetch", async (path: string) =>
+		path === gone
+			? new Response("", { status: 404 })
+			: new Response("x", { headers: { "Content-Type": "video/mp4" } }),
+	);
+	vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+	await exportReview(host, engines, () => {});
+	expect(markdown).toEqual({
+		a: `<video controls src="data:video/mp4;base64,eA==#t=1"></video><code>${kept}</code><img src="${gone}" alt="b"><img src="https://x/y.png" alt="y">`,
+	});
 });

@@ -29,6 +29,15 @@ describe("markdown", () => {
 		);
 	});
 
+	it("shows an image as an image, and one with a video's URL as a video", async () => {
+		expect(await markdown({ text: "![a](https://x/a.png?of=b.mp4)" })).toBe(
+			'<p><img src="https://x/a.png?of=b.mp4" alt="a"></p>\n',
+		);
+		expect(await markdown({ text: '![a "b"](</m/a".MP4?x=1&amp;y=2>)' })).toBe(
+			'<p><video controls preload="metadata" src="/m/a%22.MP4?x=1&amp;y=2" aria-label="a &quot;b&quot;"></video></p>\n',
+		);
+	});
+
 	it("renders ordinary markdown", async () => {
 		const html = await markdown({ text: "**bold** and _italic_" });
 		expect(html).toContain("<strong>bold</strong>");

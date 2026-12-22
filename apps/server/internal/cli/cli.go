@@ -54,6 +54,7 @@ func init() {
 		{"block put", "<pr> <tab> <file|->", "Insert a block into a tab, or replace the block with the same id. Keeps the tab's stale mark.", setupBlockPut},
 		{"block mv", "<pr> <tab> <block> <to-tab>", "Move a block to the top level of a tab (possibly the same one). Keeps the stale marks.", setupBlockMv},
 		{"block rm", "<pr> <tab> <block>", "Remove a block. Keeps the tab's stale mark.", setupBlockRm},
+		{"media put", "<pr> <file>", "Keep an image or video for the PR's page; print the markdown that shows it in a tab or the chat.", setupMediaPut},
 		{"recipe", "[name]", "List the tab recipes, or print one.", setupRecipe},
 		{"guide", "[type]", "List the block types, or print one's guide and JSON Schema.", setupGuide},
 		{"schema", "[name]", "List the JSON Schemas of the tab and block files, or print one.", setupSchema},

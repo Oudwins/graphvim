@@ -1,3 +1,4 @@
+import type { EngineTable } from "@graphvim/engines";
 import type { Engines, Host } from "@graphvim/review";
 import { assembleExport, exportFileName } from "./assemble.ts";
 import { prerender } from "./prerender.tsx";
@@ -15,6 +16,33 @@ const save = (html: string, name: string) => {
 	link.download = name;
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(url), 10_000);
+};
+
+// The images and videos the daemon keeps for the PR, in rendered markdown,
+// without a fragment (`#t=5`), which the data URL then keeps.
+const MEDIA = /(?<= src=")\/api\/pr\/[^"]+\/media\/[^"#]+/g;
+
+const dataUrl = async (path: string) => {
+	const res = await fetch(path);
+	// Missing on the page too: it does not hold up the file.
+	if (!res.ok) return path;
+	const blob = await res.blob();
+	return new Promise<string>((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result));
+		reader.onerror = () => reject(reader.error);
+		reader.readAsDataURL(blob);
+	});
+};
+
+// The file has no daemon to load media from, so it holds them.
+const inlineMedia = async (markdown: EngineTable["markdown"]) => {
+	for (const [key, html] of Object.entries(markdown)) {
+		const urls = new Map<string, string>();
+		for (const path of new Set(html.match(MEDIA)))
+			urls.set(path, await dataUrl(path));
+		markdown[key] = html.replace(MEDIA, (path) => urls.get(path) ?? path);
+	}
 };
 
 let running = false;
@@ -55,6 +83,7 @@ export async function exportReview(
 					`Exporting: rendering tab ${Math.min(done + 1, total)} of ${total}…`,
 				),
 		);
+		await inlineMedia(table.markdown);
 		const { pr } = snapshot;
 		const name = exportFileName(pr);
 		save(
