@@ -423,10 +423,11 @@ func TestNewSessionAndStream(t *testing.T) {
 
 func TestCancel(t *testing.T) {
 	s, rec := startSession(t, harness(t, "full"), options(t))
+	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- s.Prompt(context.Background(), "wait", nil) }()
+	go func() { done <- s.Prompt(ctx, "wait", nil) }()
 	rec.wait(t, 1)
-	s.Cancel()
+	cancel()
 	select {
 	case err := <-done:
 		if !errors.Is(err, agents.ErrInterrupted) {
@@ -438,15 +439,6 @@ func TestCancel(t *testing.T) {
 	events := rec.take()
 	if last := events[len(events)-1]; last.Type != agents.EventItemCompleted || last.Item.Text != "working" {
 		t.Fatalf("last event %s", shape(last))
-	}
-}
-
-func TestContextCancelsTurn(t *testing.T) {
-	s, _ := startSession(t, harness(t, "full"), options(t))
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	if err := s.Prompt(ctx, "wait", nil); !errors.Is(err, agents.ErrInterrupted) {
-		t.Fatalf("err %v", err)
 	}
 }
 

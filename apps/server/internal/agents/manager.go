@@ -412,8 +412,6 @@ func (m *Manager) SendNow(pr paths.PR, turn string) error {
 		return err
 	}
 	c.queue = slices.Insert(c.queue, 0, q)
-	// Only the turn's own context stops it: Session.Cancel stops whichever
-	// turn runs when it is called, which may be this message's by then.
 	c.stopRunning()
 	return nil
 }
@@ -476,26 +474,21 @@ func (m *Manager) Interrupt(pr paths.PR) error {
 		return err
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, q := range c.queue {
 		c.add(Event{Type: EventTurnEnded, Turn: q.turn, Status: TurnInterrupted})
 	}
 	c.queue = nil
-	session := c.stopRunning()
-	c.mu.Unlock()
-	// Not under c.mu: the session takes its own lock to cancel, which it
-	// holds while it emits, and emit takes c.mu.
-	if session != nil {
-		session.Cancel()
-	}
+	c.stopRunning()
 	return nil
 }
 
-// stopRunning ends the running turn, if any, as interrupted, and returns
-// the session that runs it. The caller holds c.mu.
-func (c *chat) stopRunning() Session {
+// stopRunning ends the running turn, if any, as interrupted. The caller
+// holds c.mu.
+func (c *chat) stopRunning() {
 	r := c.running
 	if r == nil {
-		return nil
+		return
 	}
 	r.interrupted = true
 	session := c.session
@@ -513,7 +506,6 @@ func (c *chat) stopRunning() Session {
 			c.closeSession()
 		}
 	})
-	return session
 }
 
 // SetReasoning selects a level for the next prompt of the displayed model.

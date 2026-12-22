@@ -427,7 +427,6 @@ export function Chat(props: {
 				previews: images.map((image) => image.url),
 				items: [],
 				status: busy(view()) ? "queued" : "waiting",
-				sent: Date.now(),
 				streaming: new Set(),
 			},
 		]);
@@ -909,7 +908,7 @@ function TurnView(props: {
 				</Show>
 				{props.turn.text}
 			</div>
-			<Show when={props.turn.status === "queued"}>
+			<Show when={props.turn.status === "queued" && props.turn.sent}>
 				<div class="gv-chat-queued">
 					<time>
 						{new Date(props.turn.sent ?? 0).toLocaleTimeString([], {

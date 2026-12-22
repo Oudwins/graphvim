@@ -288,17 +288,15 @@ type Session interface {
 	// after Start, then StartOptions.OptionsChanged is called.
 	Commands() []Command
 	// Prompt sends one message, its text and images, and returns when the
-	// agent's turn ends: nil when it completed, ErrInterrupted after
-	// Cancel.
+	// agent's turn ends: nil when it completed, ErrInterrupted when ctx
+	// ended, which stops the turn.
 	Prompt(ctx context.Context, text string, images []ImageData) error
 	// SetModel switches the model for the next turns.
 	SetModel(ctx context.Context, model string) error
-	// Cancel stops the running turn, if any.
-	Cancel()
 	// Close stops the agent.
 	Close() error
 }
 
-// ErrInterrupted is what Session.Prompt returns for a turn stopped by
-// Cancel.
+// ErrInterrupted is what Session.Prompt returns for a turn stopped by its
+// context.
 var ErrInterrupted = errors.New("agents: turn interrupted")

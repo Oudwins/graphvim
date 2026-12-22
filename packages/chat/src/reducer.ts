@@ -25,7 +25,7 @@ export type Turn = {
 		| "running"
 		| NonNullable<ChatEvent["status"]>;
 	readonly error?: string;
-	// When it was sent, for a queued one.
+	// When the daemon queued it; until it says so, nothing can be done to it.
 	readonly sent?: number;
 	readonly started?: number;
 	readonly duration?: number;
