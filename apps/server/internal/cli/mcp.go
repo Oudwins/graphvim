@@ -323,6 +323,16 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
+		Name:        "media",
+		Description: "Keep an image (PNG, JPEG, GIF, WebP) or video (MP4, WebM, MOV) on this machine for the page, such as a screenshot or a recording you made; path is absolute. Answers the markdown that shows it: put that in your answer, or in any markdown field of a block. A path of this machine in markdown shows nothing.",
+		InputSchema: object(map[string]any{"path": str}, "path"),
+		run: func(a *app, pr, _ string, in json.RawMessage) (string, bool) {
+			return args(in, func(v struct{ Path string }) (string, bool) {
+				return a.cli("", "media", "put", pr, v.Path)
+			})
+		},
+	},
+	{
 		Name:        "cite",
 		Description: `Point at lines of the files the PR changes (the files diff lists); the reviewer can jump to them. Any other file is refused, as the page shows only the diff: quote other code in your answer instead. side is "RIGHT" (the new file) or "LEFT" (the old one), lines is [start, end].`,
 		InputSchema: object(map[string]any{"refs": map[string]any{"type": "array", "items": object(map[string]any{

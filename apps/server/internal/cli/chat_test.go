@@ -150,6 +150,10 @@ func TestChatEndToEnd(t *testing.T) {
 	if code, _, stderr := c.run("prepare", "7"); code != 0 {
 		t.Fatal(stderr)
 	}
+	shot := filepath.Join(t.TempDir(), "shot [1].png")
+	if err := os.WriteFile(shot, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var answers map[int]string
 	var h *fake.Harness
 	h = &fake.Harness{Script: func(prompt string) fake.Reply {
@@ -171,6 +175,8 @@ func TestChatEndToEnd(t *testing.T) {
 				call(14, "comment", `{"path":"a.go","side":"RIGHT","lines":[3,3],"body":" "}`),
 				call(15, "reply", `{"thread":"PRRT_nope","body":"Agreed."}`),
 				call(16, "screen", `{}`),
+				call(17, "media", `{"path":"`+shot+`"}`),
+				call(18, "media", `{"path":"`+filepath.Dir(shot)+`"}`),
 			)
 		}, Events: fake.Text("a1", "Done.")}
 	}}
@@ -205,7 +211,7 @@ func TestChatEndToEnd(t *testing.T) {
 
 	checks := map[int]string{
 		1:  "- prose: One short markdown section",
-		2:  "diff doc threads screen guide show cite comment reply tab_put tab_rm block_put block_rm",
+		2:  "diff doc threads screen guide show media cite comment reply tab_put tab_rm block_put block_rm",
 		4:  "h1 a.go @@",
 		5:  "shown in the chat",
 		6:  "isError: refused; fix these and call it again:\nblocks[0].items[0].severity: string must be one of [high medium low]",
@@ -219,6 +225,8 @@ func TestChatEndToEnd(t *testing.T) {
 		14: "isError: refused; fix these and call it again:\nbody: body is empty",
 		15: `isError: refused; fix these and call it again:` + "\n" + `thread: not a thread of the PR: "PRRT_nope"`,
 		16: `"selected": "a"`,
+		17: `![shot \[1\].png](/api/pr/acme/widgets/7/media/`,
+		18: "is not a PNG, JPEG, GIF or WebP image, or an MP4, WebM or MOV video",
 	}
 	for id, want := range checks {
 		if !strings.Contains(answers[id], want) {

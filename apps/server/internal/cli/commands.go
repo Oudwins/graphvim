@@ -392,6 +392,38 @@ func setupBlockRm(fs *flag.FlagSet) func(*app, []string) error {
 	}
 }
 
+func setupMediaPut(fs *flag.FlagSet) func(*app, []string) error {
+	return func(a *app, pos []string) error {
+		if err := want(pos, 2, "<pr> <file>"); err != nil {
+			return err
+		}
+		file := pos[1]
+		if !filepath.IsAbs(file) {
+			wd, err := a.getwd()
+			if err != nil {
+				return err
+			}
+			file = filepath.Join(wd, file)
+		}
+		pr, err := a.resolvePR(pos[0])
+		if err != nil {
+			return err
+		}
+		c, err := a.ensure()
+		if err != nil {
+			return err
+		}
+		body, _ := json.Marshal(api.MediaInput{Path: file})
+		var res api.Media
+		if err := c.do("POST", prPath(pr)+"/media", body, &res); err != nil {
+			return err
+		}
+		alt := strings.NewReplacer("[", `\[`, "]", `\]`, `\`, `\\`).Replace(filepath.Base(file))
+		fmt.Fprintf(a.stdout, "![%s](%s)\n", alt, res.URL)
+		return nil
+	}
+}
+
 func setupRecipe(fs *flag.FlagSet) func(*app, []string) error {
 	return func(a *app, pos []string) error {
 		switch len(pos) {

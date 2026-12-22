@@ -671,8 +671,12 @@
 	background: none;
 }
 
-.gv-md img {
+.gv-md :is(img, video) {
 	max-width: 100%;
+}
+
+.gv-md video {
+	max-height: 70vh;
 }
 
 /* Separate borders, so the table keeps the padding that lines it up with
