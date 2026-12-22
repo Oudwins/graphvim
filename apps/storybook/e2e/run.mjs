@@ -796,8 +796,9 @@ check(
 		for (const [name, candidates] of [
 			["a", "approve"],
 			["ap", "approve"],
-			["s", "submit"],
+			["s", "submit, send"],
 			["sub", "submit"],
+			["se", "send"],
 			["r", "resolve"],
 			["res", "resolve"],
 			["d", "delete, download"],
