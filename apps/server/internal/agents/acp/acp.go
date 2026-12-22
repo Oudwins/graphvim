@@ -340,13 +340,20 @@ func (s *session) Prompt(ctx context.Context, text string, images []agents.Image
 	s.done = map[string]bool{}
 	s.mu.Unlock()
 
-	stop := context.AfterFunc(ctx, s.Cancel)
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
+		s.Cancel()
+	})
 	var res promptResult
 	err := s.conn.call(context.Background(), "session/prompt", map[string]any{
 		"sessionId": s.id,
 		"prompt":    prompt,
 	}, &res)
-	stop()
+	// A cancel under way is waited for, so it never reaches the next turn.
+	if !stop() {
+		<-stopped
+	}
 
 	s.mu.Lock()
 	cancelled := s.cancelled

@@ -8,6 +8,9 @@ vi.mock("../api/client.ts", () => ({
 	chatEventsUrl: () => "/chat/events",
 	sendTurn: async (...args: unknown[]) => void calls.push(["send", ...args]),
 	warmChat: async (...args: unknown[]) => void calls.push(["warm", ...args]),
+	unqueueTurn: async (...args: unknown[]) =>
+		void calls.push(["unqueue", ...args]),
+	sendTurnNow: async (...args: unknown[]) => void calls.push(["now", ...args]),
 	interrupt: async (...args: unknown[]) =>
 		void calls.push(["interrupt", ...args]),
 	setAgent: async (...args: unknown[]) => void calls.push(["agent", ...args]),
@@ -73,6 +76,8 @@ describe("createLiveChatHost", () => {
 			text: "and on 429?",
 			context: { tab: "review" },
 		});
+		await host.unqueue("t2");
+		await host.sendNow("t3");
 		await host.setAgent("codex", "");
 		await host.setAgent("codex", "astra", "high");
 		await host.interrupt();
@@ -84,6 +89,8 @@ describe("createLiveChatHost", () => {
 				pr,
 				{ id: "t2", text: "and on 429?", context: { tab: "review" } },
 			],
+			["unqueue", pr, "t2"],
+			["now", pr, "t3"],
 			["agent", pr, { harness: "codex", model: "" }],
 			["agent", pr, { harness: "codex", model: "astra", reasoning: "high" }],
 			["interrupt", pr],

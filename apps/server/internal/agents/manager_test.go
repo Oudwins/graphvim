@@ -302,6 +302,76 @@ func TestQueuedTurnRunsAfter(t *testing.T) {
 	}
 }
 
+// turns is the events that say when each turn was queued, began and ended,
+// as "type id".
+func turns(events []agents.Event) string {
+	out := []string{}
+	for _, e := range events {
+		if strings.HasPrefix(e.Type, "turn.") {
+			out = append(out, strings.TrimPrefix(e.Type, "turn.")+" "+e.Turn)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func TestUnqueuedMessageNeverRuns(t *testing.T) {
+	release := make(chan struct{})
+	claude := &fake.Harness{Script: func(p string) fake.Reply {
+		if strings.HasSuffix(p, "first") {
+			return fake.Reply{Before: func() { <-release }}
+		}
+		return fake.Reply{}
+	}}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
+	for _, text := range []string{"first", "second", "third"} {
+		e.m.Send(pr, text, text, agents.TurnContext{})
+	}
+	if err := e.m.Unqueue(pr, "second"); err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range []string{"first", "second", "nope"} {
+		if err := e.m.Unqueue(pr, turn); !errors.Is(err, agents.ErrNotQueued) {
+			t.Fatalf("unqueue %s: %v", turn, err)
+		}
+	}
+	close(release)
+	events := e.wait(t, ended(2))
+	if got := turns(events); got != "started first, queued second, queued third, removed second, ended first, started third, ended third" {
+		t.Fatalf("turns: %s", got)
+	}
+	if p := claude.Prompts(); len(p) != 2 || !strings.HasSuffix(p[1], "third") {
+		t.Fatalf("prompts %q", p)
+	}
+}
+
+func TestSendNowRunsAheadOfTheQueue(t *testing.T) {
+	claude := &fake.Harness{Script: func(p string) fake.Reply { return fake.Reply{Hold: strings.HasSuffix(p, "slow")} }}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude})
+	e.m.Send(pr, "slow", "slow", agents.TurnContext{})
+	e.wait(t, func([]agents.Event) bool { return len(claude.Prompts()) == 1 })
+	e.m.Send(pr, "second", "second", agents.TurnContext{})
+	e.m.Send(pr, "third", "third", agents.TurnContext{})
+	if err := e.m.SendNow(pr, "slow"); !errors.Is(err, agents.ErrNotQueued) {
+		t.Fatalf("send the running turn now: %v", err)
+	}
+	if err := e.m.SendNow(pr, "third"); err != nil {
+		t.Fatal(err)
+	}
+	events := e.wait(t, ended(3))
+	if got := turns(events); got != "started slow, queued second, queued third, ended slow, started third, ended third, started second, ended second" {
+		t.Fatalf("turns: %s", got)
+	}
+	statuses := []string{}
+	for _, ev := range events {
+		if ev.Type == agents.EventTurnEnded {
+			statuses = append(statuses, ev.Status)
+		}
+	}
+	if got := strings.Join(statuses, ","); got != "interrupted,completed,completed" {
+		t.Fatalf("statuses %s", got)
+	}
+}
+
 func TestFailureEndsTurnAndNextResumes(t *testing.T) {
 	prompts := 0
 	claude := &fake.Harness{Resumable: true, Script: func(string) fake.Reply {
@@ -668,7 +738,7 @@ func TestRestartEndsAnOpenTurn(t *testing.T) {
 	dir := t.TempDir()
 	// A turn running, one queued after it, and a line the crash cut short.
 	line := `{"seq":1,"at":"2026-01-01T00:00:00Z","type":"turn.started","turn":"t1","text":"hi","context":{}}` + "\n" +
-		`{"seq":2,"at":"2026-01-01T00:00:00Z","type":"turn.started","turn":"t2","text":"and","context":{}}` + "\n" +
+		`{"seq":2,"at":"2026-01-01T00:00:00Z","type":"turn.queued","turn":"t2","text":"and","context":{}}` + "\n" +
 		`{"seq":3,"at":"2026`
 	if err := os.WriteFile(filepath.Join(dir, "chat.jsonl"), []byte(line), 0o600); err != nil {
 		t.Fatal(err)
@@ -678,7 +748,7 @@ func TestRestartEndsAnOpenTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := types(events); got != "turn.started turn.started turn.ended:failed turn.ended:failed" || events[3].Seq != 4 {
+	if got := types(events); got != "turn.started turn.queued turn.ended:failed turn.ended:failed" || events[3].Seq != 4 {
 		t.Fatalf("events %s", got)
 	}
 	// The recovery's lines are whole: a daemon started again reads them.

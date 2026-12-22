@@ -5,6 +5,7 @@ import type {
 	ChatState,
 	Screen,
 	TurnContext,
+	TurnInput,
 } from "@graphvim/protocol";
 import { createSignal } from "solid-js";
 
@@ -187,36 +188,70 @@ export function createFixtureChat(
 	let running: string | undefined;
 	// The images sent, as data URLs by the ids the daemon would give them.
 	const images = new Map<string, string>();
+	// A message as its turn.queued and turn.started carry it.
+	const message = ({ id, text, context, images: own = [] }: TurnInput) => ({
+		turn: id,
+		text,
+		context,
+		images: own.map(({ mimeType, data }) => {
+			const image = `image${images.size + 1}`;
+			images.set(image, `data:${mimeType};base64,${data}`);
+			return { id: image, mimeType };
+		}),
+	});
+	let queue: ReturnType<typeof message>[] = [];
+	const run = async (sent: ReturnType<typeof message>) => {
+		const { turn, text } = sent;
+		running = turn;
+		push({ type: "turn.started", ...sent });
+		state({ status: "running" });
+		for (const step of answer(text)) {
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			if (running !== turn) return;
+			push({ ...step, turn });
+		}
+		if (!text.includes("slow")) next(text.includes("fail") ? "failed" : "idle");
+	};
+	const next = (status: ChatState["status"]) => {
+		running = undefined;
+		const [first, ...rest] = queue;
+		queue = rest;
+		if (first) run(first);
+		else state({ status });
+	};
+	const stop = () => {
+		if (running)
+			push({ type: "turn.ended", turn: running, status: "interrupted" });
+		next("idle");
+	};
 	return {
 		view,
 		harnesses: () => [...catalog.keys()],
 		connection: () => "live",
-		send: async ({ id: turn, text, context, images: sentImages = [] }) => {
-			sent.push({ text, context });
-			running = turn;
-			const kept = sentImages.map(({ mimeType, data }) => {
-				const id = `image${images.size + 1}`;
-				images.set(id, `data:${mimeType};base64,${data}`);
-				return { id, mimeType };
-			});
-			push({ type: "turn.started", turn, text, context, images: kept });
-			state({ status: "running" });
-			for (const step of answer(text)) {
-				await new Promise((resolve) => setTimeout(resolve, 40));
-				if (running !== turn) return;
-				push({ ...step, turn });
-			}
-			if (!text.includes("slow")) {
-				running = undefined;
-				state({ status: text.includes("fail") ? "failed" : "idle" });
-			}
+		send: async (input) => {
+			sent.push({ text: input.text, context: input.context });
+			const own = message(input);
+			if (!running) return run(own);
+			queue = [...queue, own];
+			push({ type: "turn.queued", ...own });
+		},
+		unqueue: async (turn) => {
+			queue = queue.filter((q) => q.turn !== turn);
+			push({ type: "turn.removed", turn });
+		},
+		sendNow: async (turn) => {
+			queue = [
+				...queue.filter((q) => q.turn === turn),
+				...queue.filter((q) => q.turn !== turn),
+			];
+			stop();
 		},
 		image: (id) => images.get(id) ?? "",
 		interrupt: async () => {
-			const turn = running;
-			running = undefined;
-			if (turn) push({ type: "turn.ended", turn, status: "interrupted" });
-			state({ status: "idle" });
+			for (const { turn } of queue)
+				push({ type: "turn.ended", turn, status: "interrupted" });
+			queue = [];
+			stop();
 		},
 		setAgent: async (harness, model, reasoning) =>
 			state(agent(harness, model, reasoning)),

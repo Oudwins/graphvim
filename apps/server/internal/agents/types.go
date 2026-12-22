@@ -20,8 +20,13 @@ import (
 const (
 	// The harness, model or status changed. Chat is set.
 	EventChat = "chat.updated"
-	// A message was sent: Turn, Text and Context are set, and Images when
-	// it carries any.
+	// A message was sent while another turn runs, and waits for it: the
+	// fields of EventTurnStarted, which follows when its turn comes.
+	EventTurnQueued = "turn.queued"
+	// A queued message was taken back before its turn came: Turn.
+	EventTurnRemoved = "turn.removed"
+	// A message's turn began: Turn, Text and Context are set, and Images
+	// when it carries any.
 	EventTurnStarted = "turn.started"
 	// An item began. Turn and Item are set.
 	EventItemStarted = "item.started"

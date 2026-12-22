@@ -28,6 +28,8 @@ func registerChat(mux *http.ServeMux, h *handlers) {
 	mux.HandleFunc("GET /api/agents", h.agents)
 	mux.HandleFunc("GET "+prPath+"/chat/events", h.chatEvents)
 	mux.HandleFunc("POST "+prPath+"/chat/turns", h.chatTurn)
+	mux.HandleFunc("DELETE "+prPath+"/chat/turns/{turn}", h.queuedTurn((*agents.Manager).Unqueue))
+	mux.HandleFunc("POST "+prPath+"/chat/turns/{turn}/now", h.queuedTurn((*agents.Manager).SendNow))
 	mux.HandleFunc("GET "+prPath+"/chat/images/{image}", h.chatImage)
 	mux.HandleFunc("POST "+prPath+"/chat/interrupt", h.chatInterrupt)
 	mux.HandleFunc("POST "+prPath+"/chat/warm", h.chatWarm)
@@ -138,6 +140,26 @@ func (h *handlers) chatTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// queuedTurn handles a request on a message that waits for its turn, with
+// what act does to it.
+func (h *handlers) queuedTurn(act func(*agents.Manager, paths.PR, string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pr, ok := h.pr(w, r)
+		if !ok {
+			return
+		}
+		err := act(h.d.Agents, pr, r.PathValue("turn"))
+		switch {
+		case errors.Is(err, agents.ErrNotQueued):
+			http.Error(w, "the message is not queued any more", http.StatusConflict)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
 }
 
 // chatImage serves an image sent in the PR's chat.

@@ -75,7 +75,7 @@ describe("reduce", () => {
 	it("times work from the first activity and skips canceled queued turns", () => {
 		const view = fold([
 			ev({ type: "turn.started", turn: "t1", text: "review" }),
-			ev({ type: "turn.started", turn: "t2", text: "queued" }),
+			ev({ type: "turn.queued", turn: "t2", text: "queued" }),
 			{
 				...ev({
 					type: "item.started",
@@ -92,6 +92,35 @@ describe("reduce", () => {
 		]);
 		expect(view.turns[0].duration).toBe(60);
 		expect(view.turns[1].duration).toBeUndefined();
+	});
+
+	it("keeps queued turns last, whichever of them runs first", () => {
+		const queued = fold([
+			ev({ type: "turn.started", turn: "t1", text: "one" }),
+			ev({ type: "turn.queued", turn: "t2", text: "two" }),
+			ev({ type: "turn.queued", turn: "t3", text: "three" }),
+		]);
+		const statuses = (view: typeof queued) =>
+			view.turns.map((turn) => `${turn.id} ${turn.status}`);
+		expect(statuses(queued)).toEqual(["t1 waiting", "t2 queued", "t3 queued"]);
+		expect(queued.turns[1]?.sent).toBe(Date.parse("2026-12-07T10:00:00Z"));
+
+		const now = [
+			ev({ type: "turn.ended", turn: "t1", status: "interrupted" }),
+			ev({ type: "turn.started", turn: "t3", text: "three" }),
+		].reduce(reduce, queued);
+		expect(statuses(now)).toEqual([
+			"t1 interrupted",
+			"t3 waiting",
+			"t2 queued",
+		]);
+
+		const removed = [
+			ev({ type: "turn.removed", turn: "t2" }),
+			ev({ type: "turn.ended", turn: "t3", status: "completed" }),
+		].reduce(reduce, now);
+		expect(removed.turns[2]?.status).toBe("removed");
+		expect(busy(removed)).toBe(false);
 	});
 
 	it("ignores an event it has folded already", () => {

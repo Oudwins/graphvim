@@ -134,7 +134,7 @@ var (
 // Schemas for the agent chat's enums.
 var (
 	chatEventSchema = z.Struct(z.Shape{
-		"type":   z.String().OneOf([]string{agents.EventChat, agents.EventTurnStarted, agents.EventItemStarted, agents.EventItemDelta, agents.EventItemUpdated, agents.EventItemCompleted, agents.EventTurnEnded}),
+		"type":   z.String().OneOf([]string{agents.EventChat, agents.EventTurnQueued, agents.EventTurnRemoved, agents.EventTurnStarted, agents.EventItemStarted, agents.EventItemDelta, agents.EventItemUpdated, agents.EventItemCompleted, agents.EventTurnEnded}),
 		"status": z.String().OneOf([]string{"", agents.TurnCompleted, agents.TurnInterrupted, agents.TurnFailed}),
 	})
 	chatStateSchema = z.Struct(z.Shape{

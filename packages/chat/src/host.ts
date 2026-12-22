@@ -13,6 +13,10 @@ export type ChatHost = {
 	// Each resolves once the daemon took it; what follows arrives in view.
 	// A message's id, the page's, is its turn's.
 	send(turn: TurnInput): Promise<void>;
+	// A queued message, by its turn's id: taken back, or run now, ahead of
+	// the others, which stops the running turn. Refused once its turn came.
+	unqueue(turn: string): Promise<void>;
+	sendNow(turn: string): Promise<void>;
 	// The URL of an image sent in the chat, by its id.
 	image(id: string): string;
 	interrupt(): Promise<void>;
