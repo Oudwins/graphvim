@@ -20,7 +20,9 @@ export default defineConfig({
 	plugins: [
 		tanstackRouter({ target: "solid", autoCodeSplitting: true }),
 		tailwindcss(),
-		solid(),
+		// Solid's Chrome performance tracks record every computation of every
+		// row, which holds up a page of thousands of diff rows for seconds.
+		solid({ performanceTracks: false }),
 	],
 	// The engines worker loads highlighter languages on demand.
 	worker: { format: "es" },
