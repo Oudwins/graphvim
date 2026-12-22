@@ -37,10 +37,10 @@ const dataUrl = async (path: string) => {
 // The file has no daemon to load media from, so it holds them.
 const inlineMedia = async (markdown: EngineTable["markdown"]) => {
 	for (const [key, html] of Object.entries(markdown)) {
-		let inlined = html;
+		const urls = new Map<string, string>();
 		for (const path of new Set(html.match(MEDIA)))
-			inlined = inlined.replaceAll(path, await dataUrl(path));
-		markdown[key] = inlined;
+			urls.set(path, await dataUrl(path));
+		markdown[key] = html.replace(MEDIA, (path) => urls.get(path) ?? path);
 	}
 };
 

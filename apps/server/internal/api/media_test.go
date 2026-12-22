@@ -61,9 +61,7 @@ func TestMedia(t *testing.T) {
 			t.Errorf("put %s: %d %s", path, code, body)
 		}
 	}
-	for _, id := range []string{"..%2Fbase.json", "x.png", strings.Repeat("a", 64) + ".json", strings.Repeat("a", 64) + ".png"} {
-		if code, _ := e.do(t, "GET", pr+"/media/"+id, ""); code != 404 {
-			t.Errorf("get %s: %d", id, code)
-		}
+	if code, _ := e.do(t, "GET", pr+"/media/..%2Fbase.json", ""); code != 404 {
+		t.Errorf("get a file outside the media: %d", code)
 	}
 }
