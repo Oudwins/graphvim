@@ -160,6 +160,7 @@ export type View = {
   tab?: string;
   cursors?: { [key: string]: string };
   zooms?: { [key: string]: number };
+  suggestions?: { [key: string]: string };
 };
 
 export type ViewState = {
@@ -168,4 +169,5 @@ export type ViewState = {
   tab?: string;
   cursors?: { [key: string]: string };
   zooms?: { [key: string]: number };
+  suggestions?: { [key: string]: string };
 };

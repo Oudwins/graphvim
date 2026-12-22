@@ -17,5 +17,6 @@ import (
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/prose"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/pseudocode"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/section"
+	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/suggestions"
 	_ "github.com/Oudwins/graphvim/apps/server/internal/catalog/table"
 )

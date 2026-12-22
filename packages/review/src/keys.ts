@@ -19,6 +19,7 @@ import {
 	ownPending,
 	pickThread,
 } from "./threads/logic.ts";
+import { type Decision, threadInput, toggled } from "./threads/suggestions.ts";
 import { yankText } from "./yank.ts";
 
 // What a diff or excerpt row says about its line (see `LineRow`).
@@ -112,15 +113,56 @@ export const REVIEW_BINDINGS: Binding[] = [
 	bind("za", "review.fold", "Review", "Fold or unfold"),
 	bind("o", "review.fold", "Review", "Fold or unfold"),
 	bind("Enter", "review.fold", "Review", "Fold or unfold"),
-	bind("Ctrl-y", "review.fold", "Review", "Fold or unfold"),
 	bind("zM", "review.foldAll", "Review", "Fold everything"),
 	bind("zR", "review.unfoldAll", "Review", "Unfold everything"),
 	bind("x", "review.toggleReviewed", "Review", "Toggle hunk reviewed"),
+	bind("Ctrl-y", "review.toggleReviewed", "Review", "Toggle hunk reviewed"),
 	bind("y", "review.yank", "Review", "Yank path:lines, or the text"),
 	bind("c", "review.comment", "Comments", "Comment on line or selection"),
 	bind("r", "review.reply", "Comments", "Reply to thread"),
 	bind("C", "review.prComment", "Comments", "General comment on the PR"),
 	bind("t", "review.toggleThreads", "Comments", "Expand or collapse threads"),
+	// On a suggested comment Ctrl-y accepts it, as it accepts a completion in
+	// vim; anywhere else it marks the hunk reviewed (bound above).
+	{
+		...bind(
+			"Ctrl-y",
+			"suggestion.approve",
+			"Suggestions",
+			"Approve the suggested comment, or undo",
+		),
+		when: (stop) => Boolean(stop.el.closest("[data-suggestion]")),
+	},
+	{
+		...bind(
+			"dd",
+			"suggestion.deny",
+			"Suggestions",
+			"Deny the suggested comment, or undo",
+		),
+		mode: "normal",
+	},
+	{
+		...bind(
+			"d",
+			"suggestion.deny",
+			"Suggestions",
+			"In visual mode: deny the selected suggested comments, or undo",
+		),
+		mode: "visual",
+	},
+	bind(
+		"]d",
+		"suggestion.next",
+		"Suggestions",
+		"Next suggested comment not approved or denied",
+	),
+	bind(
+		"[d",
+		"suggestion.prev",
+		"Suggestions",
+		"Previous suggested comment not approved or denied",
+	),
 	bind("gd", "types.inspect", "Types", "Inspect the contract's types"),
 	bind("gp", "types.pin", "Types", "Pin or unpin the inspector"),
 	bind("gq", "types.close", "Types", "Close the inspector"),
@@ -214,6 +256,106 @@ export function registerReviewCommands(
 		const line = stop && lineAt(stop.el);
 		return line ? review.threadsAt(line.side, line.num, line.path) : [];
 	};
+
+	// The suggested comment a row is in, if any.
+	const suggestionsAt = (stop: Stop) => {
+		const item = review.suggestion(
+			stop.el.closest("[data-suggestion]")?.getAttribute("data-suggestion") ??
+				"",
+		);
+		return item ? [item] : [];
+	};
+
+	// Ctrl-y and dd: the suggestions under the cursor or in the selection take
+	// the decision, or go back to open when they all have it. A sent one is
+	// GitHub's now.
+	const decide =
+		(to: Decision): Command =>
+		({ selection }) => {
+			const items = [...new Set(selection.flatMap(suggestionsAt))].filter(
+				(item) => review.decision(item.id) !== "sent",
+			);
+			if (!items.length) return flash("No suggested comment to decide here");
+			const next = toggled(
+				items.map((item) => review.decision(item.id)),
+				to,
+			);
+			review.decide(
+				items.map((item) => item.id),
+				next,
+			);
+			engine.clearVisual();
+			flush();
+			controls.rebuild();
+			flash(
+				`${items.length === 1 ? "Suggestion" : `${items.length} suggestions`} ${next === "open" ? "undecided" : next}`,
+			);
+		};
+
+	// :send: every suggestion not denied or sent goes to GitHub, those on
+	// lines as comments of the pending review, those on the PR in the
+	// review's body, and the review is submitted once the daemon has them
+	// all, after them in its outbox. A second :send waits for the first, or
+	// it would send the same ones again.
+	let sending = false;
+	const send = (event: string | undefined, body: readonly string[]) =>
+		mutate(async (mutations) => {
+			const name = reviewEvents[event ?? "comment"];
+			if (!name)
+				return void flash("Usage: :send [comment|approve|changes] [body]");
+			if (sending) return void flash("Still sending your suggested comments");
+			const items = review
+				.suggestions()
+				.filter(
+					(item) => !["denied", "sent"].includes(review.decision(item.id)),
+				);
+			if (!items.length)
+				return void flash(
+					"No suggested comment to send: each is denied or sent",
+				);
+			sending = true;
+			try {
+				const commit = oid();
+				// Every one settles before a :send may start again; the review
+				// goes only once they all reached the outbox.
+				const queued = await Promise.allSettled(
+					items.flatMap((item) => {
+						const { path, side } = item;
+						if (!path || !side) return [];
+						const input = threadInput({ ...item, path, side }, commit);
+						return [
+							review
+								.queue({ kind: "thread", ...input }, (id) =>
+									mutations.addThread({ id, ...input }),
+								)
+								.then(() => review.decide([item.id], "sent")),
+						];
+					}),
+				);
+				for (const result of queued)
+					if (result.status === "rejected") throw result.reason;
+				const onPr = items.filter((item) => !item.path);
+				const input = {
+					commitOid: commit,
+					event: name,
+					body: [body.join(" "), ...onPr.map((item) => item.body)]
+						.filter(Boolean)
+						.join("\n\n"),
+				};
+				await review.queue({ kind: "review", ...input }, (id) =>
+					mutations.submitReview({ id, ...input }),
+				);
+				review.decide(
+					onPr.map((item) => item.id),
+					"sent",
+				);
+			} finally {
+				sending = false;
+			}
+			flash(
+				`Sending ${items.length} suggested comment${items.length === 1 ? "" : "s"} with your review in the background, safe to close`,
+			);
+		});
 
 	const jumpTo = (token: string, dir: 1 | -1, count: number) => {
 		const match = engine.findStop(
@@ -477,6 +619,7 @@ export function registerReviewCommands(
 				);
 			}),
 		submit: ({ args }) => submitReview(args[0], args.slice(1)),
+		send: ({ args }) => send(args[0], args.slice(1)),
 		approve: ({ args }) => submitReview("approve", args),
 		// Into the merge queue when the base branch has one, else merged at
 		// once; GitHub refuses it once the PR's head is not the document's,
@@ -540,6 +683,18 @@ export function registerReviewCommands(
 		"review.prComment": prComment,
 		"review.toggleThreads": toggleThreads,
 		"review.yank": yank,
+		"suggestion.approve": decide("approved"),
+		"suggestion.deny": decide("denied"),
+		"suggestion.next": jump(
+			"group:undecided",
+			1,
+			"No suggested comment to decide below",
+		),
+		"suggestion.prev": jump(
+			"group:undecided",
+			-1,
+			"No suggested comment to decide above",
+		),
 		"tab.next": ({ count }) => {
 			const tabs = controls.tabs().length;
 			controls.showTab(count ? count - 1 : (controls.activeTab() + 1) % tabs);
@@ -649,6 +804,11 @@ export function registerReviewCommands(
 			" [body]",
 		),
 		exAction(
+			"send",
+			"Comments: Send every suggested comment not denied, and submit the review",
+			" [comment|approve|changes] [body]",
+		),
+		exAction(
 			"merge",
 			"Comments: Merge the PR, or add it to the merge queue",
 			" [merge|squash|rebase]",
@@ -680,6 +840,7 @@ export function registerReviewCommands(
 						"ex.delete",
 						"ex.submit",
 						"ex.approve",
+						"ex.send",
 						"ex.merge",
 						"ex.close",
 					]),

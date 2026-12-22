@@ -334,7 +334,7 @@ function Surface(props: {
 			childList: true,
 			subtree: true,
 			attributes: true,
-			attributeFilter: ["data-vim-stop", "hidden"],
+			attributeFilter: ["data-vim-stop", "data-vim-group", "hidden"],
 		});
 		// A key that comes before the frame acts on a checked cursor.
 		const offKeys = engine.on("keys", () => {

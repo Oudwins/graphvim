@@ -10,6 +10,7 @@ import type {
 	InterfacesTypeDefinition,
 	PseudocodeBlock,
 	Snapshot,
+	SuggestionsBlock,
 	Tab,
 	TableBlock,
 } from "@graphvim/protocol";
@@ -470,6 +471,54 @@ export const findings: FindingsBlock = {
 			severity: "medium",
 			note: '`Number("abc")` is `NaN`, which makes every bucket empty forever. Not in the diff, so there is no code to point at.',
 			refs: [],
+		},
+	],
+};
+
+// One of each place: new-file lines, old-file lines, and the PR itself.
+export const suggestions: SuggestionsBlock = {
+	id: "suggestions",
+	type: "suggestions",
+	summary: "From `/review`: two errors and two flags.",
+	items: [
+		{
+			id: "refund-undefined",
+			kind: "error",
+			severity: "high",
+			title: "refund is keyed by undefined for anonymous callers",
+			note: "Loose types: `req.user?.id` is passed where an id is required.",
+			body: "When `req.user` is missing this refunds the bucket keyed `undefined`, which every anonymous caller shares. Could this return 401 first, as the upload handler does?",
+			path: "src/server/upload.ts",
+			side: "RIGHT",
+			lines: [62, 62],
+		},
+		{
+			id: "limiter-memory",
+			kind: "error",
+			severity: "medium",
+			title: "Buckets live in one process's memory",
+			note: "Resilience: limits are per instance, so N servers allow N × perMinute.",
+			body: "With more than one server each keeps its own buckets, so the limit is per instance. Is that acceptable, or should the buckets live in Redis?",
+			path: "src/server/upload.ts",
+			side: "RIGHT",
+			lines: [20, 25],
+		},
+		{
+			id: "quota-dropped",
+			kind: "flag",
+			severity: "low",
+			title: "The plan's upload quota is no longer checked",
+			body: "Was dropping `checkQuota` intended? Plans with a `maxUploads` no longer limit anything.",
+			path: "src/server/limits.ts",
+			side: "LEFT",
+			lines: [1, 3],
+		},
+		{
+			id: "refund-test",
+			kind: "flag",
+			severity: "low",
+			title: "No test for the refund on delete",
+			body: "Is there a test that deleting an upload gives its token back? I couldn't find one.",
 		},
 	],
 };
