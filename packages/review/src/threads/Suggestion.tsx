@@ -20,6 +20,8 @@ export function SuggestionView(props: {
 	anchor: string;
 }) {
 	const review = useReview();
+	// The one :send sends: the first of its id in the document.
+	const item = () => review.suggestion(props.item.id) ?? props.item;
 	const decision = () => review.decision(props.item.id);
 	const id = () => `${props.anchor}/suggestion:${props.item.id}`;
 	return (
@@ -35,25 +37,21 @@ export function SuggestionView(props: {
 					decision() === "open" ? "suggestion undecided" : "suggestion"
 				}
 			>
-				<span class={["gv-suggestion-kind", props.item.kind]}>
-					{props.item.kind}
-				</span>
-				<span class={["gv-badge", props.item.severity]}>
-					{props.item.severity}
-				</span>
-				<span class="gv-suggestion-title">{props.item.title}</span>
-				<Show when={!props.item.path}>
-					<span class="gv-suggestion-place">{placeOf(props.item)}</span>
+				<span class={["gv-suggestion-kind", item().kind]}>{item().kind}</span>
+				<span class={["gv-badge", item().severity]}>{item().severity}</span>
+				<span class="gv-suggestion-title">{item().title}</span>
+				<Show when={!item().path}>
+					<span class="gv-suggestion-place">{placeOf(item())}</span>
 				</Show>
 				<span class="gv-suggestion-state">{stateLabels[decision()]}</span>
 			</div>
 			<Show when={decision() !== "denied"}>
 				<Markdown
 					class="gv-suggestion-body"
-					text={props.item.body}
+					text={item().body}
 					id={`${id()}/body`}
 				/>
-				<Show when={props.item.note}>
+				<Show when={item().note}>
 					{(note) => (
 						<div class="gv-suggestion-note">
 							<span class="gv-suggestion-why">why · for you only</span>

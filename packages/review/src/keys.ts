@@ -295,12 +295,15 @@ export function registerReviewCommands(
 	// :send: every suggestion not denied or sent goes to GitHub, those on
 	// lines as comments of the pending review, those on the PR in the
 	// review's body, and the review is submitted once the daemon has them
-	// all, after them in its outbox.
+	// all, after them in its outbox. A second :send waits for the first, or
+	// it would send the same ones again.
+	let sending = false;
 	const send = (event: string | undefined, body: readonly string[]) =>
 		mutate(async (mutations) => {
 			const name = reviewEvents[event ?? "comment"];
 			if (!name)
 				return void flash("Usage: :send [comment|approve|changes] [body]");
+			if (sending) return void flash("Still sending your suggested comments");
 			const items = review
 				.suggestions()
 				.filter(
@@ -310,36 +313,41 @@ export function registerReviewCommands(
 				return void flash(
 					"No suggested comment to send: each is denied or sent",
 				);
-			const commit = oid();
-			await Promise.all(
-				items.flatMap((item) => {
-					const { path, side } = item;
-					if (!path || !side) return [];
-					const input = threadInput({ ...item, path, side }, commit);
-					return [
-						review
-							.queue({ kind: "thread", ...input }, (id) =>
-								mutations.addThread({ id, ...input }),
-							)
-							.then(() => review.decide([item.id], "sent")),
-					];
-				}),
-			);
-			const onPr = items.filter((item) => !item.path);
-			const input = {
-				commitOid: commit,
-				event: name,
-				body: [body.join(" "), ...onPr.map((item) => item.body)]
-					.filter(Boolean)
-					.join("\n\n"),
-			};
-			await review.queue({ kind: "review", ...input }, (id) =>
-				mutations.submitReview({ id, ...input }),
-			);
-			review.decide(
-				onPr.map((item) => item.id),
-				"sent",
-			);
+			sending = true;
+			try {
+				const commit = oid();
+				await Promise.all(
+					items.flatMap((item) => {
+						const { path, side } = item;
+						if (!path || !side) return [];
+						const input = threadInput({ ...item, path, side }, commit);
+						return [
+							review
+								.queue({ kind: "thread", ...input }, (id) =>
+									mutations.addThread({ id, ...input }),
+								)
+								.then(() => review.decide([item.id], "sent")),
+						];
+					}),
+				);
+				const onPr = items.filter((item) => !item.path);
+				const input = {
+					commitOid: commit,
+					event: name,
+					body: [body.join(" "), ...onPr.map((item) => item.body)]
+						.filter(Boolean)
+						.join("\n\n"),
+				};
+				await review.queue({ kind: "review", ...input }, (id) =>
+					mutations.submitReview({ id, ...input }),
+				);
+				review.decide(
+					onPr.map((item) => item.id),
+					"sent",
+				);
+			} finally {
+				sending = false;
+			}
 			flash(
 				`Sending ${items.length} suggested comment${items.length === 1 ? "" : "s"} with your review in the background, safe to close`,
 			);

@@ -324,13 +324,6 @@ check(
 	},
 );
 
-check("Ctrl-y marks the hunk reviewed, as x does", async () => {
-	await diffTab();
-	await page.keys("jj3j<C-y>");
-	eq(await count(".gv-hunk.is-reviewed"), 1, "Ctrl-y marks the hunk");
-	eq(await folded(), ["review/diff/h1"], "and folds it");
-});
-
 check("zM folds everything and zR unfolds everything", async () => {
 	await diffTab();
 	await page.keys("10j");

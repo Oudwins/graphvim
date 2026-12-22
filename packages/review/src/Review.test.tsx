@@ -2066,4 +2066,43 @@ describe("suggested comments", () => {
 		});
 		expect(heads(root)).toEqual([["s3", "denied"]]);
 	});
+
+	it("a second :send while the first is queuing sends nothing more", async () => {
+		let release = () => {};
+		const pending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const addThread = vi.fn((_: AddThreadInput) => pending);
+		const submitReview = vi.fn(() => Promise.resolve());
+		const mutations = {
+			showVersion: async () => {},
+			dismiss: async () => {},
+			retry: async () => {},
+			addThread,
+			addReply: () => Promise.resolve(),
+			resolveThread: () => Promise.resolve(),
+			deleteComment: () => Promise.resolve(),
+			addComment: () => Promise.resolve(),
+			submitReview,
+			merge: () => Promise.resolve(),
+			close: () => Promise.resolve(),
+			attach: () => Promise.resolve(""),
+		};
+		mount({}, { snapshot: () => withSuggestions, mutations });
+		await settle();
+		for (let i = 0; i < 2; i++) {
+			await press(":");
+			const prompt = document.querySelector<HTMLInputElement>(".gv-prompt");
+			if (!prompt) throw new Error("no prompt");
+			prompt.value = ":send";
+			prompt.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+			);
+			await settle();
+		}
+		release();
+		await settle();
+		expect(addThread).toHaveBeenCalledTimes(2);
+		expect(submitReview).toHaveBeenCalledTimes(1);
+	});
 });
