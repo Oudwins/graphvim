@@ -36,7 +36,8 @@
 }
 
 /* Highlighted code: the engine sets both themes' colours on each span. */
-.gv-code span {
+.gv-code span,
+.gv-md pre code span {
 	color: color-mix(
 		in srgb,
 		light-dark(var(--shiki-light), var(--shiki-dark)) 87%,
