@@ -316,7 +316,9 @@ export function registerReviewCommands(
 			sending = true;
 			try {
 				const commit = oid();
-				await Promise.all(
+				// Every one settles before a :send may start again; the review
+				// goes only once they all reached the outbox.
+				const queued = await Promise.allSettled(
 					items.flatMap((item) => {
 						const { path, side } = item;
 						if (!path || !side) return [];
@@ -330,6 +332,8 @@ export function registerReviewCommands(
 						];
 					}),
 				);
+				for (const result of queued)
+					if (result.status === "rejected") throw result.reason;
 				const onPr = items.filter((item) => !item.path);
 				const input = {
 					commitOid: commit,
