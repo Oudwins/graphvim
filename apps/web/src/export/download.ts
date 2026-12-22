@@ -18,8 +18,9 @@ const save = (html: string, name: string) => {
 	setTimeout(() => URL.revokeObjectURL(url), 10_000);
 };
 
-// The images and videos the daemon keeps for the PR, in rendered markdown.
-const MEDIA = /(?<= src=")\/api\/pr\/[^"]+\/media\/[^"]+/g;
+// The images and videos the daemon keeps for the PR, in rendered markdown,
+// without a fragment (`#t=5`), which the data URL then keeps.
+const MEDIA = /(?<= src=")\/api\/pr\/[^"]+\/media\/[^"#]+/g;
 
 const dataUrl = async (path: string) => {
 	const res = await fetch(path);

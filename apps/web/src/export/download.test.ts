@@ -53,7 +53,7 @@ it("holds the daemon's media, and leaves other URLs and missing media", async ()
 	const kept = "/api/pr/o/r/7/media/a.mp4";
 	const gone = "/api/pr/o/r/7/media/b.png";
 	markdown = {
-		a: `<video controls src="${kept}"></video><code>${kept}</code><img src="${gone}" alt="b"><img src="https://x/y.png" alt="y">`,
+		a: `<video controls src="${kept}#t=1"></video><code>${kept}</code><img src="${gone}" alt="b"><img src="https://x/y.png" alt="y">`,
 	};
 	vi.stubGlobal("fetch", async (path: string) =>
 		path === gone
@@ -63,6 +63,6 @@ it("holds the daemon's media, and leaves other URLs and missing media", async ()
 	vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
 	await exportReview(host, engines, () => {});
 	expect(markdown).toEqual({
-		a: `<video controls src="data:video/mp4;base64,eA=="></video><code>${kept}</code><img src="${gone}" alt="b"><img src="https://x/y.png" alt="y">`,
+		a: `<video controls src="data:video/mp4;base64,eA==#t=1"></video><code>${kept}</code><img src="${gone}" alt="b"><img src="https://x/y.png" alt="y">`,
 	});
 });
