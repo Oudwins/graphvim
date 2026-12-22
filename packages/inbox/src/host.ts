@@ -10,11 +10,13 @@ import { matches } from "./filter.ts";
 import { type SectionId, SNOOZED } from "./text.ts";
 
 // What the page keeps while the user is away on a PR's page: the cursor's
-// row, the folds and the filter.
+// row, its place among the rows and the row above it, the folds, the filter
+// and the scroll position.
 export type View = {
-	cursor?: string;
+	cursor?: { key: string; index: number; above?: string | null };
 	folds: Partial<Record<SectionId, boolean>>;
 	filter: string;
+	scroll?: number;
 };
 
 // Everything the inbox needs from outside: the daemon's inbox and its

@@ -22,6 +22,7 @@ import {
 	prKey,
 	type Section,
 	sections,
+	type View,
 } from "./host.ts";
 import {
 	BINDINGS,
@@ -166,13 +167,19 @@ export function Inbox(props: { host: InboxHost }) {
 	// The row the cursor is on, followed by key across refreshes, folds and
 	// filters; its place, for the nearest row when its own is gone. Until the
 	// rows first show, the cursor waits for the row it was on when the user
-	// left, or the first PR.
-	let last = { key: saved.cursor ?? "", index: 0 };
+	// left, or the first PR when none is saved.
+	let last: NonNullable<View["cursor"]> = saved.cursor ?? { key: "", index: 0 };
 	let placed = false;
+	// Back from a PR's page, until a key or a click: what the user did there
+	// can move the PR (a comment makes it the newest of its group, a review
+	// puts it in another), now or once GitHub is read again. The cursor then
+	// stays in its place, on the row that followed the PR, as in a vim buffer
+	// whose line was moved away.
+	let parked = saved.cursor !== undefined;
 	let marked: Element | undefined;
 
-	const save = () =>
-		host.view.set({ cursor: last.key, folds: folds(), filter: filter() });
+	const save = (scroll?: number) =>
+		host.view.set({ cursor: last, folds: folds(), filter: filter(), scroll });
 
 	// Every row shows its distance from the cursor, the cursor row its own
 	// number, like Vim's number and relativenumber together.
@@ -216,7 +223,8 @@ export function Inbox(props: { host: InboxHost }) {
 		marked = cursor?.el;
 		marked?.setAttribute("data-cursor", "");
 		if (cursor?.key && placed) {
-			last = { key: cursor.key, index: cursor.index };
+			const above = engine.stops()[cursor.index - 1]?.key;
+			last = { key: cursor.key, index: cursor.index, above };
 			save();
 		}
 		number();
@@ -224,14 +232,24 @@ export function Inbox(props: { host: InboxHost }) {
 	const restore = () => {
 		const stops = engine.stops();
 		if (!stops.length) return;
-		const match = stops.find((stop) => stop.key === last.key);
+		const find = (key?: string | null) =>
+			key ? stops.findIndex((stop) => stop.key === key) : -1;
+		const own = find(last.key);
+		// Its place: below the row that was above it, unless that row is the
+		// one that moved.
+		const line = parked ? find(last.above) + 1 : 0;
+		const off = (index: number) => Math.abs(index - last.index);
+		const at = line && (own < 0 || off(line) <= off(own)) ? line : own;
+		const near = stops[Math.min(at < 0 ? last.index : at, stops.length - 1)];
 		if (!placed) {
 			placed = true;
-			const first = match ?? stops.find((s) => s.kind === "pr") ?? stops[0];
-			engine.setCursor(first ?? null);
-			return;
+			if (!last.key || saved.scroll === undefined) {
+				const first = stops.find((stop) => stop.kind === "pr") ?? stops[0];
+				engine.setCursor((last.key ? near : first) ?? null);
+				return;
+			}
+			window.scrollTo(0, saved.scroll);
 		}
-		const near = match ?? stops[Math.min(last.index, stops.length - 1)];
 		engine.setCursor(near ?? null, { scroll: false });
 		near?.el.scrollIntoView({ block: "nearest" });
 	};
@@ -816,6 +834,7 @@ export function Inbox(props: { host: InboxHost }) {
 	// ------------------------------------------------------------ mount
 
 	const onClick = (ev: MouseEvent) => {
+		parked = false;
 		if (!(ev.target instanceof Element)) return;
 		const row = ev.target.closest("[data-vim-stop]");
 		if (!(row instanceof HTMLElement)) return;
@@ -839,6 +858,9 @@ export function Inbox(props: { host: InboxHost }) {
 			// paint writes a signal. rebuild paints.
 			engine.on("selection", paint),
 			engine.on("mode", paint),
+			engine.on("keys", () => {
+				parked = false;
+			}),
 		];
 		buffer?.addEventListener("click", onClick);
 		buffer?.addEventListener("dblclick", onDoubleClick);
@@ -871,6 +893,7 @@ export function Inbox(props: { host: InboxHost }) {
 		measure();
 		window.addEventListener("resize", measure);
 		return () => {
+			save(window.scrollY);
 			window.removeEventListener("resize", measure);
 			alive = false;
 			clearTimeout(warming?.timer);

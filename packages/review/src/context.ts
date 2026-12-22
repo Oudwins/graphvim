@@ -335,9 +335,9 @@ export function createReviewState(host: Host, views: BlockViews) {
 			if (take) focusing = null;
 			return take;
 		},
-		drafts: new Map<string, string>(),
+		drafts: host.buffer?.drafts ?? new Map<string, string>(),
 		// The placeholders of image uploads still running, per draft key.
-		uploading: new Map<string, Set<string>>(),
+		uploading: host.buffer?.uploading ?? new Map<string, Set<string>>(),
 		// The note each draft's editor shows (a refusal, a file that is not
 		// an image). Kept with the drafts, so an editor re-rendered meanwhile
 		// shows it.

@@ -16,6 +16,18 @@ import * as store from "./store.ts";
 // createPrStorage), which keeps it current; the snapshot holds the rest.
 const withoutView = ({ view: _, ...snapshot }: Snapshot) => snapshot;
 
+// What each PR's page keeps while the app is open (see Host.buffer).
+const buffers = new Map<string, NonNullable<Host["buffer"]>>();
+const bufferOf = (id: string) => {
+	const buffer = buffers.get(id) ?? {
+		scrolls: new Map(),
+		drafts: new Map(),
+		uploading: new Map(),
+	};
+	buffers.set(id, buffer);
+	return buffer;
+};
+
 // The host for one PR against the daemon: the PR's detail and meta in the
 // store (see store.ts), which the document fetched by the route started and
 // the events stream keeps current. Every route is built from the PR's key,
@@ -172,6 +184,7 @@ export function createLiveHost(
 		connection,
 		engines: liveEngines(),
 		storage: view.storage,
+		buffer: bufferOf(store.prId(stored)),
 		onFailure: (listener) => {
 			failures.add(listener);
 			return () => failures.delete(listener);

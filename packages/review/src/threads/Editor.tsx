@@ -88,8 +88,9 @@ export function CommentEditor(props: { state: EditorState }) {
 						(failure && value.startsWith(inserted, at)
 							? inserted.length
 							: placeholder.length);
+					// Another PR's page may have an editor of the same draft key.
 					const live = openTextarea(draft);
-					if (!live) {
+					if (!live?.value.includes(placeholder)) {
 						const saved = review.drafts.get(draft);
 						const at = saved?.indexOf(placeholder) ?? -1;
 						if (saved !== undefined && at >= 0)

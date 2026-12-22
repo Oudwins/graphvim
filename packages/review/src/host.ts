@@ -112,6 +112,15 @@ export type Host = {
 	connection(): ConnectionState;
 	engines: Engines;
 	storage: Storage;
+	// What the app keeps of the page while the user is on another one, as vim
+	// does of a hidden buffer: each tab's scroll position, and, by draft key,
+	// the comments begun and not sent and the placeholders of their image
+	// uploads still running. Absent: gone with the page.
+	buffer?: {
+		scrolls: Map<string, number>;
+		drafts: Map<string, string>;
+		uploading: Map<string, Set<string>>;
+	};
 	// Absent: the page is read-only and says so.
 	mutations?: Mutations;
 	// Background failures (e.g. a review submitting after the request returned).
