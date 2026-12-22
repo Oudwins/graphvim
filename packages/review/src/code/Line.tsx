@@ -1,19 +1,22 @@
-import type { Thread } from "@graphvim/protocol";
+import type { SuggestionsItem, Thread } from "@graphvim/protocol";
 import { For, Show } from "@solidjs/web";
 import { createMemo } from "solid-js";
 import { useReview } from "../context.ts";
 import { CommentEditor } from "../threads/Editor.tsx";
+import { SuggestionView } from "../threads/Suggestion.tsx";
 import { ThreadView } from "../threads/Thread.tsx";
 
 const none: readonly Thread[] = [];
-const sameItems = (a: readonly Thread[], b: readonly Thread[]) =>
-	a.length === b.length && a.every((thread, i) => thread === b[i]);
+const noSuggestions: readonly SuggestionsItem[] = [];
+const sameItems = <T,>(a: readonly T[], b: readonly T[]) =>
+	a.length === b.length && a.every((item, i) => item === b[i]);
 
 // One row of code: old and new line numbers, the +/- sign and the code,
 // highlighted once `html` is there, then git's marker when the line is the
 // last of its side and has no newline at its end. Diff rows carry what
 // commenting needs (data-path, data-side, data-line, data-hunk) and get the
-// threads anchored to their line and the editor opened on them underneath.
+// threads anchored to their line, the suggested comments not sent yet (a
+// sent one is a thread by then) and the editor opened on them underneath.
 export function LineRow(props: {
 	// The row's stop key, unique on the page.
 	id: string;
@@ -39,6 +42,15 @@ export function LineRow(props: {
 			props.hunk === undefined
 				? none
 				: review.threadsAt(side(), num(), props.path),
+		{ equals: sameItems },
+	);
+	const suggestions = createMemo(
+		() =>
+			props.hunk === undefined
+				? noSuggestions
+				: review
+						.suggestionsAt(side(), num(), props.path)
+						.filter((item) => review.decision(item.id) !== "sent"),
 		{ equals: sameItems },
 	);
 	const editor = createMemo(() => {
@@ -79,6 +91,9 @@ export function LineRow(props: {
 			</div>
 			<For each={threads()}>
 				{(thread) => <ThreadView thread={thread} anchor={props.id} />}
+			</For>
+			<For each={suggestions()}>
+				{(item) => <SuggestionView item={item} anchor={props.id} />}
 			</For>
 			<Show when={editor()} keyed>
 				{(state) => <CommentEditor state={state} />}

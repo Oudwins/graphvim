@@ -324,15 +324,11 @@ check(
 	},
 );
 
-check("Ctrl-y folds and unfolds too, in visual mode as well", async () => {
+check("Ctrl-y marks the hunk reviewed, as x does", async () => {
 	await diffTab();
 	await page.keys("jj3j<C-y>");
-	eq(await folded(), ["review/diff/h1"], "Ctrl-y folds the hunk");
-	eq(await at(), "review/diff/h1:head", "cursor on the hunk head");
-	await page.keys("<C-y>");
-	eq(await folded(), [], "Ctrl-y unfolds");
-	await page.keys("jV<C-y>");
-	eq(await folded(), ["review/diff/h1"], "in visual mode");
+	eq(await count(".gv-hunk.is-reviewed"), 1, "Ctrl-y marks the hunk");
+	eq(await folded(), ["review/diff/h1"], "and folds it");
 });
 
 check("zM folds everything and zR unfolds everything", async () => {
@@ -374,6 +370,46 @@ check("za and a click on its head fold a section", async () => {
 	await page.keys("zR");
 	eq(await folded(), [], "zR unfolds it");
 });
+
+// Suggested comments
+
+check(
+	"suggested comments: ]d, Ctrl-y approves, dd denies, both only on one",
+	async () => {
+		await page.open("blocks-suggestions--inline");
+		const suggestion = () =>
+			js(
+				`document.querySelector(".gv-main [data-cursor]")?.closest("[data-suggestion]")?.getAttribute("data-suggestion") ?? null`,
+			);
+		const state = (id) =>
+			js(
+				`document.querySelector('[data-suggestion="${id}"]')?.className.match(/is-(\\w+)/)?.[1] ?? null`,
+			);
+		await page.keys("gg]d");
+		const first = await suggestion();
+		ok(first, "]d goes to a suggestion");
+		await page.keys("<C-y>");
+		eq(await state(first), "approved", "Ctrl-y approves it");
+		eq(await count(".gv-hunk.is-reviewed"), 0, "and marks no hunk reviewed");
+		await page.keys("]d");
+		const second = await suggestion();
+		ok(second && second !== first, "]d skips the approved one");
+		await page.keys("dd");
+		eq(await state(second), "denied", "dd denies it");
+		await page.keys("dd");
+		eq(await state(second), "open", "dd again takes it back");
+		await page.keys("kdd");
+		eq(await suggestion(), null, "k leaves the suggestion");
+		eq(await state(second), "open", "dd on the line leaves it be");
+		await page.keys("<C-y>");
+		eq(
+			await count(".gv-hunk.is-reviewed"),
+			1,
+			"Ctrl-y on a line marks the hunk",
+		);
+		eq(await state(second), "open", "and leaves the suggestion be");
+	},
+);
 
 // Reviewed
 

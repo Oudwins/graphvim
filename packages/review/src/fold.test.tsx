@@ -161,26 +161,17 @@ const press = async (key: string, ctrlKey = false) => {
 };
 
 describe("Ctrl-y", () => {
-	it("folds and unfolds the hunk under the cursor, as za does, in visual mode too", async () => {
+	it("marks the hunk under the cursor reviewed, as x does", async () => {
 		const root = mount();
 		await settle();
-		const body = () =>
-			root
-				.querySelector('[data-hunk="h1"] .gv-fold-body')
-				?.hasAttribute("hidden");
+		const hunk = () => root.querySelector('[data-hunk="h1"]');
 		await press("]");
 		await press("u");
 		await press("j");
 		await press("y", true);
-		expect(root.querySelector("[data-cursor]")?.classList).toContain(
-			"gv-hunk-head",
+		expect(hunk()?.classList).toContain("is-reviewed");
+		expect(hunk()?.querySelector(".gv-fold-body")?.hasAttribute("hidden")).toBe(
+			true,
 		);
-		expect(body()).toBe(true);
-		await press("y", true);
-		expect(body()).toBe(false);
-		await press("j");
-		await press("V");
-		await press("y", true);
-		expect(body()).toBe(true);
 	});
 });

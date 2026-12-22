@@ -949,6 +949,123 @@
 	color: var(--gv-accent);
 }
 
+/* ---------------------------------------------------------- suggestions */
+
+/* A suggested comment: a dashed draft until decided, under its row like a
+   thread, or in its block when it is on the PR. */
+.gv-suggestion {
+	margin: 4px 12px 6px 12ch;
+	border: 1px dashed var(--gv-border-strong);
+	border-radius: 12px;
+	font-size: 13px;
+}
+
+.gv-suggestions > .gv-suggestion {
+	margin-left: 16px;
+}
+
+.gv-suggestion.is-approved {
+	border-style: solid;
+	border-color: color-mix(in srgb, var(--gv-live) 55%, var(--gv-border));
+	background: var(--gv-surface);
+}
+
+.gv-suggestion.is-denied {
+	opacity: 0.55;
+}
+
+.gv-suggestion.is-sent {
+	border-style: solid;
+}
+
+.gv-suggestion-head {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: baseline;
+	padding: 4px 10px;
+	font-weight: 600;
+}
+
+.gv-suggestion-head .gv-badge {
+	margin: 0;
+}
+
+.gv-suggestion-kind {
+	color: light-dark(#b41d29, var(--gv-danger));
+	font: 600 11px var(--gv-mono);
+	text-transform: uppercase;
+}
+
+.gv-suggestion-kind.flag {
+	color: var(--gv-pending);
+}
+
+.gv-suggestion-place {
+	color: var(--gv-muted);
+	font: 12px var(--gv-mono);
+	font-weight: normal;
+}
+
+.gv-suggestion-state {
+	margin-left: auto;
+	color: var(--gv-muted);
+	font-size: 12px;
+	font-weight: normal;
+}
+
+.gv-suggestion.is-approved .gv-suggestion-state {
+	color: light-dark(#166d2f, var(--gv-live));
+}
+
+.gv-suggestion.is-denied .gv-suggestion-state {
+	color: light-dark(#b41d29, var(--gv-danger));
+}
+
+.gv-suggestion-body > *,
+.gv-suggestion-body li,
+.gv-suggestion-note > :not(.gv-suggestion-why) > * {
+	padding: 0 10px;
+}
+
+.gv-suggestion-body > :first-child {
+	margin-top: 0;
+}
+
+.gv-suggestion-note {
+	border-top: 1px dashed var(--gv-border);
+	color: var(--gv-muted);
+	font-size: 12px;
+}
+
+.gv-suggestion-why {
+	display: block;
+	padding: 4px 10px 0;
+	font: 11px var(--gv-mono);
+}
+
+.gv-suggestions-head {
+	display: flex;
+	gap: 10px;
+	align-items: baseline;
+	padding: 4px 16px;
+	font-weight: 600;
+}
+
+.gv-suggestions-count {
+	color: var(--gv-muted);
+	font-size: 12px;
+	font-weight: normal;
+}
+
+.gv-suggestions-count.approved {
+	color: light-dark(#166d2f, var(--gv-live));
+}
+
+.gv-suggestions-count.denied {
+	color: light-dark(#b41d29, var(--gv-danger));
+}
+
 /* -------------------------------------------------------------- threads */
 
 .gv-thread,

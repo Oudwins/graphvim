@@ -30,6 +30,12 @@ import {
 	isCollapsed,
 	placeThreads,
 } from "./threads/logic.ts";
+import {
+	collectSuggestions,
+	type Decision,
+	decisionOf,
+	placeSuggestions,
+} from "./threads/suggestions.ts";
 
 // A comment editor: under the row whose stop key is `at`, or floating over
 // the page when `at` is null.
@@ -110,11 +116,15 @@ export function createReviewState(host: Host, views: BlockViews) {
 	);
 	const [folds, setFolds] = createSignal(host.storage.get("folds") ?? {});
 	const [zooms, setZooms] = createSignal(host.storage.get("zooms") ?? {});
-	// Another browser tab on the same PR marks hunks and folds too; its marks
-	// show here as it makes them.
+	const [decisions, setDecisions] = createSignal(
+		host.storage.get("suggestions") ?? {},
+	);
+	// Another browser tab on the same PR marks hunks, folds and suggestions
+	// too; its marks show here as it makes them.
 	const unsubscribe = host.storage.onChange?.(() => {
 		setReviewed(host.storage.get("reviewed") ?? {});
 		setFolds(host.storage.get("folds") ?? {});
+		setDecisions(host.storage.get("suggestions") ?? {});
 	});
 	if (unsubscribe) onCleanup(unsubscribe);
 	const [toggled, setToggled] = createSignal<ReadonlySet<string>>(new Set());
@@ -166,6 +176,12 @@ export function createReviewState(host: Host, views: BlockViews) {
 	const tabs = createMemo(() =>
 		visibleTabs({ tabs: docTabs(), issues: docIssues() }),
 	);
+	// The suggested comments of every tab, and the rows of the diff they sit
+	// under: a suggestion shows in every diff that has its lines.
+	const suggestions = createMemo(() => collectSuggestions(tabs()));
+	const placed = createMemo(() =>
+		placeSuggestions(suggestions().values(), rows()),
+	);
 	// The tab shown: the chosen one, or the first when that one is gone or
 	// hidden.
 	const activeIndex = createMemo(() =>
@@ -196,6 +212,21 @@ export function createReviewState(host: Host, views: BlockViews) {
 			anchored().byAnchor.get(anchorKey(side, line, path)) ?? [],
 		orphans: () => anchored().orphans,
 		thread: (id: string) => live()?.threads.find((t) => t.id === id),
+
+		suggestions: () => [...suggestions().values()],
+		suggestion: (id: string) => suggestions().get(id),
+		suggestionsAt: (side: string, line: number, path: string) =>
+			placed().get(anchorKey(side, line, path)) ?? [],
+		decision: (id: string) => decisionOf(decisions(), id),
+		decide(ids: readonly string[], decision: Decision) {
+			// Built on what was stored, which holds another tab's decisions too.
+			const next = {
+				...host.storage.get("suggestions"),
+				...Object.fromEntries(ids.map((id) => [id, decision])),
+			};
+			setDecisions(next);
+			host.storage.set("suggestions", next);
+		},
 
 		live,
 		reviewers,

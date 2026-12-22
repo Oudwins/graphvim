@@ -15,7 +15,8 @@ export type SendView = (
 ) => Promise<View | undefined>;
 
 // The tab, cursors and zooms change with every move, so they wait this long
-// for the moves to stop before they are sent; marks and folds go at once.
+// for the moves to stop before they are sent; marks, folds and decisions go
+// at once.
 export const VIEW_DELAY_MS = 300;
 const delayed = new Set<keyof UiState>(["tab", "cursors", "zooms"]);
 const RETRY_MS = 1000;
@@ -28,6 +29,9 @@ export const mergeView = <T extends Patch>(into: T, patch: Patch): T => ({
 	...(patch.tab ? { tab: patch.tab } : {}),
 	...(patch.cursors && { cursors: { ...into.cursors, ...patch.cursors } }),
 	...(patch.zooms && { zooms: { ...into.zooms, ...patch.zooms } }),
+	...(patch.suggestions && {
+		suggestions: { ...into.suggestions, ...patch.suggestions },
+	}),
 });
 
 // The entries of `after` that are not `before`'s. The page never removes an
@@ -46,6 +50,7 @@ const changes = (before: Patch, after: Patch): Patch => ({
 	tab: after.tab !== before.tab ? after.tab : undefined,
 	cursors: entries(before.cursors, after.cursors),
 	zooms: entries(before.zooms, after.zooms),
+	suggestions: entries(before.suggestions, after.suggestions),
 });
 
 const isEmpty = (patch: Patch) =>

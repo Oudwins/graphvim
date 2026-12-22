@@ -952,6 +952,96 @@
       ],
       "type": "object"
     },
+    "suggestions": {
+      "additionalProperties": false,
+      "properties": {
+        "$schema": {
+          "const": "https://raw.githubusercontent.com/Oudwins/graphvim/master/schemas/block.v1.json"
+        },
+        "id": {
+          "description": "Block id, unique in the doc. Generated when left out.",
+          "type": "string"
+        },
+        "inline": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "body": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "error",
+                  "flag"
+                ],
+                "type": "string"
+              },
+              "lines": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "note": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "type": "string"
+              },
+              "side": {
+                "enum": [
+                  "RIGHT",
+                  "LEFT"
+                ],
+                "type": "string"
+              },
+              "title": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "body",
+              "kind",
+              "severity",
+              "title"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "type": {
+          "const": "suggestions"
+        }
+      },
+      "required": [
+        "$schema",
+        "type",
+        "items"
+      ],
+      "type": "object"
+    },
     "table": {
       "additionalProperties": false,
       "properties": {
@@ -1032,6 +1122,9 @@
     },
     {
       "$ref": "#/$defs/section"
+    },
+    {
+      "$ref": "#/$defs/suggestions"
     },
     {
       "$ref": "#/$defs/table"

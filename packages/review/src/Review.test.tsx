@@ -1916,3 +1916,154 @@ describe("the config file's keys", () => {
 		expect(root.querySelector(".gv-help")).not.toBeNull();
 	});
 });
+
+describe("suggested comments", () => {
+	// Two on lines of the Review tab's diff, one on the PR, in a tab of their
+	// own.
+	const withSuggestions: Snapshot = {
+		...snapshot,
+		tabs: [
+			...snapshot.tabs,
+			{
+				id: "suggested",
+				title: "Suggested",
+				blocks: [
+					{
+						id: "s",
+						type: "suggestions",
+						items: [
+							{
+								id: "s1",
+								kind: "error",
+								severity: "high",
+								title: "First",
+								body: "fix a",
+								path: "a.ts",
+								side: "RIGHT",
+								lines: [1, 2],
+							},
+							{
+								id: "s2",
+								kind: "flag",
+								severity: "low",
+								title: "On the PR",
+								body: "tests?",
+							},
+							{
+								id: "s3",
+								kind: "error",
+								severity: "low",
+								title: "Second",
+								body: "fix b",
+								path: "b.ts",
+								side: "RIGHT",
+								lines: [11, 11],
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+	const heads = (root: Element) =>
+		[...root.querySelectorAll(".gv-suggestion")].map((el) => [
+			el.getAttribute("data-suggestion"),
+			el.className.match(/is-(\w+)/)?.[1],
+		]);
+
+	it("shows each under its last line in the Review tab's diff", async () => {
+		const { root } = mount({}, { snapshot: () => withSuggestions });
+		await settle();
+		const row = root.querySelector(
+			'.gv-line.is-add[data-path="a.ts"][data-line="2"]',
+		);
+		expect(row?.nextElementSibling?.getAttribute("data-suggestion")).toBe("s1");
+		expect(heads(root)).toEqual([
+			["s1", "open"],
+			["s3", "open"],
+		]);
+	});
+
+	it("approves, denies and skips decided ones with ]d", async () => {
+		const { root, values } = mount({}, { snapshot: () => withSuggestions });
+		await settle();
+		await press("]", "d");
+		expect(
+			cursor(root)
+				?.closest("[data-suggestion]")
+				?.getAttribute("data-suggestion"),
+		).toBe("s1");
+		await press("Ctrl-y");
+		expect(values.suggestions).toEqual({ s1: "approved" });
+		expect(root.querySelector(".is-reviewed")).toBeNull();
+		// On the line above it, dd leaves it be.
+		await press("k", "d", "d");
+		expect(values.suggestions).toEqual({ s1: "approved" });
+		await press("g", "g", "]", "d");
+		expect(
+			cursor(root)
+				?.closest("[data-suggestion]")
+				?.getAttribute("data-suggestion"),
+		).toBe("s3");
+		await press("d", "d");
+		expect(values.suggestions).toEqual({ s1: "approved", s3: "denied" });
+		await press("d", "d");
+		expect(values.suggestions).toEqual({ s1: "approved", s3: "open" });
+	});
+
+	it(":send posts every one not denied, then submits the review", async () => {
+		const addThread = vi.fn((_: AddThreadInput) => Promise.resolve());
+		const submitReview = vi.fn(() => Promise.resolve());
+		const mutations = {
+			showVersion: async () => {},
+			dismiss: async () => {},
+			retry: async () => {},
+			addThread,
+			addReply: () => Promise.resolve(),
+			resolveThread: () => Promise.resolve(),
+			deleteComment: () => Promise.resolve(),
+			addComment: () => Promise.resolve(),
+			submitReview,
+			merge: () => Promise.resolve(),
+			close: () => Promise.resolve(),
+			attach: () => Promise.resolve(""),
+		};
+		const { root, values } = mount(
+			{ suggestions: { s3: "denied" } },
+			{ snapshot: () => withSuggestions, mutations },
+		);
+		await settle();
+		await press(":");
+		const prompt = document.querySelector<HTMLInputElement>(".gv-prompt");
+		if (!prompt) throw new Error("no prompt");
+		prompt.value = ":send approve LGTM";
+		prompt.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+		);
+		await settle();
+		expect(addThread.mock.calls.map(([input]) => input)).toEqual([
+			{
+				id: expect.any(String),
+				commitOid: "head",
+				path: "a.ts",
+				line: 2,
+				side: "RIGHT",
+				startLine: 1,
+				startSide: "RIGHT",
+				body: "fix a",
+			},
+		]);
+		expect(submitReview).toHaveBeenCalledWith({
+			id: expect.any(String),
+			commitOid: "head",
+			event: "APPROVE",
+			body: "LGTM\n\ntests?",
+		});
+		expect(values.suggestions).toEqual({
+			s1: "sent",
+			s2: "sent",
+			s3: "denied",
+		});
+		expect(heads(root)).toEqual([["s3", "denied"]]);
+	});
+});

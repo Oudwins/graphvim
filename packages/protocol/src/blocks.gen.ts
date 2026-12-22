@@ -204,6 +204,26 @@ export type SectionBlock = {
   blocks: Block[];
 };
 
+export type SuggestionsBlock = {
+  id: string;
+  type: "suggestions";
+  summary?: string;
+  inline?: boolean;
+  items: SuggestionsItem[];
+};
+
+export type SuggestionsItem = {
+  id: string;
+  kind: "error" | "flag";
+  severity: "high" | "medium" | "low";
+  title: string;
+  note?: string;
+  body: string;
+  path?: string;
+  side?: "RIGHT" | "LEFT";
+  lines?: number[];
+};
+
 export type TableBlock = {
   id: string;
   type: "table";
@@ -211,7 +231,7 @@ export type TableBlock = {
   rows: string[][];
 };
 
-export type Block = DescriptionBlock | DiffBlock | EntitiesBlock | ExcerptBlock | FindingsBlock | GraphBlock | HighlightsBlock | HtmlBlock | InterfacesBlock | ProseBlock | PseudocodeBlock | SectionBlock | TableBlock;
+export type Block = DescriptionBlock | DiffBlock | EntitiesBlock | ExcerptBlock | FindingsBlock | GraphBlock | HighlightsBlock | HtmlBlock | InterfacesBlock | ProseBlock | PseudocodeBlock | SectionBlock | SuggestionsBlock | TableBlock;
 
 export const BLOCK_TYPES = [
   "description",
@@ -226,6 +246,7 @@ export const BLOCK_TYPES = [
   "prose",
   "pseudocode",
   "section",
+  "suggestions",
   "table",
 ] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];

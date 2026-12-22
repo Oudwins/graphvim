@@ -11,16 +11,18 @@ import (
 
 // ViewState is what a PR's page keeps between visits (UiState in
 // packages/review): the hunks marked reviewed or not, the folds the user
-// changed, the tab shown, each tab's cursor stop and each graph's zoom.
-// Every map is keyed by what the page names (hunk ids, fold keys, tab ids,
-// graph ids) and every entry is a choice the user made, so an entry is set
-// and changed but never removed.
+// changed, the tab shown, each tab's cursor stop, each graph's zoom and
+// what the user decided of each suggested comment (open, approved, denied
+// or sent). Every map is keyed by what the page names (hunk ids, fold keys,
+// tab ids, graph ids, suggestion ids) and every entry is a choice the user
+// made, so an entry is set and changed but never removed.
 type ViewState struct {
-	Reviewed map[string]bool    `json:"reviewed,omitempty"`
-	Folds    map[string]bool    `json:"folds,omitempty"`
-	Tab      string             `json:"tab,omitempty"`
-	Cursors  map[string]string  `json:"cursors,omitempty"`
-	Zooms    map[string]float64 `json:"zooms,omitempty"`
+	Reviewed    map[string]bool    `json:"reviewed,omitempty"`
+	Folds       map[string]bool    `json:"folds,omitempty"`
+	Tab         string             `json:"tab,omitempty"`
+	Cursors     map[string]string  `json:"cursors,omitempty"`
+	Zooms       map[string]float64 `json:"zooms,omitempty"`
+	Suggestions map[string]string  `json:"suggestions,omitempty"`
 }
 
 // View is a PR's ViewState in the base's generation, kept in view.json. It
@@ -96,6 +98,7 @@ func (s *Store) PatchView(generation string, patch ViewState) (View, error) {
 	v.Folds = merge(v.Folds, patch.Folds)
 	v.Cursors = merge(v.Cursors, patch.Cursors)
 	v.Zooms = merge(v.Zooms, patch.Zooms)
+	v.Suggestions = merge(v.Suggestions, patch.Suggestions)
 	if patch.Tab != "" {
 		v.Tab = patch.Tab
 	}

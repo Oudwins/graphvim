@@ -10,6 +10,7 @@ import { InterfacesView } from "./Interfaces.tsx";
 import { ProseView } from "./Prose.tsx";
 import { PseudocodeView } from "./Pseudocode.tsx";
 import { SectionView } from "./Section.tsx";
+import { SuggestionsView } from "./Suggestions.tsx";
 import { TableView } from "./Table.tsx";
 import type { BlockViews } from "./types.ts";
 
@@ -28,5 +29,6 @@ export const blockViews: BlockViews = {
 	html: HtmlView,
 	interfaces: InterfacesView,
 	pseudocode: PseudocodeView,
+	suggestions: SuggestionsView,
 	table: TableView,
 };

@@ -213,6 +213,7 @@ export type ViewInput = {
   tab?: string;
   cursors?: { [key: string]: string };
   zooms?: { [key: string]: number };
+  suggestions?: { [key: string]: string };
 };
 
 export type Config = {
