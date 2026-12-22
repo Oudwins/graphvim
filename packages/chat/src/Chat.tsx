@@ -409,6 +409,7 @@ export function Chat(props: {
 		if (mentions.length) context.mentions = mentions;
 		setNote("");
 		setDraft("");
+		setMention(undefined);
 		setAttached([]);
 		pinned = true;
 		toEnd();
@@ -473,25 +474,49 @@ export function Chat(props: {
 			...snap.tabs.map((t) => ({ name: t.id, hint: `tab ${t.title}` })),
 		];
 	});
-	const [mention, setMention] = createSignal<{ query: string; at: number }>();
+	// / at the message's start: the agent's slash commands, skills among
+	// them, which the harness runs only there.
+	const commands = createMemo(() =>
+		(view().chat.commands ?? []).map((c) => ({
+			name: c.name,
+			hint: c.description ?? "",
+		})),
+	);
+	const [mention, setMention] = createSignal<{
+		query: string;
+		at: number;
+		slash: boolean;
+	}>();
 	const [pick, setPick] = createSignal(0);
 	const matches = createMemo(() => {
 		const m = mention();
 		if (!m) return [];
 		const q = m.query.toLowerCase();
-		return candidates()
-			.filter((c) => c.name.toLowerCase().includes(q))
-			.slice(0, 8);
+		const found = (m.slash ? commands() : candidates()).filter((c) =>
+			c.name.toLowerCase().includes(q),
+		);
+		// Every command, scrolled, its names starting with what was typed
+		// first, so Enter on a whole name picks it.
+		if (!m.slash) return found.slice(0, 8);
+		const rank = ({ name }: { name: string }) => {
+			const n = name.toLowerCase();
+			return n === q ? 0 : n.startsWith(q) ? 1 : 2;
+		};
+		return found.sort((a, b) => rank(a) - rank(b));
 	});
+	let popup: HTMLDivElement | undefined;
 	const readMention = (el: HTMLTextAreaElement) => {
 		const before = el.value.slice(0, el.selectionStart);
-		const m = /(^|\s)@([^\s@]*)$/.exec(before);
+		const slash = /^\s*\/(\S*)$/.exec(before);
+		const m = slash ?? /(^|\s)@([^\s@]*)$/.exec(before);
+		const query = (slash ? m?.[1] : m?.[2]) ?? "";
 		setMention(
 			m
-				? { query: m[2] ?? "", at: before.length - (m[2]?.length ?? 0) }
+				? { query, at: before.length - query.length, slash: !!slash }
 				: undefined,
 		);
 		setPick(0);
+		if (popup) popup.scrollTop = 0;
 	};
 	const choose = (name: string) => {
 		const m = mention();
@@ -517,7 +542,9 @@ export function Chat(props: {
 						: 0;
 			if (step) {
 				ev.preventDefault();
-				return setPick((pick() + step + list.length) % list.length);
+				const next = (pick() + step + list.length) % list.length;
+				popup?.children[next]?.scrollIntoView({ block: "nearest" });
+				return setPick(next);
 			}
 			if (ev.key === "Tab" || ev.key === "Enter") {
 				ev.preventDefault();
@@ -688,7 +715,12 @@ export function Chat(props: {
 				</ReviewProvider>
 				<div class="gv-chat-compose">
 					<Show when={matches().length}>
-						<div class="gv-chat-mentions">
+						<div
+							class="gv-chat-mentions"
+							ref={(el) => {
+								popup = el;
+							}}
+						>
 							<For each={matches()}>
 								{(c, i) => (
 									<button
@@ -700,7 +732,7 @@ export function Chat(props: {
 											choose(c.name);
 										}}
 									>
-										<span>{c.name}</span>
+										<span>{mention()?.slash ? `/${c.name}` : c.name}</span>
 										<small>{c.hint}</small>
 									</button>
 								)}
@@ -733,7 +765,7 @@ export function Chat(props: {
 						rows={2}
 						placeholder="Ask about this PR…"
 						aria-label="Ask about this PR"
-						title={`@ mentions a file, hunk or tab · Paste or drop images · Enter sends · Shift-Enter adds a line · ${key("chat.leave")} returns to the page`}
+						title={`@ mentions a file, hunk or tab · / at the start runs a command or skill · Paste or drop images · Enter sends · Shift-Enter adds a line · ${key("chat.leave")} returns to the page`}
 						value={draft()}
 						ref={(el) => {
 							composer = el;

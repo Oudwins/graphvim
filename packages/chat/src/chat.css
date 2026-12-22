@@ -604,6 +604,8 @@ html.gv-chat-open .gv-prompt {
 	border: 1px solid var(--gv-border);
 	border-radius: 6px;
 	background: var(--gv-bg-raised);
+	max-height: 16rem;
+	overflow-y: auto;
 }
 .gv-chat-mentions button {
 	display: flex;
@@ -612,6 +614,13 @@ html.gv-chat-open .gv-prompt {
 	gap: 0.5rem;
 	padding: 0.1rem 0.5rem;
 	cursor: pointer;
+}
+.gv-chat-mentions span {
+	flex-shrink: 0;
+	max-width: 70%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .gv-chat-mentions button[aria-current="true"] {
 	background: var(--gv-cursor);

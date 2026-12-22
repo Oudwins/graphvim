@@ -24,6 +24,7 @@ export type ChatState = {
   models?: ChatModel[];
   reasoning?: string;
   levels?: ChatModel[];
+  commands?: ChatCommand[];
   status: "idle" | "running" | "failed";
   session?: string;
 };
@@ -31,6 +32,11 @@ export type ChatState = {
 export type ChatModel = {
   id: string;
   name: string;
+};
+
+export type ChatCommand = {
+  name: string;
+  description?: string;
 };
 
 export type TurnContext = {

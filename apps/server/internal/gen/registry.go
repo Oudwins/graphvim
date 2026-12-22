@@ -237,6 +237,7 @@ func DefaultRegistry() *Registry {
 	reg.Register("ChatState", "chat", reflect.TypeOf(agents.ChatState{}), chatStateSchema)
 	reg.Register("ChatItem", "chat", reflect.TypeOf(agents.Item{}), chatItemSchema)
 	reg.Register("ChatModel", "chat", reflect.TypeOf(agents.Model{}), nil)
+	reg.Register("ChatCommand", "chat", reflect.TypeOf(agents.Command{}), nil)
 	reg.Register("PlanStep", "chat", reflect.TypeOf(agents.PlanStep{}), nil)
 	reg.Register("TurnContext", "chat", reflect.TypeOf(agents.TurnContext{}), nil)
 	reg.Register("Screen", "chat", reflect.TypeOf(agents.Screen{}), nil)

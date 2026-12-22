@@ -265,6 +265,7 @@ type session struct {
 	reasoningOption string
 	reasoning       string
 	levels          []agents.Model
+	commands        []agents.Command
 	// images is whether the agent takes images in a prompt.
 	images bool
 	// tag is drawn at random per session, so the ids of its items never
@@ -412,6 +413,12 @@ func (s *session) Reasoning() (string, []agents.Model) {
 	return s.reasoning, s.levels
 }
 
+func (s *session) Commands() []agents.Command {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	return s.commands
+}
+
 func (s *session) SetReasoning(ctx context.Context, level string) error {
 	s.configMu.Lock()
 	id, levels := s.reasoningOption, s.levels
@@ -543,6 +550,11 @@ func indexOfKind(options []permissionOption, kind string) int {
 type update struct {
 	SessionUpdate string         `json:"sessionUpdate"`
 	ConfigOptions []configOption `json:"configOptions"`
+	// available_commands_update
+	AvailableCommands []struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	} `json:"availableCommands"`
 	// agent_message_chunk, agent_thought_chunk
 	Content json.RawMessage `json:"content"`
 	// tool_call, tool_call_update
@@ -585,6 +597,19 @@ func (s *session) notify(method string, params json.RawMessage) {
 		return
 	}
 	s.configMu.Lock()
+	// The commands may come before session/new's answer is read: the
+	// process runs only this session.
+	if u := p.Update; u.SessionUpdate == "available_commands_update" && (s.id == "" || p.SessionID == s.id) {
+		s.commands = make([]agents.Command, len(u.AvailableCommands))
+		for i, c := range u.AvailableCommands {
+			s.commands[i] = agents.Command{Name: c.Name, Description: c.Description}
+		}
+		s.configMu.Unlock()
+		if s.optionsChanged != nil {
+			s.optionsChanged()
+		}
+		return
+	}
 	if s.id == "" || p.SessionID != s.id {
 		s.configMu.Unlock()
 		return

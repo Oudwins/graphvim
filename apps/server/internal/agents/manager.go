@@ -506,7 +506,7 @@ func (m *Manager) SetAgent(pr paths.PR, harness, model string) error {
 		c.levelPending = false
 		c.setState(func(s *ChatState) {
 			s.Harness, s.Model, s.Models, s.Session = harness, model, nil, ""
-			s.Reasoning, s.Levels = "", nil
+			s.Reasoning, s.Levels, s.Commands = "", nil, nil
 		})
 		return nil
 	}
@@ -752,15 +752,21 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	opts.OptionsChanged = func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.token == token && c.model == c.state.Model {
-			c.setState(func(s *ChatState) {
-				current, levels := c.session.Reasoning()
-				s.Levels = levels
-				if !c.levelPending || !hasLevel(levels, s.Reasoning) {
-					s.Reasoning, c.levelPending = current, false
-				}
-			})
+		// Manager.Close drops the session without the token.
+		if c.token != token || c.session == nil {
+			return
 		}
+		c.setState(func(s *ChatState) {
+			s.Commands = c.session.Commands()
+			if c.model != s.Model {
+				return
+			}
+			current, levels := c.session.Reasoning()
+			s.Levels = levels
+			if !c.levelPending || !hasLevel(levels, s.Reasoning) {
+				s.Reasoning, c.levelPending = current, false
+			}
+		})
 	}
 	c.m.addToken(token, c.pr)
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
@@ -785,6 +791,7 @@ func (c *chat) start(ctx context.Context) (Session, error) {
 	// prompt): resumed before that, it would not get the preamble.
 	c.setState(func(s *ChatState) {
 		s.Models = session.Models()
+		s.Commands = session.Commands()
 		if s.Model == state.Model {
 			s.Model = model
 			current, levels := session.Reasoning()

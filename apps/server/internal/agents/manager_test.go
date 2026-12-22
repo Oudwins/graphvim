@@ -589,6 +589,29 @@ func TestWarmStartsTheAgentWithAModel(t *testing.T) {
 	}
 }
 
+// The agent's slash commands show once it started, and again when it says
+// new ones; a harness switch drops them.
+func TestCommandsShowForTheComposer(t *testing.T) {
+	claude := &fake.Harness{Commands: []agents.Command{{Name: "review"}}}
+	e := newEnv(t, t.TempDir(), map[string]*fake.Harness{"claude": claude, "codex": {}})
+	if err := e.m.Warm(pr); err != nil {
+		t.Fatal(err)
+	}
+	e.wait(t, func([]agents.Event) bool {
+		state, _ := e.m.State(pr)
+		return len(state.Commands) == 1
+	})
+	claude.Commands = []agents.Command{{Name: "review"}, {Name: "compact"}}
+	claude.Starts()[0].OptionsChanged()
+	if state, _ := e.m.State(pr); len(state.Commands) != 2 || state.Commands[1].Name != "compact" {
+		t.Fatalf("commands %v", state.Commands)
+	}
+	e.m.SetAgent(pr, "codex", "")
+	if state, _ := e.m.State(pr); state.Commands != nil {
+		t.Fatalf("commands after switch %v", state.Commands)
+	}
+}
+
 // A harness switched to while the one before starts (the panel warming
 // it) gets the next message; the one before is closed unprompted.
 func TestHarnessSwitchedWhileStarting(t *testing.T) {
