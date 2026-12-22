@@ -151,6 +151,13 @@ func fakeAgent(mode string) {
 				"availableModels": []map[string]string{{"modelId": "opus", "name": "Opus"}, {"modelId": "sonnet", "name": "Sonnet"}},
 				"currentModelId":  model,
 			}})
+			// As claude-agent-acp, the commands after session/new's answer.
+			if mode == "commands" {
+				update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []map[string]any{
+					{"name": "review", "description": "Review a PR", "input": map[string]string{"hint": "PR number"}},
+					{"name": "compact", "description": "Compact the conversation"},
+				}})
+			}
 		case "session/load":
 			var p struct {
 				SessionID string `json:"sessionId"`
@@ -575,6 +582,22 @@ func TestReasoningConfigOption(t *testing.T) {
 	}
 	if current, levels := s.Reasoning(); !changed || current != "max" || len(levels) != 1 || levels[0].ID != "max" {
 		t.Fatalf("idle config update: %q %v", current, levels)
+	}
+}
+
+func TestAvailableCommands(t *testing.T) {
+	o := options(t)
+	changed := make(chan struct{}, 1)
+	o.OptionsChanged = func() { changed <- struct{}{} }
+	s, _ := startSession(t, harness(t, "commands"), o)
+	select {
+	case <-changed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no commands update")
+	}
+	want := []agents.Command{{Name: "review", Description: "Review a PR"}, {Name: "compact", Description: "Compact the conversation"}}
+	if got := s.Commands(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("commands %v", got)
 	}
 }
 

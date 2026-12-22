@@ -37,6 +37,7 @@ type Harness struct {
 	Model     string
 	Levels    []agents.Model
 	Reasoning string
+	Commands  []agents.Command
 	// StartErr fails every Start.
 	StartErr error
 	// Hold, when set, holds every Start until it is closed.
@@ -129,6 +130,8 @@ func (s *session) Model() string          { return s.h.Model }
 func (s *session) Reasoning() (string, []agents.Model) {
 	return s.h.Reasoning, s.h.Levels
 }
+
+func (s *session) Commands() []agents.Command { return s.h.Commands }
 
 func (s *session) SetReasoning(_ context.Context, level string) error {
 	s.h.Reasoning = level

@@ -93,21 +93,31 @@ type Event struct {
 // the config's harnesses, Model one of Models (empty until a session
 // started: then the model the harness's own config chose). Models is what the harness offered when its session started.
 // Session is the harness's own id for the conversation, used to resume it
-// after a restart; empty until a session started.
+// after a restart; empty until a session started. Commands is the slash
+// commands (skills among them) the running session offers, for the
+// composer's / menu.
 type ChatState struct {
-	Harness   string  `json:"harness"`
-	Model     string  `json:"model,omitempty"`
-	Models    []Model `json:"models,omitempty"`
-	Reasoning string  `json:"reasoning,omitempty"`
-	Levels    []Model `json:"levels,omitempty"`
-	Status    string  `json:"status"`
-	Session   string  `json:"session,omitempty"`
+	Harness   string    `json:"harness"`
+	Model     string    `json:"model,omitempty"`
+	Models    []Model   `json:"models,omitempty"`
+	Reasoning string    `json:"reasoning,omitempty"`
+	Levels    []Model   `json:"levels,omitempty"`
+	Commands  []Command `json:"commands,omitempty"`
+	Status    string    `json:"status"`
+	Session   string    `json:"session,omitempty"`
 }
 
 // Model names a choice in the model or reasoning selector.
 type Model struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+// Command is a slash command the agent offers, as ACP's
+// available_commands_update names it: sent as /Name.
+type Command struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 // Screen is what the reviewer's page shows, as it last said: the tab, how
@@ -241,7 +251,8 @@ type StartOptions struct {
 	MCPServers []MCPServer
 	Model      string
 	Resume     string
-	// OptionsChanged reports a provider update, even between prompts.
+	// OptionsChanged reports a provider update (reasoning levels, slash
+	// commands), even between prompts.
 	OptionsChanged func()
 }
 
@@ -268,6 +279,9 @@ type Session interface {
 	// Reasoning returns the active level and the choices offered by the agent.
 	Reasoning() (string, []Model)
 	SetReasoning(ctx context.Context, level string) error
+	// Commands is the slash commands the agent offers; it may say them only
+	// after Start, then StartOptions.OptionsChanged is called.
+	Commands() []Command
 	// Prompt sends one message, its text and images, and returns when the
 	// agent's turn ends: nil when it completed, ErrInterrupted after
 	// Cancel.
