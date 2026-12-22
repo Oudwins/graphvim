@@ -16,12 +16,15 @@ import {
 } from "@graphvim/vim";
 import { For, Show } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, flush } from "solid-js";
-import type { ChatHost } from "./host.ts";
+import {
+	type Attachment,
+	type ChatHost,
+	createChatBuffer,
+	type Mode,
+} from "./host.ts";
 import { CHAT_BINDINGS, COMPOSER } from "./keys.ts";
 import { Picker } from "./Picker.tsx";
 import { busy, newest, type Turn } from "./reducer.ts";
-
-type Mode = "closed" | "panel" | "full";
 
 const errorText = (err: unknown) =>
 	err instanceof Error ? err.message : String(err);
@@ -33,10 +36,6 @@ const STOP_TIMEOUT = 10_000;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 5 << 20;
 const MAX_IMAGES = 10;
-
-// An image pasted or dropped in the composer: its type, its bytes in
-// base64, and both as a data URL to preview it.
-type Attachment = { mimeType: string; data: string; url: string };
 
 const readImage = (file: Blob) =>
 	new Promise<Attachment>((resolve, reject) => {
@@ -64,10 +63,9 @@ export function Chat(props: {
 	// The chat group's keys from the config file; absent: the defaults.
 	bindings?: readonly Binding[];
 }) {
-	const [mode, setMode] = createSignal<Mode>("closed");
-	const [draft, setDraft] = createSignal("");
+	const { mode, setMode, draft, setDraft, attached, setAttached } =
+		props.host.buffer ?? createChatBuffer();
 	const [note, setNote] = createSignal("");
-	const [attached, setAttached] = createSignal<readonly Attachment[]>([]);
 	// Images pasted or dropped whose bytes are still being read: a plain
 	// count, as a signal's write shows only after the batch it is in.
 	let reading = 0;
@@ -177,15 +175,18 @@ export function Chat(props: {
 				document.querySelector(".gv-top")?.getBoundingClientRect().bottom ?? 0,
 			);
 			engine.unmount();
-			const keys = engine
-				.keymap()
-				.filter((b) =>
-					/^(chat\.(open|full)|tab\.(next|prev|\d))$/.test(b.command),
-				)
-				.map((b) => ({
-					command: b.command,
-					tokens: parseSequence(b.sequence),
-				}));
+			// Read at each key: a chat that comes back in full screen is here
+			// before the page has the chat's keys.
+			const heldKeys = () =>
+				engine
+					.keymap()
+					.filter((b) =>
+						/^(chat\.(open|full)|tab\.(next|prev|\d))$/.test(b.command),
+					)
+					.map((b) => ({
+						command: b.command,
+						tokens: parseSequence(b.sequence),
+					}));
 			let pending: string[] = [];
 			const leave = (command: string) => {
 				setMode(command === "chat.open" ? "closed" : "panel");
@@ -211,6 +212,7 @@ export function Chat(props: {
 				const same = (tokens: string[]) =>
 					tokens.length === typed.length &&
 					tokens.every((t, i) => t === typed[i]);
+				const keys = heldKeys();
 				const match = keys.find((k) => same(k.tokens));
 				if (match) {
 					ev.preventDefault();
@@ -439,7 +441,8 @@ export function Chat(props: {
 			})
 			.catch((err: unknown) => {
 				setSending((all) => all.filter((turn) => turn.id !== id));
-				setDraft(text);
+				// Above what was typed since.
+				setDraft((typed) => [text, typed].filter(Boolean).join("\n\n"));
 				setAttached((all) => [...images, ...all]);
 				setNote(errorText(err));
 			});

@@ -181,12 +181,12 @@ it("snoozes and wakes a PR under its key, and keeps the view in the session", as
 	expect(api.inbox).toHaveBeenLastCalledWith(true);
 	expect(createInboxHost(() => {}).last()).toEqual(answer);
 	host.view.set({
-		cursor: "sec:author",
+		cursor: { key: "sec:author", index: 2 },
 		folds: { snoozed: false },
 		filter: "x",
 	});
 	expect(createInboxHost(() => {}).view.get()).toEqual({
-		cursor: "sec:author",
+		cursor: { key: "sec:author", index: 2 },
 		folds: { snoozed: false },
 		filter: "x",
 	});

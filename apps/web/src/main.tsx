@@ -10,7 +10,9 @@ import "@graphvim/chat/chat.css";
 import "./base.css";
 import "./styles.css";
 
-const router = createRouter({ routeTree });
+// Each page comes back as it was left, like a vim buffer, and scrolls itself
+// there: the router, which scrolls to the top after any navigation, does not.
+const router = createRouter({ routeTree, scrollRestoration: () => false });
 
 declare module "@tanstack/solid-router" {
 	interface Register {

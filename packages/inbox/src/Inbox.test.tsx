@@ -1177,7 +1177,7 @@ describe("the filter", () => {
 describe("the saved view", () => {
 	it("brings back the cursor, the folds and the filter", async () => {
 		await mount(base(), {
-			cursor: key(r[2] as InboxPR),
+			cursor: { key: key(r[2] as InboxPR), index: 2 },
 			folds: { attention: true },
 			filter: "6",
 		});
@@ -1190,6 +1190,33 @@ describe("the saved view", () => {
 			"sec:approved",
 			"sec:snoozed",
 		]);
+	});
+
+	it("keeps the cursor's place when its PR left or moved while away, until a key", async () => {
+		const [one, two, three] = a as [InboxPR, InboxPR, InboxPR];
+		const { saved } = await mount(base());
+		await press("j");
+		expect(at()).toBe(key(two));
+		const view = saved();
+		dispose?.();
+		await mount(inbox({ attention: [one, three], requested: r }), view);
+		expect(at()).toBe(key(three));
+		dispose?.();
+		// GitHub is read again only once the user is back.
+		const { push } = await mount(base(), view);
+		expect(at()).toBe(key(two));
+		await push(inbox({ attention: [two, one, three], requested: r }));
+		expect(at()).toBe(key(three));
+		// The row above it moving, or new ones, leave it on its PR.
+		await push(inbox({ attention: [one, two, three], requested: r }));
+		expect(at()).toBe(key(three));
+		await push(
+			inbox({ attention: [pr("api", 8), one, two, three], requested: r }),
+		);
+		expect(at()).toBe(key(three));
+		await press("k");
+		await push(inbox({ attention: [two, one, three], requested: r }));
+		expect(at()).toBe(key(two));
 	});
 });
 

@@ -1663,6 +1663,38 @@ describe("Review", () => {
 		expect(values.tab).toBe("review");
 	});
 
+	it("comes back with each tab's scroll and the comment begun", async () => {
+		const buffer = {
+			scrolls: new Map(),
+			drafts: new Map(),
+			uploading: new Map(),
+		};
+		const values = {};
+		mount(values, { buffer });
+		await settle();
+		await press("]", "u", "j", "c");
+		const editor = document.querySelector("textarea");
+		if (!editor) throw new Error("no editor");
+		editor.value = "half a thought";
+		editor.dispatchEvent(new Event("input", { bubbles: true }));
+		editor.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+		await settle();
+		window.scrollTo(0, 120);
+		await press("g", "t");
+		window.scrollTo(0, 340);
+		for (const fn of cleanups.splice(0)) fn();
+		window.scrollTo(0, 0);
+		mount(values, { buffer });
+		expect(window.scrollY).toBe(340);
+		await settle();
+		await press("Meta-1");
+		expect(window.scrollY).toBe(120);
+		await press("c");
+		expect(document.querySelector("textarea")?.value).toBe("half a thought");
+	});
+
 	it("puts the cursor back on a row that renders after the tab opens", async () => {
 		const { root } = mount({ tab: "more", cursors: { more: "more/p:1" } });
 		await settle();

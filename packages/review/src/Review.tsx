@@ -166,8 +166,8 @@ function Surface(props: {
 		};
 		pending = setTimeout(next, 500);
 	};
-	// Each tab's scroll position, kept when another is shown.
-	const scrolls = new Map<string, number>();
+	// Each tab's scroll position, kept when another tab or page is shown.
+	const scrolls = host.buffer?.scrolls ?? new Map<string, number>();
 
 	// The row the cursor was last on, to come back to when its row is gone or
 	// hidden.
@@ -225,7 +225,11 @@ function Surface(props: {
 		engine.rebuild();
 		engine.restoreCursor();
 		wanted = { key: host.storage.get("cursors")?.[scope] ?? null };
-		engine.cursor()?.el.scrollIntoView({ block: "center" });
+		const y = scrolls.get(scope);
+		const cursor = engine.cursor();
+		if (y === undefined && cursor)
+			cursor.el.scrollIntoView({ block: "center" });
+		else window.scrollTo(0, y ?? 0);
 	};
 	const showTab = (index: number) => {
 		const tab = tabs()[index];
@@ -237,8 +241,6 @@ function Surface(props: {
 		if (!review.pinned()) review.closeInspector();
 		flush();
 		enterTab();
-		const y = scrolls.get(tab.id);
-		if (y !== undefined) window.scrollTo(0, y);
 	};
 
 	const commands = registerReviewCommands(engine, review, {
@@ -315,7 +317,9 @@ function Surface(props: {
 			// The first row can still change (a graph laid out above it).
 			if (key !== null) wanted = null;
 			if (stop !== engine.cursor())
-				engine.setCursor(stop, { scroll: key !== null });
+				engine.setCursor(stop, {
+					scroll: key !== null && !scrolls.has(engine.scope()),
+				});
 		};
 		// A change inside what the keys ignore (a hidden tab rendering in the
 		// background, an editor) moves no row the cursor can be on, so it
@@ -372,9 +376,18 @@ function Surface(props: {
 		];
 		engine.mount();
 		enterTab();
+		// Text the engines rendered before comes back within this frame, at
+		// another height than the plain text it replaces: the page scrolls to
+		// where it was left again, before it is painted.
+		const y = scrolls.get(engine.scope());
+		const frame = requestAnimationFrame(() => {
+			if (y !== undefined) window.scrollTo(0, y);
+		});
 		prerender();
 		const offEngine = props.onEngine?.(engine);
 		return () => {
+			scrolls.set(engine.scope(), window.scrollY);
+			cancelAnimationFrame(frame);
 			offEngine?.();
 			clearTimeout(pending);
 			commands.dispose();
