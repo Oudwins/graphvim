@@ -143,12 +143,12 @@ function HunkSlice(props: {
 							<Rows items={lines()}>
 								{(line, i) => (
 									<LineRow
-										id={`${props.id}:${slice().from + i}`}
+										id={`${props.id}:${slice().from + i()}`}
 										t={line.t}
 										o={line.o}
 										n={line.n}
 										text={line.text}
-										html={html(slice().from + i)}
+										html={html(slice().from + i())}
 										noNewline={line.noNewline}
 										path={props.hunk.path}
 										hunk={props.hunk.id}

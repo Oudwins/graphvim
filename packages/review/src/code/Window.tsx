@@ -28,14 +28,14 @@ const OVERSCAN = 60;
 // taller). Lists of WINDOW_ROWS or fewer render every row.
 export function Rows<T>(props: {
 	items: readonly T[];
-	children: (item: T, index: number) => JSX.Element;
+	children: (item: T, index: () => number) => JSX.Element;
 }) {
 	return (
 		<>
 			{props.items.length > WINDOW_ROWS ? (
 				<Windowed items={props.items}>{props.children}</Windowed>
 			) : (
-				<For each={props.items}>{(item, i) => props.children(item, i())}</For>
+				<For each={props.items}>{(item, i) => props.children(item, i)}</For>
 			)}
 		</>
 	);
@@ -43,7 +43,7 @@ export function Rows<T>(props: {
 
 function Windowed<T>(props: {
 	items: readonly T[];
-	children: (item: T, index: number) => JSX.Element;
+	children: (item: T, index: () => number) => JSX.Element;
 }) {
 	let box: HTMLDivElement | undefined;
 	// Where the list starts in the page, which moves as what is above it
@@ -124,7 +124,7 @@ function Windowed<T>(props: {
 							queueMicrotask(() => virtualizer.measureElement(el));
 						}}
 					>
-						{props.children(props.items[index] as T, index)}
+						{props.children(props.items[index] as T, () => index)}
 					</div>
 				)}
 			</For>
