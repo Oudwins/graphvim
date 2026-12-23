@@ -32,7 +32,7 @@ type gh struct {
 	refresh []paths.PR
 }
 
-func (g *gh) run(_ context.Context, pr paths.PR, w Write) (string, error) {
+func (g *gh) run(_ context.Context, pr paths.PR, w Write) (Made, error) {
 	if g.block != nil {
 		<-g.block
 	}
@@ -41,9 +41,9 @@ func (g *gh) run(_ context.Context, pr paths.PR, w Write) (string, error) {
 	g.sent = append(g.sent, fmt.Sprintf("#%d %s", pr.Number, w.Body))
 	if errs := g.errs[w.Body]; len(errs) > 0 {
 		g.errs[w.Body] = errs[1:]
-		return "", errs[0]
+		return Made{}, errs[0]
 	}
-	return "C_" + w.Body, nil
+	return Made{Thread: "T_" + w.Body, Comment: "C_" + w.Body}, nil
 }
 
 func (g *gh) log() []string {
@@ -162,7 +162,7 @@ func TestPRsSendApart(t *testing.T) {
 	g := &gh{errs: map[string][]error{}}
 	o := open(t, filepath.Join(t.TempDir(), "outbox.json"), g)
 	stuck := make(chan struct{})
-	o.Run = func(ctx context.Context, pr paths.PR, w Write) (string, error) {
+	o.Run = func(ctx context.Context, pr paths.PR, w Write) (Made, error) {
 		if pr == widgets {
 			<-stuck
 		}
@@ -279,6 +279,44 @@ func TestReviewHeldAfterFailedComment(t *testing.T) {
 	}
 }
 
+// A thread's replies go to GitHub in the thread it made, before what was
+// queued after it; one GitHub refuses takes its replies with it, whether it
+// is sent again or dismissed.
+func TestThreadRepliesFollowIt(t *testing.T) {
+	refused := fmt.Errorf("%w: %w: no such line", github.ErrUnavailable, github.ErrRefused)
+	g := &gh{errs: map[string][]error{"a": {refused}, "b": {refused}}}
+	o := open(t, filepath.Join(t.TempDir(), "outbox.json"), g)
+	var replies []Entry
+	o.Changed = func(_ paths.PR, v View) {
+		for _, e := range v.Entries {
+			if e.Kind == KindReply && e.State == StateDone {
+				replies = append(replies, e)
+			}
+		}
+	}
+	add(t, o, "a", widgets, Write{Kind: KindThread, CommitOid: "c", Body: "a", Replies: []string{"a1", "a2"}})
+	add(t, o, "b", widgets, Write{Kind: KindThread, CommitOid: "c", Body: "b", Replies: []string{"b1"}})
+	if v := settle(t, o, widgets); len(v.Entries) != 2 || len(replies) != 0 {
+		t.Fatalf("left %+v, replies %+v", v, replies)
+	}
+	if _, err := o.Dismiss(widgets, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Retry(widgets, "a"); err != nil {
+		t.Fatal(err)
+	}
+	add(t, o, "r", widgets, Write{Kind: KindReview, Body: "review"})
+	if v := settle(t, o, widgets); len(v.Entries) != 0 {
+		t.Fatalf("left %+v", v)
+	}
+	if got := fmt.Sprint(g.log()); got != "[#7 a #7 b #7 a #7 a1 #7 a2 #7 review]" {
+		t.Fatalf("sent %v", got)
+	}
+	if first := replies[0]; first.ID != "a-1" || first.Thread != "T_a" || first.CommitOid != "c" {
+		t.Fatalf("reply %+v", first)
+	}
+}
+
 // Writes added before a stop are sent after the start; the one being sent
 // at the stop is not sent again but fails, saying it may have been sent.
 func TestResumeAfterRestart(t *testing.T) {
@@ -290,10 +328,10 @@ func TestResumeAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	sending := make(chan struct{})
-	first.Run = func(ctx context.Context, pr paths.PR, w Write) (string, error) {
+	first.Run = func(ctx context.Context, pr paths.PR, w Write) (Made, error) {
 		close(sending)
 		<-ctx.Done()
-		return "", ctx.Err()
+		return Made{}, ctx.Err()
 	}
 	for _, body := range []string{"cut", "later", "last"} {
 		add(t, first, body, widgets, comment(body))

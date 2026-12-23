@@ -9,6 +9,7 @@ import type {
 	Snapshot,
 	StackEntry,
 	Status,
+	SubmitReviewInput,
 } from "@graphvim/protocol";
 import { configureKeys, defaultBindings } from "@graphvim/vim";
 import { render } from "@solidjs/web";
@@ -2097,6 +2098,149 @@ describe("suggested comments", () => {
 			s3: "denied",
 		});
 		expect(heads(root)).toEqual([["s3", "denied"]]);
+	});
+
+	it("keeps replies and edits with the suggestion: denied, none is sent; taken back, all are", async () => {
+		const addThread = vi.fn((_: AddThreadInput) => Promise.resolve());
+		const submitReview = vi.fn((_: SubmitReviewInput) => Promise.resolve());
+		const { root, values } = mount(
+			{},
+			{
+				snapshot: () => withSuggestions,
+				mutations: {
+					showVersion: async () => {},
+					dismiss: async () => {},
+					retry: async () => {},
+					addThread,
+					addReply: () => Promise.resolve(),
+					resolveThread: () => Promise.resolve(),
+					deleteComment: () => Promise.resolve(),
+					addComment: () => Promise.resolve(),
+					submitReview,
+					merge: () => Promise.resolve(),
+					close: () => Promise.resolve(),
+					attach: () => Promise.resolve(""),
+				},
+			},
+		);
+		const run = async (line: string) => {
+			await press(":");
+			const prompt = document.querySelector<HTMLInputElement>(".gv-prompt");
+			if (!prompt) throw new Error("no prompt");
+			prompt.value = line;
+			prompt.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+			);
+			await settle();
+		};
+		// Types `text` in the editor open on s1 and submits it; answers what it
+		// started with.
+		const write = async (text: string) => {
+			const box = root.querySelector<HTMLTextAreaElement>(
+				'[data-suggestion="s1"] textarea',
+			);
+			if (!box) throw new Error("no editor on s1");
+			const before = box.value;
+			box.value = text;
+			box.dispatchEvent(
+				new KeyboardEvent("keydown", {
+					key: "Enter",
+					metaKey: true,
+					bubbles: true,
+				}),
+			);
+			await settle();
+			return before;
+		};
+		const replies = () =>
+			[...root.querySelectorAll('[data-suggestion="s1"] [data-reply]')].map(
+				(el) => el.querySelector(".gv-comment-body")?.textContent,
+			);
+		await settle();
+		await press("]", "d", "r");
+		expect(await write("one")).toBe("");
+		// From the line it is under too, as with a thread.
+		await press("k", "r");
+		await write("two");
+		await press("r");
+		await write("three");
+		expect(replies()).toEqual(["one", "two", "three"]);
+		await run(":delete");
+		expect(replies()).toEqual(["one", "two"]);
+		await press("e");
+		expect(await write("fix a, please")).toBe("fix a");
+		await press("g", "g", "]", "d", "k", "e");
+		expect(await write("fix a, please")).toBe("fix a, please");
+		root
+			.querySelector('[data-suggestion="s1"] [data-reply] .gv-comment-meta')
+			?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		await press("e");
+		expect(await write("one!")).toBe("one");
+		expect(replies()).toEqual(["one!", "two"]);
+
+		// Denied from a reply: the whole of it folds, takes no more, and stays.
+		await press("d", "d");
+		expect(replies()).toEqual([]);
+		await press("r");
+		expect(root.querySelector("textarea")).toBeNull();
+		await press("t");
+		expect(replies()).toEqual(["one!", "two"]);
+		await run(":send");
+		expect(addThread.mock.calls.map(([input]) => input.path)).toEqual(["b.ts"]);
+		expect(submitReview.mock.calls[0]?.[0].body).toBe("tests?");
+
+		await press("d", "d");
+		expect(values.suggestions).toMatchObject({ s1: "open", s3: "sent" });
+		await run(":send");
+		expect(addThread.mock.calls[1]?.[0]).toMatchObject({
+			path: "a.ts",
+			body: "fix a, please",
+			replies: ["one!", "two"],
+		});
+	});
+
+	it("sends the replies to one on the PR after it in the review's body", async () => {
+		const submitReview = vi.fn((_: SubmitReviewInput) => Promise.resolve());
+		mount(
+			{
+				suggestions: { s1: "denied", s3: "denied" },
+				edits: { s2: "any tests?" },
+				replies: {
+					r2: { suggestion: "s2", body: "later", at: "2026-01-02T00:00:00Z" },
+					r1: { suggestion: "s2", body: "first", at: "2026-01-01T00:00:00Z" },
+					r0: { suggestion: "s2", body: "", at: "2026-01-01T00:00:00Z" },
+				},
+			},
+			{
+				snapshot: () => withSuggestions,
+				mutations: {
+					showVersion: async () => {},
+					dismiss: async () => {},
+					retry: async () => {},
+					addThread: () => Promise.resolve(),
+					addReply: () => Promise.resolve(),
+					resolveThread: () => Promise.resolve(),
+					deleteComment: () => Promise.resolve(),
+					addComment: () => Promise.resolve(),
+					submitReview,
+					merge: () => Promise.resolve(),
+					close: () => Promise.resolve(),
+					attach: () => Promise.resolve(""),
+				},
+			},
+		);
+		await settle();
+		await press(":");
+		const prompt = document.querySelector<HTMLInputElement>(".gv-prompt");
+		if (!prompt) throw new Error("no prompt");
+		prompt.value = ":send";
+		prompt.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+		);
+		await settle();
+		expect(submitReview.mock.calls[0]?.[0].body).toBe(
+			"any tests?\n\nfirst\n\nlater",
+		);
 	});
 
 	it("a second :send while the first is queuing sends nothing more", async () => {

@@ -231,15 +231,17 @@ func (h *handlers) add(w http.ResponseWriter, pr github.PR, id string, write out
 
 // AddThreadInput is the body of POST .../threads. ID, like the id of every
 // write's body, is the client's for the outbox entry (see outbox.Entry).
+// Replies are the viewer's replies to the thread, sent after it.
 type AddThreadInput struct {
-	ID        string  `json:"id"`
-	CommitOid string  `json:"commitOid"`
-	Path      string  `json:"path"`
-	Line      int     `json:"line"`
-	Side      string  `json:"side"`
-	StartLine *int    `json:"startLine,omitempty"`
-	StartSide *string `json:"startSide,omitempty"`
-	Body      string  `json:"body"`
+	ID        string   `json:"id"`
+	CommitOid string   `json:"commitOid"`
+	Path      string   `json:"path"`
+	Line      int      `json:"line"`
+	Side      string   `json:"side"`
+	StartLine *int     `json:"startLine,omitempty"`
+	StartSide *string  `json:"startSide,omitempty"`
+	Body      string   `json:"body"`
+	Replies   []string `json:"replies,omitempty"`
 }
 
 func (h *handlers) addThread(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +254,7 @@ func (h *handlers) addThread(w http.ResponseWriter, r *http.Request) {
 		return in.ID, outbox.Write{
 			Kind: outbox.KindThread, CommitOid: in.CommitOid,
 			Path: in.Path, Line: in.Line, Side: in.Side,
-			StartLine: in.StartLine, StartSide: in.StartSide, Body: in.Body,
+			StartLine: in.StartLine, StartSide: in.StartSide, Body: in.Body, Replies: in.Replies,
 		}, nil
 	})
 }

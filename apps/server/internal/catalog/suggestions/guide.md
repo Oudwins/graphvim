@@ -4,8 +4,9 @@ Review comments you propose for the reviewer to send. Nothing reaches
 GitHub until the reviewer sends it. Each suggestion on lines is drawn as a
 draft comment under those lines in every diff on the page, the Review tab
 included, so it is read where the code is. The reviewer approves (`Ctrl-y`) or
-denies (`dd`) each one, and `:send` posts every suggestion not denied as a
-comment of their review and submits it.
+denies (`dd`) each one, may edit its body or reply to it, and `:send` posts
+every suggestion not denied, with their edits and replies, as a comment of
+their review and submits it.
 
 ```json
 {
@@ -35,7 +36,7 @@ comment of their review and submits it.
 }
 ```
 
-- `id` names the suggestion across the document, 1 to 100 letters, digits, `-` or `_`. The reviewer's decision is kept by id: when you write the block again, keep each id for the same concern, so its decision stays. Use each id once in the document.
+- `id` names the suggestion across the document, 1 to 100 letters, digits, `-` or `_`. The reviewer's decision, edit and replies are kept by id: when you write the block again, keep each id for the same concern, so they stay. Use each id once in the document.
 - `kind`: `error` is always an issue; `flag` is a judgement call, written as a question to the author.
 - `severity`: `high` hides failures, causes a bug, outage, data loss or security issue; `medium` causes user-facing bugs or should change before merge; `low` is a nit.
 - `title` is the concern, named concretely, for the reviewer.

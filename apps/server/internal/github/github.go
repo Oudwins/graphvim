@@ -664,12 +664,13 @@ type ThreadInput struct {
 	Body      string
 }
 
-// AddThread creates a new review thread under reviewID and returns the node
-// id of its first comment.
-func AddThread(ctx context.Context, reviewID string, in ThreadInput) (string, error) {
+// AddThread creates a new review thread under reviewID and returns its node
+// id and its first comment's.
+func AddThread(ctx context.Context, reviewID string, in ThreadInput) (thread, comment string, err error) {
 	var res struct {
 		AddPullRequestReviewThread struct {
 			Thread struct {
+				ID       string `json:"id"`
 				Comments struct {
 					Nodes []struct {
 						ID string `json:"id"`
@@ -678,7 +679,7 @@ func AddThread(ctx context.Context, reviewID string, in ThreadInput) (string, er
 			} `json:"thread"`
 		} `json:"addPullRequestReviewThread"`
 	}
-	err := GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $path: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide, $body: String!) {
+	err = GraphQL(ctx, `mutation($pullRequestReviewId: ID!, $path: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide, $body: String!) {
   addPullRequestReviewThread(input: {pullRequestReviewId: $pullRequestReviewId, path: $path, line: $line, side: $side, startLine: $startLine, startSide: $startSide, body: $body}) { thread { id comments(first: 1) { nodes { id } } } }
 }`, map[string]any{
 		"pullRequestReviewId": reviewID,
@@ -690,12 +691,13 @@ func AddThread(ctx context.Context, reviewID string, in ThreadInput) (string, er
 		"body":                in.Body,
 	}, &res)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if nodes := res.AddPullRequestReviewThread.Thread.Comments.Nodes; len(nodes) > 0 {
-		return nodes[0].ID, nil
+	made := res.AddPullRequestReviewThread.Thread
+	if nodes := made.Comments.Nodes; len(nodes) > 0 {
+		comment = nodes[0].ID
 	}
-	return "", nil
+	return made.ID, comment, nil
 }
 
 // AddReply appends a comment to threadID and returns its node id.

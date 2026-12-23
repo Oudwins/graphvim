@@ -6,8 +6,8 @@ const meta = { title: "blocks/Suggestions" } satisfies Meta;
 export default meta;
 
 // A tab of its own: each suggestion under its code, the one on the PR first.
-// Ctrl-y approves, dd denies, ]d and [d go to the next and previous undecided
-// one.
+// Ctrl-y approves, dd denies, r replies, e edits, ]d and [d go to the next and
+// previous undecided one.
 export const Default = blockStory([suggestions]);
 
 // In a tab with the diff: the block keeps only its counts and the comment on

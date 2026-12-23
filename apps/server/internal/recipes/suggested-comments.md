@@ -25,7 +25,7 @@ the author. Comment only on lines the diff shows (`graphvim diff <pr>` gives
 their numbers); a concern about the PR as a whole leaves out `path`, `side`
 and `lines`. Write `body` for the author, and `note` (never sent) for the
 reviewer. When you write the block again, keep each concern's `id`, so the
-reviewer's decision on it stays.
+reviewer's decision on it, their edit and their replies stay.
 
 ## Example
 

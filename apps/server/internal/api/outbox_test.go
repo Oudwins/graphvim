@@ -32,8 +32,8 @@ func OpenTestOutbox(t *testing.T, dir string) *outbox.Outbox {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ob.Run = func(context.Context, paths.PR, outbox.Write) (string, error) {
-		return "", fmt.Errorf("%w: %w: offline", github.ErrUnavailable, github.ErrRefused)
+	ob.Run = func(context.Context, paths.PR, outbox.Write) (outbox.Made, error) {
+		return outbox.Made{}, fmt.Errorf("%w: %w: offline", github.ErrUnavailable, github.ErrRefused)
 	}
 	ob.Backoff = func(int) time.Duration { return time.Millisecond }
 	t.Cleanup(func() {
@@ -43,7 +43,7 @@ func OpenTestOutbox(t *testing.T, dir string) *outbox.Outbox {
 	return ob
 }
 
-func testOutbox(t *testing.T, run func(context.Context, paths.PR, outbox.Write) (string, error)) *outbox.Outbox {
+func testOutbox(t *testing.T, run func(context.Context, paths.PR, outbox.Write) (outbox.Made, error)) *outbox.Outbox {
 	t.Helper()
 	ob := OpenTestOutbox(t, t.TempDir())
 	if run != nil {
@@ -64,7 +64,7 @@ type fakeGitHub struct {
 	refuse  error
 }
 
-func (f *fakeGitHub) run(ctx context.Context, _ paths.PR, w outbox.Write) (string, error) {
+func (f *fakeGitHub) run(ctx context.Context, _ paths.PR, w outbox.Write) (outbox.Made, error) {
 	if f.release != nil {
 		<-f.release
 	}
@@ -73,9 +73,9 @@ func (f *fakeGitHub) run(ctx context.Context, _ paths.PR, w outbox.Write) (strin
 	f.sent = append(f.sent, w)
 	f.ctxErrs = append(f.ctxErrs, ctx.Err())
 	if f.refuse != nil {
-		return "", f.refuse
+		return outbox.Made{}, f.refuse
 	}
-	return "C_" + w.Kind, nil
+	return outbox.Made{Comment: "C_" + w.Kind}, nil
 }
 
 func (f *fakeGitHub) log() []outbox.Write {

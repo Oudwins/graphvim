@@ -404,6 +404,42 @@ check(
 	},
 );
 
+check(
+	"suggested comments: replies go to GitHub with it, or not at all",
+	async () => {
+		await page.open("blocks-suggestions--inline");
+		const on = (id) => `[data-suggestion="${id}"]`;
+		const sent = (body) =>
+			js(
+				`[...document.querySelectorAll(".gv-thread")].map((el) => el.textContent).filter((text) => text.includes(${q(body)})).length`,
+			);
+		for (const id of ["refund-undefined", "limiter-memory"]) {
+			await page.click(`${on(id)} .gv-suggestion-body p`);
+			await page.keys("r");
+			await page.type(`also ${id}`);
+			await page.keys("<M-Enter>");
+			await wait(100);
+			eq(
+				(await text(`${on(id)} [data-reply] .gv-comment-body`))?.trim(),
+				`also ${id}`,
+				"r replies under it",
+			);
+		}
+		await page.click(`${on("refund-undefined")} .gv-suggestion-body p`);
+		await page.keys("dd");
+		eq(
+			await exists(`${on("refund-undefined")} [data-reply]`),
+			false,
+			"dd folds its replies too",
+		);
+		await page.keys(":send<Enter>");
+		await posted();
+		eq(await sent("also limiter-memory"), 1, "the reply is in the thread");
+		eq(await sent("also refund-undefined"), 0, "the denied one's is not sent");
+		ok(await exists(on("refund-undefined")), "the denied one stays");
+	},
+);
+
 // Reviewed
 
 check("x marks a hunk reviewed: mark, counters, fold, next hunk", async () => {

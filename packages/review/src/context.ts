@@ -3,6 +3,7 @@ import type {
 	Hunk,
 	OutboxEntry,
 	OutboxWrite,
+	SuggestionReply,
 	TabHistory,
 	Thread,
 } from "@graphvim/protocol";
@@ -45,6 +46,8 @@ export type EditorState = {
 	draft: string;
 	title: string;
 	placeholder: string;
+	// The text it starts with when the draft has none.
+	initial?: string;
 	submit(body: string): Promise<void>;
 };
 
@@ -119,12 +122,16 @@ export function createReviewState(host: Host, views: BlockViews) {
 	const [decisions, setDecisions] = createSignal(
 		host.storage.get("suggestions") ?? {},
 	);
+	const [edits, setEdits] = createSignal(host.storage.get("edits") ?? {});
+	const [replies, setReplies] = createSignal(host.storage.get("replies") ?? {});
 	// Another browser tab on the same PR marks hunks, folds and suggestions
 	// too; its marks show here as it makes them.
 	const unsubscribe = host.storage.onChange?.(() => {
 		setReviewed(host.storage.get("reviewed") ?? {});
 		setFolds(host.storage.get("folds") ?? {});
 		setDecisions(host.storage.get("suggestions") ?? {});
+		setEdits(host.storage.get("edits") ?? {});
+		setReplies(host.storage.get("replies") ?? {});
 	});
 	if (unsubscribe) onCleanup(unsubscribe);
 	const [toggled, setToggled] = createSignal<ReadonlySet<string>>(new Set());
@@ -182,6 +189,22 @@ export function createReviewState(host: Host, views: BlockViews) {
 	const placed = createMemo(() =>
 		placeSuggestions(suggestions().values(), rows()),
 	);
+	// Each with the body the user gave it, if any.
+	const edited = createMemo(() => {
+		const bodies = new Map(Object.entries(edits()));
+		return new Map(
+			[...suggestions()].map(([id, item]) => {
+				const body = bodies.get(id);
+				return [id, body === undefined ? item : { ...item, body }];
+			}),
+		);
+	});
+	const putReply = (id: string, reply: SuggestionReply) => {
+		// Built on what was stored, which holds another tab's replies too.
+		const next = { ...host.storage.get("replies"), [id]: reply };
+		setReplies(next);
+		host.storage.set("replies", next);
+	};
 	// The tab shown: the chosen one, or the first when that one is gone or
 	// hidden.
 	const activeIndex = createMemo(() =>
@@ -213,8 +236,8 @@ export function createReviewState(host: Host, views: BlockViews) {
 		orphans: () => anchored().orphans,
 		thread: (id: string) => live()?.threads.find((t) => t.id === id),
 
-		suggestions: () => [...suggestions().values()],
-		suggestion: (id: string) => suggestions().get(id),
+		suggestions: () => [...edited().values()],
+		suggestion: (id: string) => edited().get(id),
 		suggestionsAt: (side: string, line: number, path: string) =>
 			placed().get(anchorKey(side, line, path)) ?? [],
 		decision: (id: string) => decisionOf(decisions(), id),
@@ -226,6 +249,33 @@ export function createReviewState(host: Host, views: BlockViews) {
 			};
 			setDecisions(next);
 			host.storage.set("suggestions", next);
+			// Each shows as its new decision starts: denied, only its head.
+			setToggled((all) => new Set([...all].filter((id) => !ids.includes(id))));
+		},
+		isEdited: (id: string) =>
+			edited().get(id)?.body !== suggestions().get(id)?.body,
+		edit(id: string, body: string) {
+			// Built on what was stored, which holds another tab's edits too.
+			const next = { ...host.storage.get("edits"), [id]: body };
+			setEdits(next);
+			host.storage.set("edits", next);
+		},
+		// The user's replies to a suggestion, oldest first.
+		repliesTo: (id: string) =>
+			Object.entries(replies())
+				.filter(([, reply]) => reply.suggestion === id && reply.body)
+				.sort(([, a], [, b]) => a.at.localeCompare(b.at))
+				.map(([id, reply]) => ({ ...reply, id })),
+		addReply: (suggestion: string, body: string) =>
+			putReply(crypto.randomUUID(), {
+				suggestion,
+				body,
+				at: new Date().toISOString(),
+			}),
+		// Rewrites one of them, or with no body deletes it.
+		setReply(id: string, body: string) {
+			const reply = replies()[id];
+			if (reply) putReply(id, { ...reply, body });
 		},
 
 		live,
@@ -306,8 +356,11 @@ export function createReviewState(host: Host, views: BlockViews) {
 		},
 
 		isCollapsed: (thread: Thread) => isCollapsed(thread, toggled()),
+		// A denied suggestion starts collapsed, as a resolved thread does.
+		isSuggestionCollapsed: (id: string) =>
+			(decisionOf(decisions(), id) === "denied") !== toggled().has(id),
 		toggleThread(id: string) {
-			setToggled(toggleIn(toggled(), id, !toggled().has(id)));
+			setToggled((all) => toggleIn(all, id, !all.has(id)));
 		},
 
 		editor,
