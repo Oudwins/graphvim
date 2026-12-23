@@ -26,7 +26,10 @@ const escapeHtml = (text: string) =>
 
 // A comment of the viewer's pending review, as GitHub will have it: its
 // markdown shown as text until GitHub renders it.
-const pendingComment = (entry: OutboxEntry, viewer: string): Comment => ({
+const pendingComment = (
+	entry: Pick<OutboxEntry, "id" | "body" | "at">,
+	viewer: string,
+): Comment => ({
 	id: queuedPrefix + entry.id,
 	bodyHTML: `<p>${escapeHtml(entry.body ?? "").replace(/\n/g, "<br>")}</p>`,
 	createdAt: entry.at,
@@ -100,7 +103,8 @@ function apply(live: Live, entry: OutboxEntry): Live {
 				threads: [
 					...live.threads,
 					{
-						id: queuedPrefix + entry.id,
+						// Once done, the thread its replies in the outbox name.
+						id: entry.thread ?? queuedPrefix + entry.id,
 						isResolved: false,
 						isOutdated: false,
 						path: entry.path ?? "",
@@ -109,7 +113,19 @@ function apply(live: Live, entry: OutboxEntry): Live {
 						startLine: entry.startLine ?? null,
 						originalLine: entry.line ?? null,
 						originalStartLine: entry.startLine ?? null,
-						comments: { nodes: [pendingComment(entry, live.viewer)] },
+						comments: {
+							nodes: [
+								pendingComment(entry, live.viewer),
+								// Under the ids the outbox gives them once they are
+								// entries of their own (outbox.Entry).
+								...(entry.replies ?? []).map((body, i) =>
+									pendingComment(
+										{ id: `${entry.id}-${i + 1}`, body, at: entry.at },
+										live.viewer,
+									),
+								),
+							],
+						},
 					},
 				],
 			};

@@ -61,9 +61,15 @@ export const placeOf = (item: SuggestionsItem) => {
 	return `${item.path}:${start === end ? start : `${start}-${end}`}`;
 };
 
-// The review comment a suggestion on lines makes.
+// The stop key of a suggestion's head, under the row or block it sits on.
+export const suggestionKey = (anchor: string, id: string) =>
+	`${anchor}/suggestion:${id}`;
+
+// The review comment a suggestion on lines makes, with the user's replies to
+// it under it.
 export const threadInput = (
 	item: SuggestionsItem & Required<Pick<SuggestionsItem, "path" | "side">>,
+	replies: string[],
 	commitOid: string,
 ): Omit<AddThreadInput, "id"> => {
 	const [start = 0, end = 0] = item.lines ?? [];
@@ -74,6 +80,7 @@ export const threadInput = (
 		side: item.side,
 		...(start !== end ? { startLine: start, startSide: item.side } : {}),
 		body: item.body,
+		...(replies.length ? { replies } : {}),
 	};
 };
 

@@ -30,7 +30,9 @@ import (
 // The writes, by Kind, and the fields of Write each uses.
 const (
 	// A new review thread in the viewer's pending review, made on CommitOid:
-	// Path, Line, Side, StartLine, StartSide, Body.
+	// Path, Line, Side, StartLine, StartSide, Body. Replies are the viewer's
+	// replies to it: they wait with it, failed or dismissed as one, and once
+	// GitHub has the thread each is a KindReply entry of its own after it.
 	KindThread = "thread"
 	// A reply to Thread in the viewer's pending review: CommitOid, Body.
 	KindReply = "reply"
@@ -116,26 +118,32 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 // Write is one write to GitHub. Kind says which, and which of the other
 // fields it uses (see the Kind constants).
 type Write struct {
-	Kind      string  `json:"kind"`
-	CommitOid string  `json:"commitOid,omitempty"`
-	Path      string  `json:"path,omitempty"`
-	Line      int     `json:"line,omitempty"`
-	Side      string  `json:"side,omitempty"`
-	StartLine *int    `json:"startLine,omitempty"`
-	StartSide *string `json:"startSide,omitempty"`
-	Thread    string  `json:"thread,omitempty"`
-	Comment   string  `json:"comment,omitempty"`
-	Resolved  bool    `json:"resolved,omitempty"`
-	Body      string  `json:"body,omitempty"`
-	Event     string  `json:"event,omitempty"`
-	Node      string  `json:"node,omitempty"`
-	Method    string  `json:"method,omitempty"`
+	Kind      string   `json:"kind"`
+	CommitOid string   `json:"commitOid,omitempty"`
+	Path      string   `json:"path,omitempty"`
+	Line      int      `json:"line,omitempty"`
+	Side      string   `json:"side,omitempty"`
+	StartLine *int     `json:"startLine,omitempty"`
+	StartSide *string  `json:"startSide,omitempty"`
+	Thread    string   `json:"thread,omitempty"`
+	Comment   string   `json:"comment,omitempty"`
+	Resolved  bool     `json:"resolved,omitempty"`
+	Body      string   `json:"body,omitempty"`
+	Replies   []string `json:"replies,omitempty"`
+	Event     string   `json:"event,omitempty"`
+	Node      string   `json:"node,omitempty"`
+	Method    string   `json:"method,omitempty"`
 }
 
+// Made is what a write made on GitHub, by node id: the comment of a thread
+// or reply, and the thread of a thread.
+type Made struct{ Thread, Comment string }
+
 // Entry is a write in the outbox. ID is the client's: the same id added
-// twice is one entry. Result is the node id of the comment a thread or
-// reply made, once done, so a page tells it in the PR's snapshot. At is
-// when it was added (RFC 3339).
+// twice is one entry; the nth reply of a thread is "<the thread's id>-<n>".
+// Result is the node id of the comment a thread or reply made, once done, so
+// a page tells it in the PR's snapshot; a thread done has its own node id in
+// Thread. At is when it was added (RFC 3339).
 type Entry struct {
 	ID string   `json:"id"`
 	PR paths.PR `json:"pr"`
@@ -169,9 +177,8 @@ type Outbox struct {
 	path string
 	ctx  context.Context
 
-	// Run sends one write to GitHub (Send); tests replace it. It returns
-	// the node id of the comment a thread or reply made.
-	Run func(ctx context.Context, pr paths.PR, w Write) (string, error)
+	// Run sends one write to GitHub (Send); tests replace it.
+	Run func(ctx context.Context, pr paths.PR, w Write) (Made, error)
 	// Changed, when set, gets the PR's view after each change, in the
 	// order of the changes (the outbox's lock is held).
 	Changed func(pr paths.PR, v View)
@@ -394,7 +401,7 @@ func (o *Outbox) work(pr paths.PR) {
 		o.mu.Unlock()
 
 		ctx, cancel := context.WithTimeout(o.ctx, SendTimeout)
-		result, err := o.Run(ctx, pr, w)
+		made, err := o.Run(ctx, pr, w)
 		timedOut := ctx.Err() != nil
 		cancel()
 		if err != nil && o.ctx.Err() != nil {
@@ -404,11 +411,23 @@ func (o *Outbox) work(pr paths.PR) {
 		}
 
 		o.mu.Lock()
-		e = &o.f.Entries[slices.IndexFunc(o.f.Entries, func(e Entry) bool { return e.ID == id })]
+		i = slices.IndexFunc(o.f.Entries, func(e Entry) bool { return e.ID == id })
+		e = &o.f.Entries[i]
 		retry := false
 		switch {
 		case err == nil:
-			e.State, e.Result = StateDone, result
+			e.State, e.Result = StateDone, made.Comment
+			if w.Kind == KindThread {
+				e.Thread, e.Replies = made.Thread, nil
+				replies := make([]Entry, len(w.Replies))
+				for n, body := range w.Replies {
+					replies[n] = Entry{
+						ID: fmt.Sprintf("%s-%d", id, n+1), PR: pr, State: StatePending, At: e.At,
+						Write: Write{Kind: KindReply, CommitOid: w.CommitOid, Thread: made.Thread, Body: body},
+					}
+				}
+				o.f.Entries = slices.Insert(o.f.Entries, i+1, replies...)
+			}
 		case errors.Is(err, github.ErrRefused) || !errors.Is(err, github.ErrUnavailable):
 			e.State, e.Error, e.Attempts = StateFailed, err.Error(), attempt
 		case timedOut || serverError.MatchString(err.Error()) || !notSent.MatchString(err.Error()):
@@ -471,39 +490,42 @@ func (o *Outbox) finish(pr paths.PR) bool {
 }
 
 // Send sends w, a write to pr, through gh.
-func Send(ctx context.Context, pr paths.PR, w Write) (string, error) {
+func Send(ctx context.Context, pr paths.PR, w Write) (Made, error) {
 	switch w.Kind {
 	case KindThread, KindReply:
 		review, err := github.PendingReview(ctx, pr, w.CommitOid)
 		if err != nil {
-			return "", err
+			return Made{}, err
 		}
 		if w.Kind == KindReply {
-			return github.AddReply(ctx, review, w.Thread, w.Body)
+			comment, err := github.AddReply(ctx, review, w.Thread, w.Body)
+			return Made{Comment: comment}, err
 		}
-		return github.AddThread(ctx, review, github.ThreadInput{
+		thread, comment, err := github.AddThread(ctx, review, github.ThreadInput{
 			Path: w.Path, Line: w.Line, Side: w.Side,
 			StartLine: w.StartLine, StartSide: w.StartSide, Body: w.Body,
 		})
+		return Made{Thread: thread, Comment: comment}, err
 	case KindResolve:
-		return "", github.ResolveThread(ctx, w.Thread, w.Resolved)
+		return Made{}, github.ResolveThread(ctx, w.Thread, w.Resolved)
 	case KindDelete:
-		return "", github.DeleteComment(ctx, w.Comment)
+		return Made{}, github.DeleteComment(ctx, w.Comment)
 	case KindComment:
-		return github.AddComment(ctx, pr, w.Body)
+		comment, err := github.AddComment(ctx, pr, w.Body)
+		return Made{Comment: comment}, err
 	case KindReview:
-		return "", github.SubmitReview(ctx, pr, w.CommitOid, w.Event, w.Body)
+		return Made{}, github.SubmitReview(ctx, pr, w.CommitOid, w.Event, w.Body)
 	case KindClose, KindReopen:
 		node := w.Node
 		if node == "" {
 			var err error
 			if node, err = github.NodeID(ctx, pr); err != nil {
-				return "", err
+				return Made{}, err
 			}
 		}
-		return "", github.SetClosed(ctx, node, w.Kind == KindClose)
+		return Made{}, github.SetClosed(ctx, node, w.Kind == KindClose)
 	case KindMerge:
-		return "", github.Merge(ctx, pr, w.CommitOid, w.Method)
+		return Made{}, github.Merge(ctx, pr, w.CommitOid, w.Method)
 	}
-	return "", fmt.Errorf("%w: no write is of kind %q", ErrBadWrite, w.Kind)
+	return Made{}, fmt.Errorf("%w: no write is of kind %q", ErrBadWrite, w.Kind)
 }

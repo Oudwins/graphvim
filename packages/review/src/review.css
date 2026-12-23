@@ -990,6 +990,7 @@
 	align-items: baseline;
 	padding: 4px 10px;
 	font-weight: 600;
+	cursor: pointer;
 }
 
 .gv-suggestion-head .gv-badge {
@@ -1099,7 +1100,8 @@
 	box-shadow: inset 2px 0 color-mix(in srgb, var(--gv-pending) 67%, transparent);
 }
 
-.gv-thread > .gv-comment:last-child {
+.gv-thread > .gv-comment:last-child,
+.gv-suggestion > .gv-comment:last-child {
 	border-radius: 0 0 12px 12px;
 }
 
@@ -1130,6 +1132,10 @@
 
 .gv-editor {
 	padding: 8px 10px;
+}
+
+.gv-suggestion > .gv-editor {
+	margin: 6px 10px 10px;
 }
 
 .gv-editor.is-floating {

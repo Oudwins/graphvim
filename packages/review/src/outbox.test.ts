@@ -103,6 +103,26 @@ describe("applyOutbox", () => {
 		expect(isQueued("T1")).toBe(false);
 	});
 
+	it("keeps a new thread's replies in it as they become writes of their own", () => {
+		const write = { kind: "thread" as const, path: "src/limits.ts", line: 9 };
+		const before = applyOutbox({ ...live, threads: [] }, [
+			entry("w1", { ...write, body: "a", replies: ["b", "c"] }),
+		]);
+		expect(shape(before)).toEqual([
+			"outbox:w1: outbox:w1 PENDING, outbox:w1-1 PENDING, outbox:w1-2 PENDING",
+		]);
+		const after = applyOutbox({ ...live, threads: [] }, [
+			entry("w1", { ...write, body: "a", thread: "T9" }, "done", {
+				result: "C9",
+			}),
+			entry("w1-1", { kind: "reply", thread: "T9", body: "b" }, "sending"),
+			entry("w1-2", { kind: "reply", thread: "T9", body: "c" }),
+		]);
+		expect(shape(after)).toEqual([
+			"T9: outbox:w1 PENDING, outbox:w1-1 PENDING, outbox:w1-2 PENDING",
+		]);
+	});
+
 	it("shows a comment on the PR's conversation at once, and once GitHub has it only GitHub's", () => {
 		const write = entry("w1", { kind: "comment", body: "ship it" });
 		const next = applyOutbox(

@@ -161,6 +161,14 @@ export type View = {
   cursors?: { [key: string]: string };
   zooms?: { [key: string]: number };
   suggestions?: { [key: string]: string };
+  edits?: { [key: string]: string };
+  replies?: { [key: string]: SuggestionReply };
+};
+
+export type SuggestionReply = {
+  suggestion: string;
+  body: string;
+  at: string;
 };
 
 export type ViewState = {
@@ -170,4 +178,6 @@ export type ViewState = {
   cursors?: { [key: string]: string };
   zooms?: { [key: string]: number };
   suggestions?: { [key: string]: string };
+  edits?: { [key: string]: string };
+  replies?: { [key: string]: SuggestionReply };
 };

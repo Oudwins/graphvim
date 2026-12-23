@@ -79,7 +79,9 @@ export type Mutations = {
 // hunk follows its file's rule, see files.ts; the server keeps a hunk's id
 // while its content stays the same and never reuses one, so a mark lasts
 // until the hunk changes); fold key → folded, for folds the user changed;
-// the active tab id; tab id → cursor stop key; graph id → zoom.
+// the active tab id; tab id → cursor stop key; graph id → zoom; suggestion id
+// → what the user decided of it, and → the body they gave it in place of its
+// own; reply id → their reply to a suggestion.
 export type UiState = Required<ViewState>;
 
 export type Storage = {

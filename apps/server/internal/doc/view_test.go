@@ -48,16 +48,25 @@ func TestViewMergesEntriesAndCountsWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err = s.PatchView("g1", doc.ViewState{Reviewed: map[string]bool{"h1": false}})
+	if _, err := s.PatchView("g1", doc.ViewState{Replies: map[string]doc.SuggestionReply{"r1": {Suggestion: "s", Body: "one"}}}); err != nil {
+		t.Fatal(err)
+	}
+	v, err = s.PatchView("g1", doc.ViewState{
+		Reviewed: map[string]bool{"h1": false},
+		Edits:    map[string]string{"s": "mine"},
+		Replies:  map[string]doc.SuggestionReply{"r2": {Suggestion: "s", Body: "two"}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := doc.View{Generation: "g1", Rev: 3, ViewState: doc.ViewState{
+	want := doc.View{Generation: "g1", Rev: 4, ViewState: doc.ViewState{
 		Reviewed: map[string]bool{"h1": false, "h2": true},
 		Folds:    map[string]bool{"f": true},
 		Tab:      "review",
 		Cursors:  map[string]string{"review": "h2:head"},
 		Zooms:    map[string]float64{"g": 1.5},
+		Edits:    map[string]string{"s": "mine"},
+		Replies:  map[string]doc.SuggestionReply{"r1": {Suggestion: "s", Body: "one"}, "r2": {Suggestion: "s", Body: "two"}},
 	}}
 	if !reflect.DeepEqual(v, want) {
 		t.Fatalf("view = %+v, want %+v", v, want)

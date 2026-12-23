@@ -2,7 +2,7 @@
 // Source: api types from apps/server.
 
 import type { Block } from "./blocks.gen";
-import type { File, Hunk, PrKey, SnapshotIssue, SnapshotPr, Tab, TabHistory } from "./doc.gen";
+import type { File, Hunk, PrKey, SnapshotIssue, SnapshotPr, SuggestionReply, Tab, TabHistory } from "./doc.gen";
 
 export type Live = {
   viewer: string;
@@ -55,6 +55,7 @@ export type AddThreadInput = {
   startLine?: number;
   startSide?: "LEFT" | "RIGHT";
   body: string;
+  replies?: string[];
 };
 
 export type AddReplyInput = {
@@ -109,6 +110,7 @@ export type OutboxEntry = {
   comment?: string;
   resolved?: boolean;
   body?: string;
+  replies?: string[];
   event?: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
   node?: string;
   method?: "MERGE" | "SQUASH" | "REBASE";
@@ -131,6 +133,7 @@ export type OutboxWrite = {
   comment?: string;
   resolved?: boolean;
   body?: string;
+  replies?: string[];
   event?: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
   node?: string;
   method?: "MERGE" | "SQUASH" | "REBASE";
@@ -214,6 +217,8 @@ export type ViewInput = {
   cursors?: { [key: string]: string };
   zooms?: { [key: string]: number };
   suggestions?: { [key: string]: string };
+  edits?: { [key: string]: string };
+  replies?: { [key: string]: SuggestionReply };
 };
 
 export type Config = {

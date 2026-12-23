@@ -19,7 +19,12 @@ import {
 	ownPending,
 	pickThread,
 } from "./threads/logic.ts";
-import { type Decision, threadInput, toggled } from "./threads/suggestions.ts";
+import {
+	type Decision,
+	suggestionKey,
+	threadInput,
+	toggled,
+} from "./threads/suggestions.ts";
 import { yankText } from "./yank.ts";
 
 // What a diff or excerpt row says about its line (see `LineRow`).
@@ -152,6 +157,12 @@ export const REVIEW_BINDINGS: Binding[] = [
 		mode: "visual",
 	},
 	bind(
+		"e",
+		"suggestion.edit",
+		"Suggestions",
+		"Edit the suggested comment, or your reply to it",
+	),
+	bind(
 		"]d",
 		"suggestion.next",
 		"Suggestions",
@@ -266,12 +277,110 @@ export function registerReviewCommands(
 		return item ? [item] : [];
 	};
 
+	// The suggested comments r, e, t and :delete are about, each with its
+	// head's key: the one a row is in, or those under its line not sent yet.
+	const draftsAt = (stop: Stop | null) => {
+		if (!stop) return [];
+		const at = stop.el.closest("[data-anchor]")?.getAttribute("data-anchor");
+		const inside = suggestionsAt(stop);
+		if (at && inside.length) return inside.map((item) => ({ item, at }));
+		const { key } = stop;
+		const line = lineAt(stop.el);
+		if (!key || !line || line.unchanged) return [];
+		return review
+			.suggestionsAt(line.side, line.num, line.path)
+			.filter((item) => review.decision(item.id) !== "sent")
+			.map((item) => ({
+				item: review.suggestion(item.id) ?? item,
+				at: suggestionKey(key, item.id),
+			}));
+	};
+
+	// The one of them to write to, unless the line has a thread, which goes
+	// first: one not denied, if any.
+	const draftAt = (stop: Stop | null) => {
+		if (threadsAt(stop).length) return undefined;
+		const drafts = draftsAt(stop);
+		return (
+			drafts.find(({ item }) => review.decision(item.id) !== "denied") ??
+			drafts[0]
+		);
+	};
+	// The user's reply to suggestion `id` a row is in, if any.
+	const replyAt = (stop: Stop | null, id: string) => {
+		const reply = stop?.el.closest("[data-reply]")?.getAttribute("data-reply");
+		return review.repliesTo(id).find((r) => r.id === reply);
+	};
+	// While :send hands the suggestions over, they stay as it read them.
+	let sending = false;
+	const stillSending = "Still sending your suggested comments";
+	// Why a suggestion takes no edit or reply now, if it does not.
+	const closed = (id: string) =>
+		sending
+			? stillSending
+			: {
+					open: undefined,
+					approved: undefined,
+					denied: "This suggested comment is denied: take that back first",
+					sent: "This suggested comment was sent already",
+				}[review.decision(id)];
+
+	// Opens an editor on a suggestion whose text `save` keeps with it. One
+	// closed meanwhile takes no more: the editor says why, its text kept.
+	const write = (
+		draft: { item: { id: string }; at: string },
+		editor: { draft: string; title: string; initial?: string },
+		save: (body: string) => void,
+	) => {
+		const why = closed(draft.item.id);
+		if (why) return flash(why);
+		review.openEditor({
+			...editor,
+			at: draft.at,
+			placeholder:
+				"Markdown; paste images. ⌘↵ keeps it with the suggestion, to send or deny as one, Esc closes.",
+			submit: async (body) => {
+				const why = closed(draft.item.id);
+				if (why) throw new Error(why);
+				save(body);
+			},
+		});
+	};
+
+	const editDraft: Command = ({ stop }) =>
+		mutate(() => {
+			const draft = draftAt(stop);
+			if (!draft) return void flash("No suggested comment to edit here");
+			const { item } = draft;
+			const reply = replyAt(stop, item.id);
+			if (reply)
+				return void write(
+					draft,
+					{
+						draft: `suggestion-edit:${reply.id}`,
+						title: "Edit your reply",
+						initial: reply.body,
+					},
+					(body) => review.setReply(reply.id, body),
+				);
+			return void write(
+				draft,
+				{
+					draft: `suggestion-edit:${item.id}`,
+					title: `Edit "${item.title}"`,
+					initial: item.body,
+				},
+				(body) => review.edit(item.id, body),
+			);
+		});
+
 	// Ctrl-y and dd: the suggestions under the cursor or in the selection take
 	// the decision, or go back to open when they all have it. A sent one is
 	// GitHub's now.
 	const decide =
 		(to: Decision): Command =>
 		({ selection }) => {
+			if (sending) return flash(stillSending);
 			const items = [...new Set(selection.flatMap(suggestionsAt))].filter(
 				(item) => review.decision(item.id) !== "sent",
 			);
@@ -292,18 +401,17 @@ export function registerReviewCommands(
 			);
 		};
 
-	// :send: every suggestion not denied or sent goes to GitHub, those on
-	// lines as comments of the pending review, those on the PR in the
-	// review's body, and the review is submitted once the daemon has them
-	// all, after them in its outbox. A second :send waits for the first, or
-	// it would send the same ones again.
-	let sending = false;
+	// :send: every suggestion not denied or sent goes to GitHub as edited and
+	// with the user's replies to it, those on lines as comments of the pending
+	// review, those on the PR in the review's body, and the review is
+	// submitted once the daemon has them all, after them in its outbox. A
+	// second :send waits for the first, or it would send the same ones again.
 	const send = (event: string | undefined, body: readonly string[]) =>
 		mutate(async (mutations) => {
 			const name = reviewEvents[event ?? "comment"];
 			if (!name)
 				return void flash("Usage: :send [comment|approve|changes] [body]");
-			if (sending) return void flash("Still sending your suggested comments");
+			if (sending) return void flash(stillSending);
 			const items = review
 				.suggestions()
 				.filter(
@@ -322,7 +430,11 @@ export function registerReviewCommands(
 					items.flatMap((item) => {
 						const { path, side } = item;
 						if (!path || !side) return [];
-						const input = threadInput({ ...item, path, side }, commit);
+						const input = threadInput(
+							{ ...item, path, side },
+							review.repliesTo(item.id).map((reply) => reply.body),
+							commit,
+						);
 						return [
 							review
 								.queue({ kind: "thread", ...input }, (id) =>
@@ -338,7 +450,13 @@ export function registerReviewCommands(
 				const input = {
 					commitOid: commit,
 					event: name,
-					body: [body.join(" "), ...onPr.map((item) => item.body)]
+					body: [
+						body.join(" "),
+						...onPr.flatMap((item) => [
+							item.body,
+							...review.repliesTo(item.id).map((reply) => reply.body),
+						]),
+					]
 						.filter(Boolean)
 						.join("\n\n"),
 				};
@@ -418,9 +536,9 @@ export function registerReviewCommands(
 	// GitHub anchors a comment to diff lines within one hunk.
 	const comment: Command = ({ selection }) =>
 		mutate((mutations) => {
-			// Threads between the selected diff lines are skipped.
+			// Threads and suggestions between the selected diff lines are skipped.
 			const rows = selection.filter(
-				(stop) => !stop.el.closest("[data-thread]"),
+				(stop) => !stop.el.closest("[data-thread], [data-suggestion]"),
 			);
 			const lines = rows.flatMap((stop) => {
 				const line = lineAt(stop.el);
@@ -470,6 +588,16 @@ export function registerReviewCommands(
 
 	const reply: Command = ({ stop }) =>
 		mutate((mutations) => {
+			const draft = draftAt(stop);
+			if (draft)
+				return void write(
+					draft,
+					{
+						draft: `suggestion-reply:${draft.item.id}`,
+						title: `Reply to "${draft.item.title}"`,
+					},
+					(body) => review.addReply(draft.item.id, body),
+				);
 			const thread = pickThread(threadsAt(stop));
 			const at =
 				stop?.el.closest("[data-anchor]")?.getAttribute("data-anchor") ??
@@ -550,9 +678,12 @@ export function registerReviewCommands(
 	);
 
 	const toggleThreads: Command = ({ stop }) => {
-		const threads = threadsAt(stop);
-		if (!threads.length) return flash("No thread on this line");
-		for (const thread of threads) review.toggleThread(thread.id);
+		const ids = [
+			...threadsAt(stop).map((thread) => thread.id),
+			...draftsAt(stop).map(({ item }) => item.id),
+		];
+		if (!ids.length) return flash("No thread on this line");
+		for (const id of ids) review.toggleThread(id);
 		flush();
 		controls.rebuild();
 	};
@@ -607,6 +738,18 @@ export function registerReviewCommands(
 			}),
 		delete: ({ stop }) =>
 			mutate((mutations) => {
+				const draft = draftAt(stop);
+				if (draft) {
+					const why = closed(draft.item.id);
+					const reply =
+						replyAt(stop, draft.item.id) ??
+						review.repliesTo(draft.item.id).at(-1);
+					if (why || !reply)
+						return void flash(why ?? "No reply of yours to delete here");
+					review.setReply(reply.id, "");
+					flush();
+					return void controls.rebuild();
+				}
 				const mine = ownPending(
 					pickThread(threadsAt(stop)),
 					host.live()?.viewer ?? "",
@@ -685,6 +828,7 @@ export function registerReviewCommands(
 		"review.yank": yank,
 		"suggestion.approve": decide("approved"),
 		"suggestion.deny": decide("denied"),
+		"suggestion.edit": editDraft,
 		"suggestion.next": jump(
 			"group:undecided",
 			1,
@@ -792,7 +936,10 @@ export function registerReviewCommands(
 			run: () => controls.showTab(i),
 		})),
 		exAction("resolve", "Comments: Resolve or unresolve thread"),
-		exAction("delete", "Comments: Delete your pending comment"),
+		exAction(
+			"delete",
+			"Comments: Delete your pending comment, or your reply to a suggested one",
+		),
 		exAction(
 			"submit",
 			"Comments: Submit pending review",
@@ -836,6 +983,7 @@ export function registerReviewCommands(
 						"review.comment",
 						"review.reply",
 						"review.prComment",
+						"suggestion.edit",
 						"ex.resolve",
 						"ex.delete",
 						"ex.submit",

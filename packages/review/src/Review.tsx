@@ -427,7 +427,7 @@ function Surface(props: {
 		// Graph nodes handle their own clicks.
 		if (!(row instanceof HTMLElement)) return;
 		engine.setCursor(row, { scroll: false });
-		if (row.matches(".gv-thread-head"))
+		if (row.matches(".gv-thread-head, .gv-suggestion-head"))
 			return engine.execute("review.toggleThreads");
 		const fold = row.parentElement;
 		if (fold?.hasAttribute("data-fold") && fold.firstElementChild === row)

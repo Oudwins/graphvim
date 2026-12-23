@@ -211,11 +211,11 @@ func TestCloseRoutes(t *testing.T) {
 	e := newEnv(t)
 	var mu sync.Mutex
 	var calls []string
-	e.deps.Outbox.Run = func(_ context.Context, pr paths.PR, w outbox.Write) (string, error) {
+	e.deps.Outbox.Run = func(_ context.Context, pr paths.PR, w outbox.Write) (outbox.Made, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, fmt.Sprintf("%s#%d %s %s", pr.Repo, pr.Number, w.Kind, w.Node))
-		return "", nil
+		return outbox.Made{}, nil
 	}
 	sent := func() string {
 		for range 500 {

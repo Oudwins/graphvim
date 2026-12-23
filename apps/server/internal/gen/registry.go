@@ -211,6 +211,7 @@ func DefaultRegistry() *Registry {
 	// event, and the body of PATCH .../view.
 	reg.Register("View", "doc", reflect.TypeOf(doc.View{}), nil)
 	reg.Register("ViewState", "doc", reflect.TypeOf(doc.ViewState{}), nil)
+	reg.Register("SuggestionReply", "doc", reflect.TypeOf(doc.SuggestionReply{}), nil)
 	reg.Register("ViewInput", "api", reflect.TypeOf(api.ViewInput{}), nil)
 
 	// GET /api/config: the user's config file, passed through.

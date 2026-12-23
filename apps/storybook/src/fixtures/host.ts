@@ -183,7 +183,9 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 			: {
 					addThread: ({ id, ...input }) =>
 						queue(id, { kind: "thread", ...input }, async () => {
-							const first = await comment(input.body);
+							const nodes = await Promise.all(
+								[input.body, ...(input.replies ?? [])].map(comment),
+							);
 							await change((threads) => [
 								...threads,
 								{
@@ -196,7 +198,7 @@ export function createFixtureHost(options: FixtureOptions = {}): Host {
 									startLine: input.startLine ?? null,
 									originalLine: input.line,
 									originalStartLine: input.startLine ?? null,
-									comments: { nodes: [first] },
+									comments: { nodes },
 								},
 							]);
 						}),

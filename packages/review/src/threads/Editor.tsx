@@ -34,7 +34,7 @@ export function CommentEditor(props: { state: EditorState }) {
 		const el = textarea;
 		const draft = props.state.draft;
 		if (!el) return;
-		el.value = review.drafts.get(draft) ?? "";
+		el.value = review.drafts.get(draft) ?? props.state.initial ?? "";
 		const focus = review.takeFocus(draft);
 		if (focus) {
 			el.focus();
